@@ -9,19 +9,27 @@ import (
 	"github.com/autarchy-ai/starchart/internal/model"
 )
 
+const selfModelPath = "architecture/model.yaml"
+
+// selfModel reads the model of this repository.
+func selfModel(t *testing.T) *model.Model {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(selfModelPath)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, findings, err := model.Parse(data, selfModelPath)
+	if err != nil || len(findings) != 0 {
+		t.Fatalf("Parse() = %v, %v", findings, err)
+	}
+	return m
+}
+
 // TestRegressionSelfModelProcessRules checks that the process rules of the
 // repository model apply to the schema layer and that the command layer keeps
 // its permitted operations.
 func TestRegressionSelfModelProcessRules(t *testing.T) {
-	const modelPath = "architecture/model.yaml"
-	data, err := os.ReadFile(filepath.Join("..", "..", filepath.FromSlash(modelPath)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	m, findings, err := model.Parse(data, modelPath)
-	if err != nil || len(findings) != 0 {
-		t.Fatalf("Parse() = %v, %v", findings, err)
-	}
+	m := selfModel(t)
 	globals := File{Symbols: []Symbol{
 		{Name: "context.Background", Line: 1},
 		{Name: "context.TODO", Line: 2},
@@ -49,9 +57,9 @@ func TestRegressionSelfModelProcessRules(t *testing.T) {
 			f.Name, f.Test = tc.dir+"/file.go", tc.test
 			g := Graph{Module: m.Module, Packages: []Package{{Path: m.Module + "/" + tc.dir, Files: []File{f}}}}
 			var got []string
-			for _, found := range Check(m, modelPath, g) {
+			for _, found := range Check(m, selfModelPath, g) {
 				// The graph omits the other components, so ignore findings about the model.
-				if found.Location != modelPath {
+				if found.Location != selfModelPath {
 					got = append(got, found.Rule)
 				}
 			}
