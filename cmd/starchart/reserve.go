@@ -55,7 +55,7 @@ func runReserve(ctx context.Context, args []string, fsys fs.FS, env environment,
 		_, _ = fmt.Fprintln(stderr, reserveUsage)
 		return 2
 	}
-	number, err := reserveFor(ctx, fsys, designs, env, repo, issue)
+	number, err := reserveFor(ctx, fsys, modulePath(designs), env, repo, issue)
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "starchart: %v\n", err)
 		return 1

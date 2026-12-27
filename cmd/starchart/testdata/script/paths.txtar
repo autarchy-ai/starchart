@@ -2,6 +2,14 @@
 exec starchart -model arch/model.yaml -designs arch/designs
 stdout '^starchart: no findings$'
 
+# Ordinary relative spellings name the same paths.
+exec starchart -model ./arch/model.yaml -designs ./arch/designs/
+stdout '^starchart: no findings$'
+
+# The paths stay below the module root.
+exitcode 1 starchart -code=false -model ../arch/model.yaml
+stderr 'read the model: .*invalid argument'
+
 # The default paths do not exist in this module.
 exitcode 1 starchart
 stderr 'read the model'
