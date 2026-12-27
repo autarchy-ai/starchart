@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -102,6 +103,42 @@ func TestRunErrors(t *testing.T) {
 				t.Errorf("run() = %d, %q, want %d and %q", status, stderr, tc.status, tc.stderr)
 			}
 		})
+	}
+}
+
+func TestModulePathRestriction(t *testing.T) {
+	parent := t.TempDir()
+	for _, dir := range []string{"module", "outside"} {
+		if err := os.MkdirAll(filepath.Join(parent, dir, "designs"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(parent, dir, "model.yaml"), fixtureModel)
+	}
+	module := filepath.Join(parent, "module")
+	fsys := os.DirFS(module)
+	for _, prefix := range []string{"../outside", "./../outside", "designs/../../outside", filepath.Join(parent, "outside"), module} {
+		assertPathRejected(t, fsys, prefix+"/model.yaml", prefix+"/designs")
+	}
+	assertPathRejected(t, fsys, "", "")
+}
+
+// assertPathRejected checks that both commands reject paths that are not module-relative.
+func assertPathRejected(t *testing.T, fsys fs.FS, modelPath, designs string) {
+	t.Helper()
+	f, server := newFakeGitHub(t)
+	for _, args := range [][]string{
+		{"-code=false", "-model", modelPath, "-designs", "designs"},
+		{"-code=false", "-model", "model.yaml", "-designs", designs},
+		{"reserve", "-repo", "o/r", "-issue", "38", "-designs", designs},
+	} {
+		var stdout, stderr bytes.Buffer
+		status := run(t.Context(), args, fsys, ".", testEnv(server.URL), &stdout, &stderr)
+		if status != 1 || !strings.Contains(stderr.String(), "invalid argument") {
+			t.Errorf("run(%q) = %d, %q, want 1 and an invalid argument", args, status, stderr.String())
+		}
+	}
+	if f.posts() != 0 {
+		t.Errorf("reserve made %d reservations, want 0", f.posts())
 	}
 }
 
