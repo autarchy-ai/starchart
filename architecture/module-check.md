@@ -54,6 +54,9 @@ flowchart LR
 
 In this check, Starchart writes no project files and makes no network requests. The Go command can do both.
 
+In this repository, the model rule `no-file-changes` prohibits the standard library functions and methods that change files.
+[Design 0158](designs/0158-no-file-changes.md) gives the limits of this rule.
+
 ## Inputs
 
 | Input | Source | What the caller must trust |
@@ -132,5 +135,8 @@ Thus status `0` applies only to the selected flags and Go environment.
 
 In this repository, the `Check` job gets the full Git history and sets `BASE_REV` to the base commit of the pull request.
 For a push, a manual run or a promotion from `dev` to `main`, it compares the commit with itself.
+
+The job also runs `make metrics`, which reports the changed component dependencies.
+[Decision 0021](../docs/decisions/0021-starchart-in-this-repository.md) gives its data flow and its effect on the build.
 
 The job does not keep the checkout credentials.
