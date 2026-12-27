@@ -113,7 +113,7 @@ func Load(ctx context.Context, dir string) (Graph, error) {
 	if err = b.add(ctx, nil, []string{"./..."}); err != nil {
 		return Graph{}, err
 	}
-	missed, err := b.addOtherPorts(ctx)
+	missed, err := b.addOtherPorts(ctx, os.DirFS(root))
 	if err != nil {
 		return Graph{}, err
 	}
@@ -129,37 +129,53 @@ func contextError(ctx context.Context) error {
 }
 
 // addOtherPorts loads files excluded by the host and returns the unread paths.
-func (b *graphBuilder) addOtherPorts(ctx context.Context) ([]string, error) {
-	fsys := os.DirFS(b.root)
+// It walks fsys, the file system of the module root, one time.
+func (b *graphBuilder) addOtherPorts(ctx context.Context, fsys fs.FS) ([]string, error) {
 	missed := unread(fsys, ".", b.read)
 	ps := ports()
 	included, err := includedFiles(ctx, b.root, ps, missed)
 	if err != nil {
 		return nil, err
 	}
-	tried := make(map[string]bool)
-	for i, p := range ps {
-		if err := contextError(ctx); err != nil {
-			return nil, err
+	err = loadTargets(ctx, ps, included, func(p port, names []string) error {
+		return b.add(ctx, p.env(), dirPatterns(names))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(missed, func(name string) bool { return b.read[name] }), nil
+}
+
+// loadTargets calls load for each port that includes a file that no earlier
+// port includes, with those files. Thus each file causes at most one load.
+// The element included[i] holds the files that ps[i] includes. The selection
+// stops when no file remains.
+func loadTargets(ctx context.Context, ps []port, included [][]string, load func(p port, names []string) error) error {
+	remaining := make(map[string]bool)
+	for _, names := range included {
+		for _, name := range names {
+			remaining[name] = true
 		}
-		matched := slices.DeleteFunc(slices.Clone(included[i]), func(name string) bool {
-			return tried[name] || !slices.Contains(missed, name)
-		})
+	}
+	for i, p := range ps {
+		if len(remaining) == 0 {
+			break
+		}
+		if err := contextError(ctx); err != nil {
+			return err
+		}
+		matched := slices.DeleteFunc(slices.Clone(included[i]), func(name string) bool { return !remaining[name] })
 		if len(matched) == 0 {
 			continue
 		}
-		if err := b.add(ctx, p.env(), dirPatterns(matched)); err != nil {
-			return nil, fmt.Errorf("for %s/%s: %w", p.goos, p.goarch, err)
+		if err := load(p, matched); err != nil {
+			return fmt.Errorf("for %s/%s: %w", p.goos, p.goarch, err)
 		}
 		for _, name := range matched {
-			tried[name] = true
+			delete(remaining, name)
 		}
-		missed = unread(fsys, ".", b.read)
 	}
-	if err := contextError(ctx); err != nil {
-		return nil, err
-	}
-	return missed, nil
+	return contextError(ctx)
 }
 
 // A port is a target operating system and architecture of the go command.
