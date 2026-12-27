@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/rogpeppe/go-internal/testscript"
+	"github.com/rogpeppe/go-internal/txtar"
 )
 
 // TestMain lets the scripts run the starchart command from the test binary.
@@ -18,8 +19,9 @@ func TestMain(m *testing.M) {
 }
 
 // TestScripts runs the command contract tests in testdata/script. Each
-// script writes a module and runs starchart on it, so the packages loader
-// runs the go command offline with the build cache of the test.
+// script that needs a module writes its own files or uses the baseline
+// command, so the packages loader runs the go command offline with the build
+// cache of the test.
 func TestScripts(t *testing.T) {
 	cache := os.Getenv("GOCACHE")
 	if cache == "" {
@@ -32,8 +34,10 @@ func TestScripts(t *testing.T) {
 	testscript.Run(t, testscript.Params{
 		Dir: "testdata/script",
 		Cmds: map[string]func(*testscript.TestScript, bool, []string){
+			"baseline": writeBaseline,
 			"exitcode": checkExitCode,
 			"nullist":  writeNULList,
+			"replace":  replaceText,
 		},
 		Setup: func(env *testscript.Env) error {
 			env.Setenv("GOCACHE", cache)
@@ -45,6 +49,29 @@ func TestScripts(t *testing.T) {
 			return nil
 		},
 	})
+}
+
+// writeBaseline writes the shared valid module to the current directory. It
+// fails if a file exists, so a script cannot hide a change to the module.
+func writeBaseline(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 0 {
+		ts.Fatalf("usage: baseline")
+	}
+	archive, err := txtar.ParseFile(filepath.Join("testdata", "baseline.txtar"))
+	ts.Check(err)
+	ts.Check(txtar.Write(archive, ts.MkAbs(".")))
+}
+
+// replaceText replaces text that occurs exactly once in a file.
+func replaceText(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 3 {
+		ts.Fatalf("usage: replace file old new")
+	}
+	text := ts.ReadFile(args[0])
+	if n := strings.Count(text, args[1]); n != 1 {
+		ts.Fatalf("replace: %q occurs %d times in %s, want 1", args[1], n, args[0])
+	}
+	ts.Check(os.WriteFile(ts.MkAbs(args[0]), []byte(strings.Replace(text, args[1], args[2], 1)), 0o600))
 }
 
 // writeNULList converts lines to the output format of git diff -z.
