@@ -207,6 +207,7 @@ func TestModelSchemasDifferOnlyInVersionTwoParts(t *testing.T) {
 	}
 	rule["anyOf"] = alternatives[:2]
 	schemaObject(t, two, "properties", "version")["const"] = 1.0
+	schemaObject(t, two, "$defs")["text"] = schemaObject(t, one, "$defs", "text")
 	for _, key := range []string{"$id", "title", "description"} {
 		if one[key] == two[key] {
 			t.Errorf("%s = %v in both schemas, want different values", key, one[key])

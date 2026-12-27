@@ -76,6 +76,9 @@ Version 1 keeps `schema/model.schema.json`.
 Version 2 uses `schema/model-v2.schema.json` with its own identifier.
 Each schema compiles once without external access.
 
+The required text of version 2 must contain a character that is not white space.
+Version 1 keeps its published constraint.
+
 Version 2 keeps the version 1 rule fields.
 Each rule must have one or more of the four prohibition fields.
 
@@ -116,8 +119,9 @@ It names the base type without a pointer star or type arguments.
 The method is an exported Go identifier.
 The three fields prevent ambiguity when the package path contains a dot.
 
-For migration, a version 1 model needs only the change to `version: 2` before the new fields are available.
-With both base inputs, this change alone needs a new design record.
+For migration, change a version 1 model to `version: 2` before you use the new fields.
+Replace each required text that is only white space, because version 2 rejects it.
+With both base inputs, the version change alone needs a new design record.
 
 The comparison includes the version, rule ID, scope, exceptions and all prohibitions.
 It ignores descriptions and fixes.
