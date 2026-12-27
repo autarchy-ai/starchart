@@ -73,12 +73,10 @@ layers:
     directory: internal/record
     description: Checks the design records, their reservations and the record rule for structural changes.
     uses: [model, finding]
-    external:
-      - path: go.yaml.in/yaml/v3
-        reason: Encodes model structures for the comparison of two models.
+    external: []
   - id: model
     directory: internal/model
-    description: Reads models of each version and import reports and checks their semantic rules.
+    description: Reads models of each version and import reports and checks their semantic rules. Compares the structures of two models.
     uses: [schema, finding]
     external:
       - path: go.yaml.in/yaml/v3
@@ -119,10 +117,9 @@ components:
     description: Checks the design records and the record rule for structural changes.
     packages: [github.com/autarchy-ai/starchart/internal/record]
     depends_on: [model, finding]
-    modules: [go.yaml.in/yaml/v3]
   - id: model
     containers: [checker]
-    description: Reads models of each version and import reports and checks their semantic rules.
+    description: Reads models of each version and import reports and checks their semantic rules. Compares the structures of two models.
     packages: [github.com/autarchy-ai/starchart/internal/model]
     depends_on: [schema, finding]
     modules: [go.yaml.in/yaml/v3, golang.org/x/mod]

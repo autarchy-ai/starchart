@@ -10,7 +10,9 @@ The [semantic design](semantic-evidence.md) gives the method identities and refe
 
 The command gives the model and record packages the same inputs for both versions.
 The model package uses the schema package for each document.
-The record package compares the two model structures.
+
+The record package uses the model package to compare the two model structures.
+The comparison ignores the order of lists.
 
 The command starts the code check only if the model has no finding.
 Findings of the design records and of the base comparison do not stop the code check.

@@ -3,7 +3,6 @@
 package record
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -11,8 +10,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-
-	"go.yaml.in/yaml/v3"
 
 	"github.com/autarchy-ai/starchart/internal/finding"
 	"github.com/autarchy-ai/starchart/internal/model"
@@ -155,20 +152,16 @@ func parseFrontMatter(content []byte) (frontMatter, []string) {
 // are the models at the base revision and in the change; baseNames and
 // headNames are the record file names at the same revisions. A name that
 // states no design number does not count.
-func CheckChange(base, head *model.Model, baseNames, headNames []string, location string) ([]finding.Finding, error) {
-	same, err := sameStructure(base, head)
-	if err != nil {
-		return nil, err
-	}
-	if same || addsNumber(baseNames, headNames) {
-		return nil, nil
+func CheckChange(base, head *model.Model, baseNames, headNames []string, location string) []finding.Finding {
+	if base.SameStructure(head) || addsNumber(baseNames, headNames) {
+		return nil
 	}
 	return []finding.Finding{{
 		Location: location,
 		Rule:     finding.Record,
 		Message:  "the change alters the structure of the model, but it adds no design record with a new number",
 		Fix:      "Add a design record with a new design number that states the reasons for the structural change, in the same change.",
-	}}, nil
+	}}
 }
 
 // addsNumber reports whether headNames has a design number that baseNames does
@@ -184,19 +177,4 @@ func addsNumber(baseNames, headNames []string) bool {
 		number, ok := Number(name)
 		return ok && !used[number]
 	})
-}
-
-// sameStructure reports whether two models have the same structure. It
-// compares the YAML encodings of their structures, which follow the field
-// order of the types, so descriptive text and formatting do not matter.
-func sameStructure(a, b *model.Model) (bool, error) {
-	ya, err := yaml.Marshal(a.Structure())
-	if err != nil {
-		return false, fmt.Errorf("encode the base model: %w", err)
-	}
-	yb, err := yaml.Marshal(b.Structure())
-	if err != nil {
-		return false, fmt.Errorf("encode the model: %w", err)
-	}
-	return bytes.Equal(ya, yb), nil
 }

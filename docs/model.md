@@ -189,8 +189,11 @@ Put quotation marks around a title that YAML reads as a different type, such as 
 With `-base-model` and `-base-designs`, the checker reports a structural change that adds no record with a new design number.
 A new slug for an existing design number is not a new record.
 
-The structural comparison ignores formatting, names, descriptions, technologies, reasons, and fix messages.
+The structural comparison ignores formatting, the order of lists, names, descriptions, technologies, reasons, and fix messages.
 It includes the model version and the ID, scope, exceptions and prohibitions of each rule.
+
+An omitted optional list is the same as an empty list.
+Each relationship counts, so a second relationship between the same two endpoints is a structural change.
 
 See [Number a design record](check-module.md#number-a-design-record) for the number of a new record.
 
