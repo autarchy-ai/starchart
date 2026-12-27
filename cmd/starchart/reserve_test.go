@@ -230,6 +230,18 @@ func TestReserveNextNumber(t *testing.T) {
 	}
 }
 
+func TestReserveRelativePaths(t *testing.T) {
+	for name, designs := range relativeSpellings("architecture/designs") {
+		t.Run(name, func(t *testing.T) {
+			_, server := newFakeGitHub(t)
+			status, stdout, stderr := runReserveCommand(t.Context(), testEnv(server.URL), records(1, 2), "-repo", "o/r", "-issue", "38", "-designs", designs)
+			if status != 0 || stdout != "0003\n" || stderr != "" {
+				t.Errorf("reserve = %d, %q, %q, want 0 and 0003", status, stdout, stderr)
+			}
+		})
+	}
+}
+
 func TestReserveFirstNumber(t *testing.T) {
 	_, server := newFakeGitHub(t)
 	status, stdout, stderr := runReserveCommand(t.Context(), testEnv(server.URL), fstest.MapFS{}, "-repo", "o/r", "-issue", "1", "-designs", "none")
