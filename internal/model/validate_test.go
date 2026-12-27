@@ -250,6 +250,10 @@ func TestValidateMethodSelectors(t *testing.T) {
 	}
 }
 
+func componentPackage(version int) func(string) (bool, error) {
+	return func(path string) (bool, error) { return ValidComponentPackage(version, path) }
+}
+
 func TestSuggestPackageConstraints(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -261,11 +265,13 @@ func TestSuggestPackageConstraints(t *testing.T) {
 		{"directory", ValidLayerDirectory, "my-lib", true},
 		{"directory", ValidLayerDirectory, "v2", false},
 		{"directory", ValidLayerDirectory, "", false},
-		{"package", ValidComponentPackage, "example.com/m/v2", true},
-		{"package", ValidComponentPackage, "example.com/m/a+b", false},  // the schema rejects it
-		{"package", ValidComponentPackage, "example.com/m/dot.", false}, // only the import path rule rejects it
-		{"package", ValidComponentPackage, "example.com/m/...", false},  // a candidate is never a wildcard
-		{"package", ValidComponentPackage, "example.com/m/a b", false},
+		{"package", componentPackage(1), "example.com/m/v2", true},
+		{"package", componentPackage(1), "example.com/m/a+b", false},  // the version 1 schema rejects it
+		{"package", componentPackage(1), "example.com/m/dot.", false}, // only the import path rule rejects it
+		{"package", componentPackage(1), "example.com/m/...", false},  // a candidate is never a wildcard
+		{"package", componentPackage(1), "example.com/m/a b", false},
+		{"package", componentPackage(2), "example.com/m/a+b", true},
+		{"package", componentPackage(2), "example.com/m/dot.", false},
 	} {
 		if got, err := tc.check(tc.value); err != nil || got != tc.allowed {
 			t.Errorf("%s %q = %t, %v, want %t", tc.name, tc.value, got, err, tc.allowed)

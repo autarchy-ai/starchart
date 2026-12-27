@@ -77,6 +77,9 @@ Version 2 uses `schema/model-v2.schema.json` with its own identifier.
 Each schema compiles once without external access.
 
 Version 2 keeps the version 1 rule fields.
+Its path and symbol patterns accept each value that the Go rules in the model package accept.
+Version 1 keeps its narrower patterns, because a [format change needs a new version](../docs/decisions/0001-one-model-for-structure-and-checks.md#consequences).
+
 Each rule must have one or more of the four prohibition fields.
 
 Each prohibition list must contain one or more different entries.

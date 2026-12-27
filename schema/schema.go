@@ -81,11 +81,21 @@ func ValidateLayerDirectory(directory string) ([]Violation, error) {
 	})
 }
 
-// ValidateComponentPackage applies the constraint of components[].packages[] to one value.
-func ValidateComponentPackage(pattern string) ([]Violation, error) {
-	return validatePart(pattern, moduleCompiled, func(model *jsonschema.Schema) *jsonschema.Schema {
+// ValidateComponentPackage applies the constraint of components[].packages[]
+// in the schema of the model version to one value.
+func ValidateComponentPackage(version int, pattern string) ([]Violation, error) {
+	return validatePart(pattern, compiledFor(version), func(model *jsonschema.Schema) *jsonschema.Schema {
 		return model.Properties["components"].Items2020.Properties["packages"].Items2020
 	})
+}
+
+// compiledFor returns the schema of a model version. The schema of version 1
+// applies when the version is not 2.
+func compiledFor(version any) func() (*jsonschema.Schema, error) {
+	if fmt.Sprint(version) == "2" {
+		return moduleV2Compiled
+	}
+	return moduleCompiled
 }
 
 // id is the identifier of the schema, as its $id states.
@@ -109,11 +119,8 @@ const versionLocation = "/version"
 // and scalars. Validate returns the violations in JSON pointer order, or
 // an error when the document has a value that JSON cannot hold.
 func Validate(document any) ([]Violation, error) {
-	compiled := moduleCompiled
-	if fields, ok := document.(map[string]any); ok && fmt.Sprint(fields["version"]) == "2" {
-		compiled = moduleV2Compiled
-	}
-	violations, err := validateCached(document, compiled)
+	fields, _ := document.(map[string]any)
+	violations, err := validateCached(document, compiledFor(fields["version"]))
 	for i := range violations {
 		if violations[i].Location == versionLocation {
 			// One schema names only its own version.

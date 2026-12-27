@@ -211,7 +211,11 @@ func (s *ownerSuggester) conflict(pkg string, candidate OwnershipCandidate) (str
 	if s.model != nil && candidate.Layer == nil && slices.ContainsFunc(s.model.Layers, func(l model.Layer) bool { return model.Within(l.Directory, candidate.Directory) }) {
 		return "layer-overlap", nil
 	}
-	if valid, err := model.ValidComponentPackage(pkg); err != nil || !valid {
+	version := 1
+	if s.model != nil {
+		version = s.model.Version
+	}
+	if valid, err := model.ValidComponentPackage(version, pkg); err != nil || !valid {
 		return "invalid-package", err
 	}
 	return "", nil

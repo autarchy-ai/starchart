@@ -92,6 +92,16 @@ func TestInspectSuggestInvalidDirectory(t *testing.T) {
 	}
 }
 
+func TestInspectSuggestVersionTwoPackage(t *testing.T) {
+	m := suggestModel()
+	m.Version = 2
+	got := suggest(t, suggestInventory(suggestPackages("api/a+b")...), m)
+	want := []OwnershipCandidate{{Directory: "api", Packages: suggestPackages("api/a+b"), Reason: "first-directory"}}
+	if diff := cmp.Diff(want, got.Candidates); diff != "" {
+		t.Fatal(diff)
+	}
+}
+
 func TestInspectSuggestRootPackage(t *testing.T) {
 	r := suggestInventory(suggestModule, suggestModule+"/internal/core")
 	owner := model.Component{ID: "core", Packages: []string{suggestModule + "/internal/core"}}
