@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -146,20 +147,47 @@ func TestLoadPortError(t *testing.T) {
 	}
 }
 
+// TestPorts compares the port list with the toolchain that runs the test. The
+// make targets run the toolchain that mise.toml pins.
 func TestPorts(t *testing.T) {
-	got := ports()
-	if len(got) != 47 {
-		t.Errorf("len(ports()) = %d, want 47", len(got))
+	if testing.Short() {
+		t.Skip("lists the ports with the go command")
 	}
-	if got[0] != (port{goos: "linux", goarch: "amd64"}) || got[len(got)-1] != (port{goos: "windows", goarch: "arm64"}) {
-		t.Errorf("ports() = %v, want linux/amd64 first and windows/arm64 last", got)
+	out, err := exec.CommandContext(t.Context(), "go", "tool", "dist", "list", "-json").Output()
+	if err != nil {
+		t.Fatalf("go tool dist list: %v", err)
 	}
-	seen := make(map[port]bool)
-	for _, p := range got {
-		if seen[p] || p.goos == "" || p.goarch == "" {
-			t.Errorf("ports() has the empty or repeated port %v", p)
+	var targets []struct {
+		GOOS       string `json:"GOOS"`
+		GOARCH     string `json:"GOARCH"`
+		FirstClass bool   `json:"FirstClass"`
+	}
+	if err := json.Unmarshal(out, &targets); err != nil {
+		t.Fatalf("decode the output of go tool dist list: %v", err)
+	}
+	var firstClass, other []string
+	for _, target := range targets {
+		pair := target.GOOS + "/" + target.GOARCH
+		if target.FirstClass {
+			firstClass = append(firstClass, pair)
+		} else {
+			other = append(other, pair)
 		}
-		seen[p] = true
+	}
+	// Load tries the first-class ports in this order, before the other ports.
+	preferred := []string{
+		"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/amd64",
+		"windows/amd64", "linux/386", "linux/arm", "windows/386",
+	}
+	if diff := cmp.Diff(firstClass, slices.Sorted(slices.Values(preferred))); diff != "" {
+		t.Errorf("first-class ports mismatch (-toolchain +preferred):\n%s", diff)
+	}
+	var got []string
+	for _, p := range ports() {
+		got = append(got, p.goos+"/"+p.goarch)
+	}
+	if diff := cmp.Diff(slices.Concat(preferred, other), got); diff != "" {
+		t.Errorf("ports() mismatch (-want +got):\n%s", diff)
 	}
 }
 
