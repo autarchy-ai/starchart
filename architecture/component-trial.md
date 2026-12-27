@@ -193,6 +193,7 @@ A finding that both views contain is not in the report.
 | `test files` | The inventory has production files only. |
 | `files outside this build` | The trial uses one target. |
 | `component patterns without a package` | One production build cannot show that a package does not exist. |
+| `unused dependencies` | One production build cannot show that no file uses a permission. |
 | `owners of test support packages` | The component report excludes these packages. |
 | `design records` | The trial reads no design record. |
 
@@ -272,7 +273,7 @@ gaps []
 testSupport []
 assumption omitted "example.com/m/client" "example.com/m/store"
     site "client/client.go":3:10
-unevaluated ["compilation","tests","runtime behavior","symbol rules","import path rules","method rules","test files","files outside this build","component patterns without a package","owners of test support packages","design records"]
+unevaluated ["compilation","tests","runtime behavior","symbol rules","import path rules","method rules","test files","files outside this build","component patterns without a package","unused dependencies","owners of test support packages","design records"]
 import removed "example.com/m/client" "example.com/m/store"
     site "client/client.go":3:10
 support "api" "store"

@@ -27,6 +27,7 @@ func Check(m *model.Model, location string, g Graph) []finding.Finding {
 	for _, p := range g.Packages {
 		c.checkPackage(p)
 	}
+	c.checkUnused()
 	return finding.Sort(c.findings)
 }
 
@@ -154,9 +155,8 @@ func (c *checker) checkInternal(layer model.Layer, owner *model.Component, suppo
 			Fix:      "Import test support packages only from test files.",
 		})
 	}
-	// A test file can use any test support package, which exists for the
-	// tests of other components.
-	if f.Test && isTestSupport(c.model, imp.Path) {
+	// The component dependencies describe production code only.
+	if f.Test {
 		return
 	}
 	targetOwner, ok := componentOwner(c.model, imp.Path)
@@ -195,6 +195,69 @@ func (c *checker) checkExternal(layer model.Layer, owner *model.Component, f Fil
 		Message:  fmt.Sprintf("component %q imports %q from module %q, which the component does not list", owner.ID, imp.Path, imp.Module),
 		Fix:      fmt.Sprintf("Add module %q to the modules of component %q in a design step.", imp.Module, owner.ID),
 	})
+}
+
+// checkUnused reports each component dependency and external entry that no
+// import uses. A different module path or an unread path can hide a use, so
+// these conditions give no finding here.
+func (c *checker) checkUnused() {
+	if c.graph.Module != c.model.Module || len(c.graph.Unread) > 0 {
+		return
+	}
+	u := usedDependencies{components: make(map[[2]string]bool), external: make(map[string][]Import)}
+	for _, p := range c.graph.Packages {
+		u.add(c.model, p)
+	}
+	for _, comp := range c.model.Components {
+		for _, target := range comp.DependsOn {
+			if !u.components[[2]string{comp.ID, target}] {
+				c.addUnused(fmt.Sprintf("component %q lists %q in depends_on, but no production file of the component imports it", comp.ID, target))
+			}
+		}
+	}
+	for _, layer := range c.model.Layers {
+		for _, e := range layer.External {
+			if !slices.ContainsFunc(u.external[layer.ID], func(imp Import) bool { return model.MatchExternal(e.Path, imp.Path, imp.Module) }) {
+				c.addUnused(fmt.Sprintf("layer %q lists %q in external, but no package of the layer imports it", layer.ID, e.Path))
+			}
+		}
+	}
+}
+
+func (c *checker) addUnused(message string) {
+	c.add(finding.Finding{
+		Location: c.location,
+		Rule:     finding.UnusedDependency,
+		Message:  message,
+		Fix:      "Remove the entry in a design step, or add the import that it permits.",
+	})
+}
+
+// usedDependencies are the imports that can use an entry of the model.
+type usedDependencies struct {
+	// components has the source and target component of each import in a
+	// production file.
+	components map[[2]string]bool
+	// external maps a layer to its imports from other modules.
+	external map[string][]Import
+}
+
+func (u usedDependencies) add(m *model.Model, p Package) {
+	layer, _ := model.LayerOf(m, p.Path)
+	owner, owned := componentOwner(m, p.Path)
+	for _, f := range p.Files {
+		for _, imp := range f.Imports {
+			if imp.Module != m.Module {
+				if imp.Module != "" {
+					u.external[layer.ID] = append(u.external[layer.ID], imp)
+				}
+				continue
+			}
+			if target, ok := componentOwner(m, imp.Path); ok && owned && !f.Test {
+				u.components[[2]string{owner.ID, target.ID}] = true
+			}
+		}
+	}
 }
 
 // rules returns the rules that apply to a file of a package in layer. A test

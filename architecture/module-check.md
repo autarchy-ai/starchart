@@ -84,6 +84,28 @@ Those loads change only `GOOS`, `GOARCH` and `CGO_ENABLED`. They do not try othe
 The path and method rules use only the active target.
 [Check each target](../docs/check-module.md#check-each-target) gives the commands for more targets.
 
+## Unused dependencies
+
+The comparison also reports each `depends_on` and `external` entry without a use in the loaded files.
+[Decision 0021](../docs/decisions/0021-unused-dependencies.md) gives the reasons.
+
+The comparison uses the packages, imports and unread paths that the package loader supplies. It needs no other load, input or process.
+
+The protected asset is the agreement between the model and the code.
+
+| Boundary and threat | Control | Verification |
+| --- | --- | --- |
+| Model file: an entry permits more than the design needs | Each entry must have a use | An unused component and an unused external path each give a finding with status `1` |
+| Package loader: one target hides the only use | The files of all loads count | A use for a different port gives no finding |
+| Package loader: an unread file hides the only use | The comparison omits these findings and keeps the `unread-path` finding | An unread file gives status `1` and no `unused-dependency` finding |
+| Source: a test import makes a component dependency look necessary | Test files do not count for `depends_on` | An entry that only test files use gives a finding |
+| Source: a nested module makes an external entry look necessary | The match stops at the module boundary, as for permissions | An import from a nested module gives a finding for the parent entry |
+| Source: an import looks like a use because only its path matches | The module of the import decides if it is internal or external | A nested module import is no use of a component. An internal import is no use of an external entry |
+
+Test files need no `depends_on` entry. The `uses` list of the layer still limits their imports.
+
+An import that has no purpose, for example a blank import, still counts as a use. Review of the source is the control.
+
 ## Errors and incomplete coverage
 
 | Condition | Result |
@@ -94,6 +116,8 @@ The path and method rules use only the active target.
 | The model has a finding | Findings on standard error and status `1`. The check does not load the code. |
 | A design record has a defect, for example incorrect front matter | A finding and status `1`. The check continues with the code. |
 | A Go file exists that no load reads, or the check cannot list a directory | An `unread-path` finding and status `1`. |
+| A `depends_on` or `external` entry has no use in the code | An `unused-dependency` finding and status `1`. |
+| The module has no Go files | No packages to check. Component packages, `depends_on` entries and `external` entries in the model still give findings. |
 | The build for path and method rules is incomplete | An error and status `1`. |
 | The check is complete and has no findings | `starchart: no findings` on standard output and status `0`. |
 
@@ -106,7 +130,6 @@ These limits give no finding and no message:
 - The check skips `vendor` and `testdata` directories, nested modules, and names that start with `.` or `_`.
 - The check does not follow a symbolic link to a directory of Go source.
 - The check does not examine files that are not Go files, for example assembly files.
-- A module with no Go files has no packages to check.
 - The path and method rules do not examine other targets.
 
 Thus status `0` applies only to the selected flags and Go environment.

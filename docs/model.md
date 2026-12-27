@@ -21,7 +21,7 @@ For steps to create a model, see the [task guide](check-module.md#set-up-the-mod
 | `system`, `people`, `external_systems` | The C4 context. Each element has an `id`, a `name`, and a `description`. |
 | `relationships` | Connections between elements and containers. Each has `from`, `to`, `description`, and optional `technology` fields. |
 | `containers` | Deployable or runtime units. Each has an `id`, a `name`, a `technology`, and a `description`. |
-| `layers` | Package groups. Each has an `id`, a `directory`, a `description`, a `uses` list, and an `external` list. Each external entry has a `path` and a `reason`. The optional `isolated` field prohibits dependencies between components in the same layer. |
+| `layers` | Package groups. Each has an `id`, a `directory`, a `description`, a `uses` list, and an `external` list. Each external entry has a `path` and a `reason`. The optional `isolated` field prohibits dependencies between components in the same layer, but not in test files. |
 | `components` | Package owners. Each has an `id`, a `description`, a list of `containers`, and a list of `packages`. The optional `depends_on` and `modules` lists permit dependencies on other components and external modules. |
 | `test_modules` | External modules that test files can import. |
 | `test_support` | Optional list of test support package patterns. Examples include shared fakes and conformance suites. |
@@ -113,10 +113,12 @@ The checker loads the module's packages and test files with `golang.org/x/tools/
 - To import a package in a different layer, the importing layer must list that layer in `uses`.
 - To import a package from another module, the layer must have a matching `external` entry.
 - If the model has components, each package must have a component. Each component package pattern must match at least one package.
-- To import a package in a different component, the importing component must list that component in `depends_on`.
+- To import a package in a different component, the importing component must list that component in `depends_on`. This rule does not apply to test files.
 - To import a package from another module, the importing component must also list that module in `modules`.
 - Test files can import packages from `test_modules` without a layer or component entry.
-- Only test files and test support packages can import test support packages. Test files can import them without a component dependency. The layer check still applies.
+- Test files can import packages of other components without a component dependency, also in an isolated layer. The layer check still applies.
+- Only test files and test support packages can import test support packages.
+- Each `depends_on` entry and each `external` entry must have a [use in the code](#unused-dependencies).
 - A rule applies to the layers in its `scope` unless `except_components` excludes the component. For test files and test support packages, `test_files` must also be `true`.
 
 Import and symbol findings use file paths relative to the module root and physical line numbers.
@@ -142,6 +144,38 @@ Examples include a file with the `ignore` build tag and a file that needs cgo on
 If all files of a package are excluded, the checker still checks the other packages.
 It reports the excluded files as `unread-path` findings.
 Syntax, type and import errors still stop the load.
+
+### Unused dependencies
+
+An `unused-dependency` finding names the component or the layer, and the entry that the code does not use.
+Its location is the model file.
+
+| Entry | Use |
+| --- | --- |
+| A component in `depends_on` | A production file of the source component imports a package of that component. |
+| A path in `external` | A file of a package in the layer, also a test file, imports a package that the entry [matches](#matching). |
+
+Here, a production file is each file whose name does not end in `_test.go`. This includes files of test support packages and generated files in the module.
+
+An import in one file is sufficient, also if only one port selects that file.
+If two `external` entries match the same import, the code uses both entries.
+An import that `test_modules` permits also counts as a use of a matching `external` entry.
+
+The module of an imported package decides its type. An import from a nested module is not a use of a component.
+An import from the module of the model is not a use of an `external` entry.
+
+An entry of a component or a layer without packages has no use.
+
+If only test files import a component, remove its `depends_on` entry. Test files need no entry.
+
+```text
+architecture/model.yaml: unused-dependency: component "app" lists "store" in depends_on, but no production file of the component imports it
+	fix: Remove the entry in a design step, or add the import that it permits.
+architecture/model.yaml: unused-dependency: layer "core" lists "example.org/money/..." in external, but no package of the layer imports it
+	fix: Remove the entry in a design step, or add the import that it permits.
+```
+
+The checker omits these findings if it reports an `unread-path` or `module-path` finding, because the evidence is then incomplete.
 
 ### Path and method checks
 
@@ -877,7 +911,7 @@ The [trial design](../architecture/component-trial.md#permissions-and-restrictio
 - Compilation, tests and runtime behavior.
 - The symbol, import path and method rules.
 - Test files and files outside this build.
-- Component patterns without a package, and the owners of test support packages.
+- Component patterns without a package, unused dependencies, and the owners of test support packages.
 - Design records.
 
 A complete report gives status `0`, also with a new finding.
@@ -1114,7 +1148,7 @@ Put both selectors after all flags.
 
 The report compares packages and imports with the owners, layers, permissions, test support and custom import rules.
 It includes only the current build.
-The ordinary check also examines other targets, unread files, patterns without packages, symbols, path and method rules, and design records.
+The ordinary check also examines other targets, unread files, patterns without packages, unused dependencies, symbols, path and method rules, and design records.
 
 The JSON report has `report_version: 2`, `scope: "observed"` and the additional object `observations`.
 This object has `build`, `gaps`, `packages` and `path`.

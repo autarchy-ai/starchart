@@ -474,6 +474,9 @@ starchart
 This check needs no GitHub token. Go can need access to the module's dependencies when it loads packages.
 If the checker reports a finding, use its location and fix message to identify the change to make.
 
+An `unused-dependency` finding names a permission that the code does not use.
+Remove that entry from the model. If you use the base flags, also add a [design record](#number-a-design-record).
+
 To check only the model and design records, use this command.
 
 ```sh
@@ -570,7 +573,7 @@ The report shows each step with its import site, or “Unreachable in this build
 Add `-tests` to include test variants.
 
 The report gives status `0` also when it contains findings.
-Use the ordinary check in CI, because it also examines other targets, symbols, path and method rules, and design records.
+Use the ordinary check in CI, because it also examines other targets, unused dependencies, symbols, path and method rules, and design records.
 
 Protect reports that contain private architecture information.
 

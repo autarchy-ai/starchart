@@ -364,7 +364,7 @@ func TestTrialKeepsInputs(t *testing.T) {
 func TestTrialUnevaluated(t *testing.T) {
 	want := []string{
 		"compilation", "tests", "runtime behavior", "symbol rules", "import path rules", "method rules", "test files", "files outside this build",
-		"component patterns without a package", "owners of test support packages", "design records",
+		"component patterns without a package", "unused dependencies", "owners of test support packages", "design records",
 	}
 	build := trialBuild("p/client>p/store")
 	for _, trial := range []Trial{omit("client", "store"), {Model: apiAndStore(), ModelName: "next.yaml"}} {
@@ -437,6 +437,9 @@ func TestTrialFindingsMatchCheck(t *testing.T) {
 	m := trialModel("api=a", "store=b", "kit=kit")
 	m.Layers = append(m.Layers, model.Layer{ID: "other", Directory: "q"})
 	m.Layers[0].External = []model.External{{Path: "example.org/dep/sub", Reason: "Text."}}
+	for i := range m.Components {
+		m.Components[i].DependsOn = nil
+	}
 	m.Components[1].Packages = append(m.Components[1].Packages, testModule+"q/c", testModule+"outside")
 	m.Rules = []model.Rule{{ID: "no-unsafe", Description: "Text.", Fix: "Fix.", Scope: model.Scope{Layers: []string{"core"}}, ForbidImports: []string{"unsafe"}}}
 	graph, err := Load(t.Context(), dir)
