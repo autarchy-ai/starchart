@@ -6,6 +6,35 @@ import (
 	"testing"
 )
 
+// goValuesYAML is a version 2 model without defects. The regression check
+// builds this file without the other test files.
+const goValuesYAML = `version: 2
+module: example.com
+system: {id: shop, name: Shop, description: Sells things.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: server, name: Server, technology: Go, description: Serves the shop.}
+layers:
+  - id: core
+    directory: internal/core
+    description: Rules of the shop.
+    uses: []
+    external:
+      - path: example.com/money/...
+        reason: Money values.
+components: []
+test_modules: [github.com/google/go-cmp]
+rules:
+  - id: no-exec
+    description: No processes.
+    scope: {layers: [core], test_files: false}
+    forbid_imports: [os/exec]
+    forbid_symbols: [os.StartProcess, panic]
+    fix: Use an adapter job.
+`
+
 // TestRegressionVersionTwoGoValues checks that the version 2 schema accepts
 // each Go path and symbol that the Go rules accept, and that the two checks
 // together reject the other values.
@@ -17,7 +46,6 @@ func TestRegressionVersionTwoGoValues(t *testing.T) {
 		importPattern = "import pattern"
 		symbol        = "symbol"
 	)
-	base := strings.ReplaceAll(versionTwoYAML(), "example.com/shop", "example.com")
 	// Each entry has the text of the valid model and its replacement.
 	replacements := map[string][2]string{
 		modulePath:    {"module: example.com\n", "module: VALUE\n"},
@@ -59,11 +87,11 @@ func TestRegressionVersionTwoGoValues(t *testing.T) {
 	} {
 		t.Run(tc.field+" "+tc.value, func(t *testing.T) {
 			replacement := replacements[tc.field]
-			if strings.Count(base, replacement[0]) != 1 {
+			if strings.Count(goValuesYAML, replacement[0]) != 1 {
 				t.Fatalf("the model does not contain %q once", replacement[0])
 			}
 			value := strings.Replace(replacement[1], "VALUE", `"`+tc.value+`"`, 1)
-			data := strings.Replace(base, replacement[0], value, 1)
+			data := strings.Replace(goValuesYAML, replacement[0], value, 1)
 			m, findings, err := Parse([]byte(data), "model.yaml")
 			if err != nil {
 				t.Fatal(err)
