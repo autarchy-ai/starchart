@@ -278,3 +278,17 @@ func TestSuggestPackageConstraints(t *testing.T) {
 		}
 	}
 }
+
+func TestValidateRepeatedAPIConfiguration(t *testing.T) {
+	m := mustParse(t, validYAML)
+	// The identifier of a component can also identify a configuration.
+	m.APIConfigurations = []APIConfiguration{{ID: "linux", GOOS: "linux"}, {ID: m.Components[0].ID, GOOS: "linux"}}
+	if got := Validate(m, "model.yaml"); len(got) != 0 {
+		t.Errorf("Validate() of different identifiers = %v, want no findings", got)
+	}
+	m.APIConfigurations[1] = APIConfiguration{ID: "linux", GOOS: "windows"}
+	got := Validate(m, "model.yaml")
+	if want := `API configuration identifier "linux" is used more than once`; len(got) != 1 || got[0].Message != want {
+		t.Errorf("Validate() = %v, want one finding %q", got, want)
+	}
+}

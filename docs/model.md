@@ -5,6 +5,7 @@ The model describes one Go module. The default model is `architecture/model.yaml
 The `version` field selects the JSON schema that defines the format: [version 1](../schema/model.schema.json) or [version 2](../schema/model-v2.schema.json).
 
 Version 2 has all the version 1 fields and two more prohibitions for rules.
+It can also declare the builds that have [declared Go interfaces](#exported-apis).
 It also accepts more [Go paths and symbols](#go-paths-and-symbols).
 
 In version 2, each name, technology, description, reason and fix must contain a character that is not white space. Version 1 also accepts text that is only white space.
@@ -26,6 +27,7 @@ For steps to create a model, see the [task guide](check-module.md#set-up-the-mod
 | `test_modules` | External modules that test files can import. |
 | `test_support` | Optional list of test support package patterns. Examples include shared fakes and conformance suites. |
 | `rules` | Rules for imports, symbols, import paths, and methods. Each rule has an `id`, a `description`, a `scope`, and a `fix` message. The `scope` selects `layers` and has a `test_files` flag. Each rule has one or more [prohibitions](#prohibitions). The optional `except_components` list excludes components from the rule. |
+| `api_configurations` | Optional list of Go builds, only in version 2. Each has an `id`, a `goos`, a `goarch`, and an optional `tags` list. See [Exported APIs](#exported-apis). |
 
 ## Prohibitions
 
@@ -89,7 +91,7 @@ To use these values in a version 1 model, change the model to `version: 2`.
 The model must contain one YAML document. The checker reports schema findings by JSON pointer.
 It checks the rules below when the model meets the schema.
 
-- The system, people, external systems, containers, and components have unique IDs in one group. Layers and rules each have their own group of unique IDs.
+- The system, people, external systems, containers, and components have unique IDs in one group. Layers, rules, and API configurations each have their own group of unique IDs.
 - Each relationship connects two different elements or containers. Each other reference uses an ID from the applicable group.
 - Layer directories cannot overlap. Layer uses and component dependencies cannot contain cycles or references to themselves.
 - Module paths, package patterns, and forbidden import patterns must have valid Go paths. Component and test support package patterns must name paths in the module.
@@ -222,6 +224,85 @@ An error stops the check with status `1` and no findings.
 | `check the Go build and its dependencies` | Correct the build for the active target. |
 | `incomplete package inventory` | Make the evidence complete. For example, a method rule cannot check a file that uses cgo. Exclude the component of that file, or set `CGO_ENABLED=0` if the file is not necessary. |
 
+### Exported APIs
+
+Each entry of `api_configurations` declares one Go build.
+
+```yaml
+api_configurations:
+  - id: linux-amd64
+    goos: linux
+    goarch: amd64
+    tags: [integration]
+```
+
+The file `api/ID.txt` in the directory of the model declares the interface of each package in that build.
+For the default model, the file for this entry is `architecture/api/linux-amd64.txt`.
+
+The checker loads the production packages of each configuration with cgo disabled.
+It uses only the tags of the configuration, and not the tags in `GOFLAGS`.
+
+The checker compares only the declared builds.
+A file that only a different build includes gives no finding from this rule.
+
+A model without `api_configurations` needs no additional load, and the checker does not compare its exported APIs.
+
+The rule `exported-api` gives a finding for each of these conditions:
+
+- A line is only in the actual interface or only in the declared interface.
+- A package in the build has no declared interface. If the file does not exist, each package gives this finding.
+- The file declares a package that is not in the build.
+
+```text
+architecture/api/linux-amd64.txt: exported-api: package "example.com/m/api" in API configuration "linux-amd64" has a line that is not declared: func Close()
+	fix: Correct the code, or run "starchart inspect -api linux-amd64 -model architecture/model.yaml", review the actual interface and change the declared interface.
+```
+
+An interface file has text in this format:
+
+```text
+package example.com/m/api
+name api
+const Limit untyped int = 10
+func Open(dir string) (*handle, error)
+method (*handle) Close() error
+type Options struct{Name string "json:\"name\""}
+type handle struct{}
+```
+
+A `package` line starts the interface of one package. The order of the other lines has no meaning.
+
+| Line | Content |
+| --- | --- |
+| `name` | The package name. |
+| `const` | The type and the exact value. |
+| `var`, `func` | The type, or the signature with its parameter names. |
+| `type` | The type parameters and the underlying type, or the target of an alias. |
+| `field` | An exported field that an embedded type supplies, with its tag. |
+| `method` | An exported method of the type or of its pointer, also from an embedded type. |
+
+A struct shows only its exported fields.
+An interface with private methods has the method `_()`.
+A private type has lines only when the exported API uses it.
+
+A change of a function body, a private declaration or a private field gives no finding.
+A new name for a parameter, or for a private type that the exported API uses, gives a finding.
+
+These conditions are errors. They give status `1` and no findings:
+
+- A configuration builds no package. For example, its `goos` is not correct.
+- A package of the build does not compile.
+- An interface file has text before its first `package` line, or it has a package two times.
+
+A file that needs a tag also needs that tag in `GOFLAGS`. Otherwise the checker reports it as `unread-path`.
+
+If one file needs a tag and a different file excludes the same tag, each value of `GOFLAGS` gives this finding for one of them.
+A file that needs cgo is not in these builds.
+
+The Go settings `GOAMD64` and `GOEXPERIMENT`, and similar settings, can select different files. Use the same values for each check.
+
+See [Declare the exported API](check-module.md#declare-the-exported-api) for the procedure.
+
 ## Design records
 
 Design records are Markdown files. The default directory is `architecture/designs`.
@@ -244,6 +325,7 @@ A new slug for an existing design number is not a new record.
 
 The structural comparison ignores formatting, the order of lists, names, descriptions, technologies, reasons, and fix messages.
 It includes the model version and the ID, scope, exceptions and prohibitions of each rule.
+It also includes each API configuration, but not the interface files.
 
 An omitted optional list is the same as an empty list.
 Each relationship counts, so a second relationship between the same two endpoints is a structural change.
@@ -283,7 +365,7 @@ See [Check reservation tags](check-module.md#check-reservation-tags) for the ste
 starchart [-model path] [-designs dir] [-base-model path -base-designs path] [-reservations path] [-code=false]
 starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 starchart reserve -repo owner/name -issue N [-designs dir]
-starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]...]
+starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 ```
 
 All forms use the module root as the working directory.
@@ -295,7 +377,7 @@ Module checks and `reserve` also accept a leading `./`, a trailing separator and
 
 | Flag | Default | Meaning |
 | --- | --- | --- |
-| `-model` | `architecture/model.yaml` | Current model file. `inspect` has no default. |
+| `-model` | `architecture/model.yaml` | Current model file. For `inspect`, only `-components` and `-api` use this default. |
 | `-designs` | `architecture/designs` | Current design record directory. This flag applies to checks and reservations. |
 | `-base-model` | Empty | Model file from the base revision. Requires `-base-designs`. |
 | `-base-designs` | Empty | File with the base revision's record names, one for each line, as `git ls-tree --name-only` prints them. Requires `-base-model`. |
@@ -312,12 +394,13 @@ Module checks and `reserve` also accept a leading `./`, a trailing separator and
 
 ## Inspection
 
-`starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]...]` reads one active build without design records.
+`starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]` reads one active build without design records.
 
-Only `-components`, `-suggest -model path` and `-snapshot REVISION -model path` read an architecture model.
+Only `-components`, `-api`, `-suggest -model path` and `-snapshot REVISION -model path` read an architecture model.
 With `-model path`, `-components` reads a second model for a [trial](#component-trial).
 
 `-impact` reads reports and loads no build.
+`-api` prints the actual [interface file](#exported-apis) for one API configuration. It loads that build and not the active build.
 
 It preserves the build environment and disables external package drivers.
 It does not combine files from other targets as the ordinary checker does.
@@ -336,7 +419,7 @@ It does not combine files from other targets as the ordinary checker does.
 | `-edge` | Empty | Show one component dependency and its return path. Requires `-components` and `FROM:TO`. With a trial, select the cycle. |
 | `-omit` | Empty | Try the build without the imports of the second package in the first package. Requires `-components` and `PATH:PATH`. |
 | `-suggest` | `false` | Show candidate layers and component owners. |
-| `-model path` | None | Use a validated model with `-suggest`, `-snapshot` or `-components` only. With `-components`, try this model on the same build. |
+| `-model path` | None | Use a validated model with `-suggest`, `-snapshot`, `-components` or `-api` only. With `-components`, try this model on the same build. With `-api`, the default is `architecture/model.yaml`. |
 | `-snapshot` | Empty | Write a JSON snapshot with this commit ID. The snapshot always includes tests. |
 | `-impact` | `false` | Show the owners, importers, candidate tests and declaration uses of a change. Requires `-base`. |
 | `-package` | Empty | Propose a change to this package. Requires `-impact`. |
@@ -346,6 +429,7 @@ It does not combine files from other targets as the ordinary checker does.
 | `-report` | Empty | Write the import report of this module for a unit ID. Requires `-revision` and always writes JSON. |
 | `-revision` | Empty | Full Git object ID of the checkout. Requires `-report`. |
 | `-bind` | None | Revision of one selected module as a [binding](system.md#report-and-binding). Requires `-report`. Repeat for each module. |
+| `-api` | Empty | Print the actual Go interfaces for this API configuration ID. Does not permit `-tests`, `-json` or another query. |
 
 All six Boolean flags accept explicit values.
 All flags accept any order, one or two hyphens, and repetition.
@@ -357,7 +441,7 @@ With `-path`, exactly two operands are required after the flags.
 
 The command accepts `-suggest` with `-tests`, `-json` and an optional `-model path` or `-model=path`.
 It rejects operands and combinations with an active `-path`, `-components`, `-symbol`, `-type` or `-interface`.
-An explicit model requires a final true value for `-suggest` or `-components`, or `-snapshot`.
+An explicit model requires a final true value for `-suggest` or `-components`, or `-snapshot` or `-api`.
 
 Each model argument must be a nonempty relative path with forward slashes.
 Each segment must match `^[A-Za-z0-9_.-]+$` and must differ from `.` and `..`.
@@ -910,6 +994,7 @@ The [trial design](../architecture/component-trial.md#permissions-and-restrictio
 
 - Compilation, tests and runtime behavior.
 - The symbol, import path and method rules.
+- The declared interfaces of exported APIs.
 - Test files and files outside this build.
 - Component patterns without a package, unused dependencies, and the owners of test support packages.
 - Design records.
@@ -1148,7 +1233,7 @@ Put both selectors after all flags.
 
 The report compares packages and imports with the owners, layers, permissions, test support and custom import rules.
 It includes only the current build.
-The ordinary check also examines other targets, unread files, patterns without packages, unused dependencies, symbols, path and method rules, and design records.
+The ordinary check also examines other targets, unread files, patterns without packages, unused dependencies, symbols, path and method rules, exported APIs, and design records.
 
 The JSON report has `report_version: 2`, `scope: "observed"` and the additional object `observations`.
 This object has `build`, `gaps`, `packages` and `path`.

@@ -190,6 +190,7 @@ A finding that both views contain is not in the report.
 | `symbol rules` | The inventory has no symbol uses. |
 | `import path rules` | `forbid_reachable` applies to paths. |
 | `method rules` | The inventory has no method uses. |
+| `exported APIs` | The trial does not load the declared build configurations. |
 | `test files` | The inventory has production files only. |
 | `files outside this build` | The trial uses one target. |
 | `component patterns without a package` | One production build cannot show that a package does not exist. |
@@ -273,7 +274,7 @@ gaps []
 testSupport []
 assumption omitted "example.com/m/client" "example.com/m/store"
     site "client/client.go":3:10
-unevaluated ["compilation","tests","runtime behavior","symbol rules","import path rules","method rules","test files","files outside this build","component patterns without a package","unused dependencies","owners of test support packages","design records"]
+unevaluated ["compilation","tests","runtime behavior","symbol rules","import path rules","method rules","exported APIs","test files","files outside this build","component patterns without a package","unused dependencies","owners of test support packages","design records"]
 import removed "example.com/m/client" "example.com/m/store"
     site "client/client.go":3:10
 support "api" "store"

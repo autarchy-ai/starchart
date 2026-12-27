@@ -21,7 +21,8 @@ func (m *Model) SameStructure(other *Model) bool {
 		sameItems(m.Components, other.Components, componentKey, sameComponent) &&
 		sameStrings(m.TestModules, other.TestModules) &&
 		sameStrings(m.TestSupport, other.TestSupport) &&
-		sameItems(m.Rules, other.Rules, ruleKey, sameRule)
+		sameItems(m.Rules, other.Rules, ruleKey, sameRule) &&
+		sameItems(m.APIConfigurations, other.APIConfigurations, apiConfigurationKey, sameAPIConfiguration)
 }
 
 // sameItems pairs the items of two lists in the order of their keys, and
@@ -90,3 +91,9 @@ func sameRule(a, b Rule) bool {
 }
 
 func sameMethod(a, b Method) bool { return a == b }
+
+func apiConfigurationKey(c APIConfiguration) string { return c.ID }
+
+func sameAPIConfiguration(a, b APIConfiguration) bool {
+	return a.ID == b.ID && a.GOOS == b.GOOS && a.GOARCH == b.GOARCH && sameStrings(a.Tags, b.Tags)
+}

@@ -1,5 +1,10 @@
 .DEFAULT_GOAL := help
-.PHONY: help tools hygiene lint security test race mutation fuzz regression arch prose config ci-check
+.PHONY: help tools hygiene lint security test race mutation fuzz regression arch base-tree metrics impact views prose config ci-check
+
+# The targets write to .cache. A tracked symbolic link there can move a write out of the checkout.
+ifneq ($(shell git ls-files -- ':(icase).cache'),)
+$(error Git must not track files in .cache)
+endif
 
 MISE ?= mise
 GO = $(MISE) exec -- go
@@ -24,7 +29,8 @@ PROSE_INPUT = git ls-files -z -- '*.md' ':(glob,exclude)**/testdata/**' | xargs 
 endif
 
 help:
-	@echo 'Checks: make lint, make security, make test, make race, make mutation, make fuzz, make regression, make arch, make prose, make config, make hygiene'
+	@echo 'Checks: make lint, make security, make test, make race, make mutation, make fuzz, make regression, make arch, make metrics, make prose, make config, make hygiene'
+	@echo 'Reports for a review: make impact, make views'
 	@echo 'All checks, as CI runs them for a pull request to dev: make ci-check'
 	@echo 'The pull request from dev to main also runs: make race mutation'
 
@@ -100,6 +106,7 @@ fuzz:
 	$(GO) test -run='^$$' -fuzz='^FuzzParseComponentBase$$' -fuzztime=15s ./internal/code
 	$(GO) test -run='^$$' -fuzz='^FuzzParseSnapshot$$' -fuzztime=15s ./internal/code
 	$(GO) test -run='^$$' -fuzz='^FuzzParseChangedFiles$$' -fuzztime=15s ./internal/code
+	$(GO) test -run='^$$' -fuzz='^FuzzParseAPI$$' -fuzztime=15s ./internal/code
 	$(GO) test -run='^$$' -fuzz='^FuzzParseInspect$$' -fuzztime=15s ./cmd/starchart
 	$(GO) test -run='^$$' -fuzz='^FuzzParseInspectSelector$$' -fuzztime=15s ./cmd/starchart
 	$(GO) test -run='^$$' -fuzz='^FuzzParse$$' -fuzztime=15s ./internal/model
@@ -124,6 +131,46 @@ arch:
 		git ls-tree --name-only "$$BASE_REV" architecture/designs/ > .cache/base-designs.txt; \
 		$(GO) run ./cmd/starchart -reservations .cache/reservations.txt -base-model .cache/base-model.yaml -base-designs .cache/base-designs.txt; \
 	else $(GO) run ./cmd/starchart -reservations .cache/reservations.txt; fi
+
+# The reports use one build target, because Starchart compares only reports of equal builds.
+# go run builds Starchart for the host, and env gives the build target to Starchart only.
+REPORT_BUILD = GOOS=linux GOARCH=amd64 CGO_ENABLED=0
+STARCHART = $(GO) run -exec 'env $(REPORT_BUILD)' ./cmd/starchart
+STARCHART_AT = $(GO) run -exec "env -C .cache/trees/$(1) $(REPORT_BUILD)" ./cmd/starchart
+# The files of one commit, without a change to the Git worktrees.
+EXTRACT = mkdir -p .cache/trees/$(1) && git archive --output .cache/trees/$(1).tar $(1) && tar -xf .cache/trees/$(1).tar -C .cache/trees/$(1)
+
+# The base is the merge base of HEAD and BASE_REV.
+base-tree:
+	mkdir -p .cache
+	git merge-base --end-of-options HEAD "$${BASE_REV:-origin/dev}" > .cache/base-id
+	@base=$$(cat .cache/base-id) && $(call EXTRACT,$$base)
+
+# The changes of the component dependencies since the base. This target sets no limit.
+# Only an incompatible base, for example after a change of the module path, gives the current
+# report without a comparison. All other errors fail.
+metrics: base-tree
+	@base=$$(cat .cache/base-id) && $(call STARCHART_AT,$$base) inspect -components -json > .cache/base-components.json
+	@$(STARCHART) inspect -components -base .cache/base-components.json 2> .cache/metrics-errors.txt || { \
+		cat .cache/metrics-errors.txt >&2; \
+		grep -q 'base report is incompatible' .cache/metrics-errors.txt && $(STARCHART) inspect -components; }
+
+# The owners, importers, candidate tests and declaration uses of the commits since the base.
+impact: base-tree
+	@base=$$(cat .cache/base-id) && head=$$(git rev-parse HEAD) || exit 1; \
+	if [ "$$base" = "$$head" ]; then echo 'The branch has no commit after the merge base.' >&2; exit 1; fi; \
+	$(call EXTRACT,$$head) \
+		&& $(call STARCHART_AT,$$base) inspect -snapshot "$$base" -model architecture/model.yaml > .cache/base-snapshot.json \
+		&& $(call STARCHART_AT,$$head) inspect -snapshot "$$head" -model architecture/model.yaml > .cache/head-snapshot.json \
+		&& git diff --name-only -z --no-renames "$$base" "$$head" > .cache/changes \
+		&& $(STARCHART) inspect -impact -base .cache/base-snapshot.json -head .cache/head-snapshot.json \
+			-revisions "$$base:$$head" -changes .cache/changes
+
+# Local views of the model with the imports of one build. They can become stale, so Git ignores them.
+views:
+	mkdir -p .cache
+	$(STARCHART) view -observed > .cache/architecture.html
+	$(STARCHART) view -observed -format json > .cache/architecture.json
 
 # The download stops before extraction when the SHA-256 is not the recorded value.
 # The ste-cli installer of the package verifies the ste-cli archive in the same way.
@@ -153,4 +200,4 @@ config:
 	$(MISE) exec -- uv run --locked --no-build coverage run --source=scripts,producers -m unittest discover -s tests
 	$(MISE) exec -- uv run --locked --no-build coverage xml -o .cache/python-coverage.xml
 
-ci-check: lint security test fuzz regression arch prose config
+ci-check: lint security test fuzz regression arch metrics prose config

@@ -1,5 +1,5 @@
 # The architecture model of Starchart, which the checker also checks.
-version: 1
+version: 2
 module: github.com/autarchy-ai/starchart
 
 system:
@@ -60,7 +60,7 @@ layers:
     external: []
   - id: code
     directory: internal/code
-    description: Loads Go packages for model checks, for path and method rules in the active build, and for inspection of one build. Groups packages by directory and owner. Traces changed packages to owners, importers and tests, and changed declarations to their uses. Tries an import removal or a second model on one build. Maps one build and caller bindings to an import report. Compares local import reports with system permissions.
+    description: Loads Go packages for model checks, for path and method rules in the active build, for exported APIs in declared builds, and for inspection of one build. Groups packages by directory and owner. Traces changed packages to owners, importers and tests, and changed declarations to their uses. Tries an import removal or a second model on one build. Maps one build and caller bindings to an import report. Compares local import reports with system permissions.
     uses: [model, finding]
     external:
       - path: golang.org/x/tools/go/packages
@@ -108,7 +108,7 @@ components:
     depends_on: [code, record, model, finding]
   - id: code
     containers: [checker]
-    description: Loads Go packages for model checks. Applies path and method rules to the active build. Gives inventory, declaration, type, shortest import path and import rule evidence for one build. Groups packages into ownership candidates. Measures component dependencies from production imports and compares them with a base report. Compares one build before and after a trial import removal or ownership change. Captures revision snapshots and traces changed packages to owners, importers and tests, and changed declarations to their uses. Maps one build and caller bindings to an import report. Compares local import reports with system permissions.
+    description: Loads Go packages for model checks. Applies path and method rules to the active build. Compares exported APIs with declared interfaces for each declared build. Gives inventory, declaration, type, shortest import path and import rule evidence for one build. Groups packages into ownership candidates. Measures component dependencies from production imports and compares them with a base report. Compares one build before and after a trial import removal or ownership change. Captures revision snapshots and traces changed packages to owners, importers and tests, and changed declarations to their uses. Maps one build and caller bindings to an import report. Compares local import reports with system permissions.
     packages: [github.com/autarchy-ai/starchart/internal/code]
     depends_on: [model, finding]
     modules: [golang.org/x/tools, golang.org/x/mod]
@@ -162,3 +162,51 @@ rules:
     forbid_imports: [os/exec]
     forbid_symbols: [os.StartProcess]
     fix: Use a library, or let golang.org/x/tools/go/packages run the go command.
+
+  - id: no-file-changes
+    description: >-
+      Starchart creates, changes and deletes no files. It writes only to the
+      standard streams.
+    scope:
+      layers: [command, code, record, model, schema, finding]
+      test_files: false
+    forbid_imports: [io/ioutil, syscall]
+    forbid_symbols:
+      - os.Chmod
+      - os.Chown
+      - os.Chtimes
+      - os.CopyFS
+      - os.Create
+      - os.CreateTemp
+      - os.Lchown
+      - os.Link
+      - os.Mkdir
+      - os.MkdirAll
+      - os.MkdirTemp
+      - os.NewFile
+      - os.OpenFile
+      - os.Remove
+      - os.RemoveAll
+      - os.Rename
+      - os.Symlink
+      - os.Truncate
+      - os.WriteFile
+    forbid_methods:
+      - {package: os, receiver: Root, method: Chmod}
+      - {package: os, receiver: Root, method: Chown}
+      - {package: os, receiver: Root, method: Chtimes}
+      - {package: os, receiver: Root, method: Create}
+      - {package: os, receiver: Root, method: Lchown}
+      - {package: os, receiver: Root, method: Link}
+      - {package: os, receiver: Root, method: Mkdir}
+      - {package: os, receiver: Root, method: MkdirAll}
+      - {package: os, receiver: Root, method: OpenFile}
+      - {package: os, receiver: Root, method: Remove}
+      - {package: os, receiver: Root, method: RemoveAll}
+      - {package: os, receiver: Root, method: Rename}
+      - {package: os, receiver: Root, method: Symlink}
+      - {package: os, receiver: Root, method: WriteFile}
+      - {package: os, receiver: File, method: Chmod}
+      - {package: os, receiver: File, method: Chown}
+      - {package: os, receiver: File, method: Truncate}
+    fix: Write the result to an io.Writer that the caller supplies.

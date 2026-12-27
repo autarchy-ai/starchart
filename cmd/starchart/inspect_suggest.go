@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,6 +24,15 @@ func inspectOwners(ctx context.Context, dir string, opts inspectOptions) (code.O
 		}
 	}
 	return code.InspectSuggest(ctx, dir, opts.tests, m)
+}
+
+// inspectAPI returns the actual Go interfaces for one API configuration.
+func inspectAPI(ctx context.Context, dir string, opts inspectOptions) (string, error) {
+	m, err := confinedModel(dir, cmp.Or(opts.model, defaultModel))
+	if err != nil {
+		return "", err
+	}
+	return code.InspectAPI(ctx, dir, m, opts.api)
 }
 
 // confinedModel reads a complete valid model from a regular file below dir.

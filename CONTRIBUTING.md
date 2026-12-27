@@ -21,7 +21,7 @@ Contributions are welcome when they keep the checker generic, tested and documen
 
 ## Check a change
 
-`make ci-check` runs these checks: lint, security, tests, fuzzing, regression proof, the self-check, prose and the configuration checks.
+`make ci-check` runs these checks: lint, security, tests, fuzzing, regression proof, the self-check, component metrics, prose and the configuration checks.
 CI runs them for each pull request.
 
 The race detector and mutation testing run in CI only for the pull request from `dev` to `main`. Their targets are `make race` and `make mutation`.
@@ -30,6 +30,24 @@ The race detector and mutation testing run in CI only for the pull request from 
 Run `make help` for the individual checks.
 
 To check only the changed documents, give their paths: `make prose PROSE_PATHS="README.md docs/model.md"`.
+
+## Examine the architecture of a change
+
+These commands use local files only. The Make targets build Starchart from your checkout.
+
+1. Before you move code or change an exported declaration, [trace the change](docs/check-module.md#before-a-change).
+   The report shows owners, importers, candidate tests and uses.
+   To try a removed import or a different owner, [try the change](docs/check-module.md#try-a-change-before-an-edit) first.
+2. Run `make metrics` to see the changed component dependencies and new cycles of your working tree.
+   This report sets no limit, but an incomplete report fails.
+3. Commit the change, then run `make impact`. It compares two commits and does not include other changes.
+
+   Use the report to put review and tests in order. Do not use it to omit tests.
+4. Run `make views`, then open `.cache/architecture.html` in a browser to see the architecture.
+   For other tools, `.cache/architecture.json` has the same data. See the [view guide](docs/architecture-views.md).
+
+`make metrics` and `make impact` start from the merge base with `origin/dev`.
+Set `BASE_REV` to use a different base, for example `BASE_REV=HEAD~2 make impact`.
 
 ## Follow the standards
 

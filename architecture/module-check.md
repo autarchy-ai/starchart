@@ -8,6 +8,7 @@ Related designs describe the other boundaries:
 
 - [Decision 0005](../docs/decisions/0005-design-number-reservations.md#data-flow) describes the reservation tags and the token of `starchart reserve`. Decision [0020](../docs/decisions/0020-issue-numbers-as-design-numbers.md) keeps that mechanism. The ordinary check reads no token.
 - [Path and method rules](architecture-policy.md#data-flow) describes the additional load for one active build.
+- [Exported APIs](exported-api.md#data-flow) describes the loads for the declared build configurations.
 
 ## Data flow
 
@@ -53,11 +54,15 @@ flowchart LR
 
 In this check, Starchart writes no project files and makes no network requests. The Go command can do both.
 
+In this repository, the model rule `no-file-changes` prohibits the standard library functions and methods that change files.
+[Design 0158](designs/0158-no-file-changes.md) gives the limits of this rule.
+
 ## Inputs
 
 | Input | Source | What the caller must trust |
 | --- | --- | --- |
 | Model and design records | `-model` and `-designs`, below the module root | The check follows symbolic links, so a link can select a file outside the module. |
+| Interface files | `api` in the directory of the model | The same as for the model. A change to a file accepts an API change, so review must include these files. |
 | Base model and base record list | `-base-model` and `-base-designs`, at any path | The files must come from the correct base revision. The checker does not read Git. |
 | Reservation tags | `-reservations`, at any path | The caller must fetch the tags from the correct remote. |
 | Module files and source | The working directory | `go.mod` must be in this directory. The check rejects loaded source that a link puts outside the module. |
@@ -72,7 +77,7 @@ The checker keeps these settings, but it rejects a source overlay in `GOFLAGS`.
 For the ordinary load, `GOPACKAGESDRIVER` or a `gopackagesdriver` program in `PATH` can replace the Go command.
 
 The caller must trust that program. Set `GOPACKAGESDRIVER=off` to prevent its use.
-The load for path and method rules always sets this value.
+The load for path and method rules and the loads for exported APIs always set this value.
 
 ## Target selection
 
@@ -82,12 +87,13 @@ The [code checks](../docs/model.md#code-checks) describe the additional loads fo
 Those loads change only `GOOS`, `GOARCH` and `CGO_ENABLED`. They do not try other build tags.
 
 The path and method rules use only the active target.
+The comparison of exported APIs uses only the [declared configurations](exported-api.md#configurations).
 [Check each target](../docs/check-module.md#check-each-target) gives the commands for more targets.
 
 ## Unused dependencies
 
 The comparison also reports each `depends_on` and `external` entry without a use in the loaded files.
-[Decision 0021](../docs/decisions/0021-unused-dependencies.md) gives the reasons.
+[Decision 0022](../docs/decisions/0022-unused-dependencies.md) gives the reasons.
 
 The comparison uses the packages, imports and unread paths that the package loader supplies. It needs no other load, input or process.
 
@@ -119,12 +125,14 @@ An import that has no purpose, for example a blank import, still counts as a use
 | A `depends_on` or `external` entry has no use in the code | An `unused-dependency` finding and status `1`. |
 | The module has no Go files | No packages to check. Component packages, `depends_on` entries and `external` entries in the model still give findings. |
 | The build for path and method rules is incomplete | An error and status `1`. |
+| An interface file is malformed, or a load for a declared configuration fails | An error and status `1`. |
 | The check is complete and has no findings | `starchart: no findings` on standard output and status `0`. |
 
 These limits give no finding and no message:
 
 - `-code=false` skips all code checks.
 - A `-designs` directory that does not exist counts as a directory with no records.
+- Without `api_configurations` in the model, the check does not compare exported APIs.
 - Without the base flags, the check does not compare the model with a base revision.
 - Without `-reservations`, the check does not compare record numbers with issues or tags.
 - The check skips `vendor` and `testdata` directories, nested modules, and names that start with `.` or `_`.
@@ -150,5 +158,8 @@ Thus status `0` applies only to the selected flags and Go environment.
 
 In this repository, the `Check` job gets the full Git history and sets `BASE_REV` to the base commit of the pull request.
 For a push, a manual run or a promotion from `dev` to `main`, it compares the commit with itself.
+
+The job also runs `make metrics`, which reports the changed component dependencies.
+[Decision 0021](../docs/decisions/0021-starchart-in-this-repository.md) gives its data flow and its effect on the build.
 
 The job does not keep the checkout credentials.

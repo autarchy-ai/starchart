@@ -301,7 +301,12 @@ func dirPatterns(names []string) []string {
 
 // env returns the environment of the go command for a load of the port.
 func (p port) env() []string {
-	return append(os.Environ(), "GOOS="+p.goos, "GOARCH="+p.goarch, "CGO_ENABLED=0")
+	return append(os.Environ(), p.settings()...)
+}
+
+// settings returns the environment entries that select the port without cgo.
+func (p port) settings() []string {
+	return []string{"GOOS=" + p.goos, "GOARCH=" + p.goarch, "CGO_ENABLED=0"}
 }
 
 // modulePath reads the module path from the go.mod file in dir. It reads the

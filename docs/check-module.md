@@ -514,6 +514,44 @@ GOFLAGS=-tags=integration starchart
 
 A check that passes for one target does not prove the rules for a different target.
 
+## Declare the exported API
+
+Model version 2 can require a declared interface for each package.
+The check then fails when the exported API changes before its declaration.
+
+1. Set `version: 2` in the model.
+2. Add an [API configuration](model.md#exported-apis) for each Go build that you support.
+
+   ```yaml
+   api_configurations:
+     - id: linux-amd64
+       goos: linux
+       goarch: amd64
+   ```
+
+3. Add a [design record](#number-a-design-record) for this structural change.
+4. Print the actual interface of each configuration.
+
+   ```sh
+   mkdir -p architecture/api
+   starchart inspect -api linux-amd64 > architecture/api/linux-amd64.txt
+   ```
+
+5. Review each file. It declares the exported API that the project permits.
+6. Run `starchart`, and commit the model and the interface files together.
+
+To change an exported API, first change the interface file and get a review of that change.
+Then change the code until `starchart` gives no `exported-api` finding.
+
+To see the difference after a code change, compare the actual interface with the file.
+
+```sh
+starchart inspect -api linux-amd64 | diff architecture/api/linux-amd64.txt -
+```
+
+Starchart never changes an interface file.
+A pull request can change the code and the interface file together, so always review the interface files.
+
 ## Generate a local report
 
 From the module root, write a report to a local file.
@@ -573,7 +611,7 @@ The report shows each step with its import site, or “Unreachable in this build
 Add `-tests` to include test variants.
 
 The report gives status `0` also when it contains findings.
-Use the ordinary check in CI, because it also examines other targets, unused dependencies, symbols, path and method rules, and design records.
+Use the ordinary check in CI, because it also examines other targets, unused dependencies, symbols, path and method rules, exported APIs, and design records.
 
 Protect reports that contain private architecture information.
 
