@@ -76,8 +76,10 @@ Version 1 keeps `schema/model.schema.json`.
 Version 2 uses `schema/model-v2.schema.json` with its own identifier.
 Each schema compiles once without external access.
 
+The required text of version 2 must contain a character that is not white space.
+Version 1 keeps its published constraint.
+
 Version 2 keeps the version 1 rule fields.
-Its required text must contain a character that is not white space. Version 1 keeps its published constraint.
 Each rule must have one or more of the four prohibition fields.
 
 Each prohibition list must contain one or more different entries.
