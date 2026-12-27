@@ -28,7 +28,7 @@ func FuzzParse(f *testing.F) {
 				t.Fatalf("Parse() returned a model with findings %v", findings)
 			}
 			_ = Validate(m, "model.yaml")
-			_ = m.Structure()
+			_ = m.SameStructure(m)
 		}
 	})
 }

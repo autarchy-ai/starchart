@@ -186,28 +186,6 @@ func TestDecodeYAML(t *testing.T) {
 	}
 }
 
-func TestStructureDropsText(t *testing.T) {
-	a := mustParse(t, validYAML)
-	b := mustParse(t, strings.NewReplacer(
-		"Sells things.", "Sells goods.",
-		"Money values.", "Amounts.",
-		"No processes.", "Never start processes.",
-		"Use an adapter job.", "Use a job.",
-		"technology: HTTPS", "technology: TLS",
-		"The cart.", "The basket.",
-	).Replace(validYAML))
-	if diff := cmp.Diff(a.Structure(), b.Structure()); diff != "" {
-		t.Errorf("Structure() differs after text changes (-a +b):\n%s", diff)
-	}
-	if a.Structure().Layers[1].External[0].Reason != "" {
-		t.Errorf("Structure() keeps an external reason")
-	}
-	c := mustParse(t, strings.Replace(validYAML, "uses: [core]\n    isolated", "uses: []\n    isolated", 1))
-	if cmp.Equal(a.Structure(), c.Structure()) {
-		t.Errorf("Structure() hides a change of layer uses")
-	}
-}
-
 func TestMatchPattern(t *testing.T) {
 	tests := []struct {
 		pattern, path string
@@ -307,38 +285,5 @@ func TestParseVersionTwo(t *testing.T) {
 	}
 	if got := Validate(m, "model.yaml"); len(got) != 0 {
 		t.Errorf("Validate() = %v, want no findings", got)
-	}
-}
-
-func TestStructureVersionTwoRules(t *testing.T) {
-	base := mustParse(t, versionTwoYAML()).Structure()
-	for _, tc := range []struct {
-		name, old, new string
-		same           bool
-	}{
-		{"version", "version: 2", "version: 1", false},
-		{"rule id", "id: no-exec", "id: no-run", false},
-		{"scope layers", "layers: [core, adapter]", "layers: [core]", false},
-		{"scope tests", "test_files: false", "test_files: true", false},
-		{"exception", "    except_components: [cart]\n", "", false},
-		{"reachable", "adapter/...]", "adapter]", false},
-		{"method package", "package: net/http", "package: net/rpc", false},
-		{"method receiver", "receiver: Client", "receiver: Server", false},
-		{"method name", "method: Do", "method: Get", false},
-		{"rule text", "description: No processes.", "description: None.", true},
-		{"fix", "fix: Use an adapter job.", "fix: Use a job.", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if !strings.Contains(versionTwoYAML(), tc.old) {
-				t.Fatalf("versionTwoYAML does not contain %q", tc.old)
-			}
-			var m Model
-			if err := DecodeYAML([]byte(strings.Replace(versionTwoYAML(), tc.old, tc.new, 1)), &m); err != nil {
-				t.Fatal(err)
-			}
-			if got := cmp.Equal(base, m.Structure()); got != tc.same {
-				t.Errorf("same structure = %t, want %t", got, tc.same)
-			}
-		})
 	}
 }

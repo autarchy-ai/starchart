@@ -125,10 +125,7 @@ func TestCheckChange(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := CheckChange(base, tc.head, []string{"0001-a.md"}, tc.headNames, "model.yaml")
-			if err != nil {
-				t.Fatalf("CheckChange() error = %v", err)
-			}
+			got := CheckChange(base, tc.head, []string{"0001-a.md"}, tc.headNames, "model.yaml")
 			if len(got) != tc.want {
 				t.Errorf("CheckChange() = %v, want %d findings", got, tc.want)
 			}
@@ -171,13 +168,13 @@ func TestCheckChangeVersionTwoRules(t *testing.T) {
 		"exception": {modelOf(2, func(r *model.Rule) { r.ExceptComponents = []string{"app"} }), 1},
 	} {
 		t.Run(name, func(t *testing.T) {
-			got, err := CheckChange(base, tc.head, []string{"0001-a.md"}, []string{"0001-a.md"}, "model.yaml")
-			if err != nil || len(got) != tc.want {
-				t.Errorf("CheckChange() = %v, %v, want %d findings", got, err, tc.want)
+			got := CheckChange(base, tc.head, []string{"0001-a.md"}, []string{"0001-a.md"}, "model.yaml")
+			if len(got) != tc.want {
+				t.Errorf("CheckChange() = %v, want %d findings", got, tc.want)
 			}
-			got, err = CheckChange(base, tc.head, []string{"0001-a.md"}, []string{"0001-a.md", "0002-b.md"}, "model.yaml")
-			if err != nil || len(got) != 0 {
-				t.Errorf("CheckChange() with a new record = %v, %v, want no findings", got, err)
+			got = CheckChange(base, tc.head, []string{"0001-a.md"}, []string{"0001-a.md", "0002-b.md"}, "model.yaml")
+			if len(got) != 0 {
+				t.Errorf("CheckChange() with a new record = %v, want no findings", got)
 			}
 		})
 	}

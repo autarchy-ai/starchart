@@ -259,7 +259,7 @@ func checkChange(fsys fs.FS, opts options, head *model.Model) ([]finding.Finding
 	if err != nil {
 		return nil, err
 	}
-	return record.CheckChange(base, head, baseNames(listing), headNames, opts.model)
+	return record.CheckChange(base, head, baseNames(listing), headNames, opts.model), nil
 }
 
 // baseNames returns the record file names in the whole listing with one path

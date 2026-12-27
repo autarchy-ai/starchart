@@ -142,6 +142,36 @@ test_modules: []
 rules: []
 `
 
+// TestRegressionReorderedModel checks that a new order of layers and of the
+// layers in a uses list needs no design record.
+func TestRegressionReorderedModel(t *testing.T) {
+	const (
+		core  = "  - {id: core, directory: internal/core, description: The core., uses: [], external: []}\n"
+		store = "  - {id: store, directory: internal/store, description: The store., uses: [], external: []}\n"
+		first = "  - {id: command, directory: cmd/m, description: The command., uses: [core, store], external: []}\n"
+		last  = "  - {id: command, directory: cmd/m, description: The command., uses: [store, core], external: []}\n"
+	)
+	before, rest, _ := strings.Cut(regressionCheckModel, "layers:\n")
+	_, after, _ := strings.Cut(rest, "components: []\n")
+	modelOf := func(layers string) []byte {
+		return []byte(before + "layers:\n" + layers + "components: []\n" + after)
+	}
+	dir := t.TempDir()
+	baseModel, baseDesigns := filepath.Join(dir, "model.yaml"), filepath.Join(dir, "designs.txt")
+	if err := os.WriteFile(baseModel, modelOf(first+core+store), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(baseDesigns, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fsys := fstest.MapFS{"architecture/model.yaml": {Data: modelOf(store + core + last)}}
+	var out, stderr bytes.Buffer
+	status := run(t.Context(), []string{"-code=false", "-base-model", baseModel, "-base-designs", baseDesigns}, fsys, ".", environment{}, &out, &stderr)
+	if status != 0 || stderr.Len() != 0 {
+		t.Errorf("run() = %d, %q, want 0 and no findings", status, stderr.String())
+	}
+}
+
 type regressionFailWriter struct{}
 
 func (regressionFailWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
