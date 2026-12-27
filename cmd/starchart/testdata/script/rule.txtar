@@ -1,3 +1,8 @@
+baseline
+cp env.txt internal/core/core.go
+cp architecture/model.yaml base.yaml
+replace base.yaml 'directory: internal/core' 'directory: internal/kernel'
+
 # Code that breaks a rule fails with the finding, its fix and the count.
 exitcode 1 starchart
 ! stdout .
@@ -31,48 +36,7 @@ stderr '^invalid.yaml'
 stderr '^records/0001-bad.md: design-record: '
 ! stderr 'os.Getenv'
 
--- go.mod --
-module example.com/m
-
-go 1.27
--- architecture/model.yaml --
-version: 1
-module: example.com/m
-system:
-  id: m
-  name: M
-  description: A system.
-people: []
-external_systems: []
-relationships: []
-containers:
-  - id: app
-    name: App
-    technology: Go
-    description: The application.
-layers:
-  - id: core
-    directory: internal/core
-    description: The core.
-    uses: []
-    external: []
-components: []
-test_modules: []
-rules:
-  - id: no-env
-    description: The core reads no environment variable.
-    scope:
-      layers: [core]
-      test_files: false
-    forbid_symbols: [os.Getenv]
-    fix: Pass the value in.
--- architecture/designs/0001-start.md --
----
-design: 1
-issue: 1
-title: Start
----
--- internal/core/core.go --
+-- env.txt --
 package core
 
 import "os"
@@ -85,37 +49,6 @@ No front matter.
 version: 1
 -- base.txt --
 architecture/designs/0001-start.md
--- base.yaml --
-version: 1
-module: example.com/m
-system:
-  id: m
-  name: M
-  description: A system.
-people: []
-external_systems: []
-relationships: []
-containers:
-  - id: app
-    name: App
-    technology: Go
-    description: The application.
-layers:
-  - id: core
-    directory: internal/kernel
-    description: The core.
-    uses: []
-    external: []
-components: []
-test_modules: []
-rules:
-  - id: no-env
-    description: The core reads no environment variable.
-    scope:
-      layers: [core]
-      test_files: false
-    forbid_symbols: [os.Getenv]
-    fix: Pass the value in.
 -- want-both.txt --
 internal/core/core.go:6: no-env: use of os.Getenv breaks the rule: The core reads no environment variable.
 	fix: Pass the value in.

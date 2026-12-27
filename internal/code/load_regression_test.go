@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
 	"github.com/autarchy-ai/starchart/internal/finding"
 	"github.com/autarchy-ai/starchart/internal/model"
@@ -193,6 +194,61 @@ func TestRegressionLoadReadsFilesOfOtherPorts(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"p/ignored.go"}, g.Unread); diff != "" {
 		t.Errorf("Unread mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestRegressionLoadKeepsSymbolsOfSharedFiles checks that Load keeps each
+// symbol use of a file that several ports share. The name panic of the shared
+// file is a package function on Linux and the builtin function on Windows.
+func TestRegressionLoadKeepsSymbolsOfSharedFiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("loads packages with the go command")
+	}
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"go.mod":                        "module example.com/shop\n\ngo 1.27.0\n",
+		"internal/core/shared.go":       "package core\n\nimport \"os\"\n\nfunc stop() {\n\tpanic(os.Getenv(\"A\"))\n}\n",
+		"internal/core/stop_linux.go":   "package core\n\nfunc panic(string) {}\n",
+		"internal/core/stop_windows.go": "package core\n",
+	})
+	m := &model.Model{
+		Version: 1,
+		Module:  "example.com/shop",
+		Layers:  []model.Layer{{ID: "core", Directory: "internal/core"}},
+		Rules: []model.Rule{{
+			ID: "no-panic", Description: "No panic.", Fix: "Return an error.",
+			Scope: model.Scope{Layers: []string{"core"}}, ForbidSymbols: []string{"panic"},
+		}},
+	}
+	t.Setenv("GOARCH", "amd64")
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			t.Setenv("GOOS", goos)
+			g, err := Load(t.Context(), dir)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			want := []Package{{Path: "example.com/shop/internal/core", Files: []File{
+				{
+					Name:    "internal/core/shared.go",
+					Imports: []Import{{Path: "os", Line: 3}},
+					Symbols: []Symbol{{Name: "os.Getenv", Line: 6}, {Name: "panic", Line: 6}},
+				},
+				{Name: "internal/core/stop_linux.go"},
+				{Name: "internal/core/stop_windows.go"},
+			}}}
+			byName := cmpopts.SortSlices(func(x, y Symbol) bool { return x.Name < y.Name })
+			if diff := cmp.Diff(want, g.Packages, byName); diff != "" {
+				t.Errorf("packages mismatch (-want +got):\n%s", diff)
+			}
+			var got []string
+			for _, f := range Check(m, "model.yaml", g) {
+				got = append(got, f.Rule+" "+f.Location)
+			}
+			if diff := cmp.Diff([]string{"no-panic internal/core/shared.go:6"}, got); diff != "" {
+				t.Errorf("findings mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 

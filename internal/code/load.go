@@ -59,7 +59,8 @@ type File struct {
 	Test bool
 	// Imports are the import declarations of the file.
 	Imports []Import
-	// Symbols are the uses of symbols from other packages.
+	// Symbols are the uses of symbols from other packages, in all the loads
+	// that read the file.
 	Symbols []Symbol
 }
 
@@ -399,6 +400,8 @@ func modulePaths(roots []*packages.Package) map[string]string {
 
 // A graphBuilder merges the packages of one or more loads of a module into one
 // Package for each import path. The first load that reads a file gives it.
+// Each later load of the file adds only the symbol uses that are new, because
+// the other files of a build can change the object that a name refers to.
 type graphBuilder struct {
 	byPath map[string]*Package
 	read   map[string]bool
@@ -406,8 +409,8 @@ type graphBuilder struct {
 }
 
 // add loads the packages of the module that match the patterns with the
-// environment env, and adds the files that no earlier load read. A nil env is
-// the environment of the process.
+// environment env. It adds the files that no earlier load read, and the new
+// symbol uses of the other files. A nil env is the environment of the process.
 func (b *graphBuilder) add(ctx context.Context, env, patterns []string) error {
 	deps, err := load(&packages.Config{Context: ctx, Dir: b.root, Env: env, Tests: true, Mode: packages.NeedName | packages.NeedImports | packages.NeedDeps | packages.NeedModule}, patterns...)
 	if err != nil {
@@ -453,18 +456,29 @@ func (b *graphBuilder) addPackage(p *packages.Package, modules map[string]string
 			return err
 		}
 		name = filepath.ToSlash(name)
-		if b.read[name] {
-			continue
-		}
-		b.read[name] = true
+		file := fileOf(p, syntax, name, modules)
 		gp := b.byPath[owner]
 		if gp == nil {
 			gp = &Package{Path: owner}
 			b.byPath[owner] = gp
 		}
-		gp.Files = append(gp.Files, fileOf(p, syntax, name, modules))
+		if i := slices.IndexFunc(gp.Files, func(f File) bool { return f.Name == name }); i >= 0 {
+			gp.Files[i].addSymbols(file.Symbols)
+			continue
+		}
+		b.read[name] = true
+		gp.Files = append(gp.Files, file)
 	}
 	return nil
+}
+
+// addSymbols adds the symbol uses that the file does not have.
+func (f *File) addSymbols(symbols []Symbol) {
+	for _, s := range symbols {
+		if !slices.Contains(f.Symbols, s) {
+			f.Symbols = append(f.Symbols, s)
+		}
+	}
 }
 
 // graph returns the graph of the added packages, with the unread paths.

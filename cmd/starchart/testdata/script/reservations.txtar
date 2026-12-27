@@ -1,3 +1,5 @@
+baseline
+
 # Without -reservations, the record checks do not change.
 exec starchart -code=false
 stdout '^starchart: no findings$'
@@ -36,40 +38,6 @@ stderr '^starchart: bad.txt: line 1: want the reference name, the object type an
 exitcode 2 starchart reserve -issue 1
 stderr '^usage: starchart reserve -repo owner/name -issue N \[-designs dir\]$'
 
--- go.mod --
-module example.com/m
-
-go 1.27
--- architecture/model.yaml --
-version: 1
-module: example.com/m
-system:
-  id: m
-  name: M
-  description: A system.
-people: []
-external_systems: []
-relationships: []
-containers:
-  - id: app
-    name: App
-    technology: Go
-    description: The application.
-layers:
-  - id: core
-    directory: internal/core
-    description: The core.
-    uses: []
-    external: []
-components: []
-test_modules: []
-rules: []
--- architecture/designs/0001-start.md --
----
-design: 1
-issue: 1
-title: Start
----
 -- architecture/designs/0002-layers.md --
 ---
 design: 2
