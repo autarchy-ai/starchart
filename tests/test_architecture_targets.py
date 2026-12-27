@@ -29,6 +29,7 @@ class TargetCase(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (self.root / "mise.sh").write_text(STAND_IN, encoding="utf-8")
+        (self.root / "calls").touch()
         (self.root / "errors").mkdir()
         self.git("init", "--quiet", "--initial-branch=dev")
         self.git("config", "user.name", "Test")
@@ -59,14 +60,12 @@ class TargetCase(unittest.TestCase):
         # CI sets BASE_REV for make ci-check, which runs these tests.
         inherited = {"BASE_REV", "MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES", "MAKELEVEL"}
         environment = {name: value for name, value in os.environ.items() if name not in inherited}
-        return subprocess.run(
+        result = subprocess.run(
             ["make", "-f", str(ROOT / "Makefile"), target, "MISE=sh mise.sh"],
             cwd=self.root, env=environment | {"BASE_REV": base}, capture_output=True, text=True, check=False,
         )
-
-    def calls(self):
-        path = self.root / "calls"
-        return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+        self.calls = (self.root / "calls").read_text(encoding="utf-8").splitlines()
+        return result
 
     def cached(self, name):
         return (self.root / ".cache" / name).read_text(encoding="utf-8")
@@ -86,7 +85,7 @@ class MetricsTest(TargetCase):
         partial.write_text("partial", encoding="utf-8")
         result = self.make("metrics")
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.calls(), [self.base_call, self.COMPARE])
+        self.assertEqual(self.calls, [self.base_call, self.COMPARE])
         self.assertIn(f"report of {self.COMPARE}\n", result.stdout)
         self.assertEqual(self.cached("base-components.json"), f"report of {self.base_call}\n")
         self.assertEqual([path.name for path in partial.parent.iterdir()], ["base.txt"])
@@ -96,19 +95,19 @@ class MetricsTest(TargetCase):
         for base in ("no-such-revision", "--fork-point"):
             with self.subTest(base=base):
                 self.assertIn("Error 128", self.make("metrics", base).stderr)
-                self.assertEqual(self.calls(), [])
+                self.assertEqual(self.calls, [])
 
     def test_failed_base_report_fails(self):
         self.fail_call("-json")
         self.assertNotEqual(self.make("metrics").returncode, 0)
-        self.assertEqual(self.calls(), [self.base_call])
+        self.assertEqual(self.calls, [self.base_call])
 
     def test_incomplete_current_report_fails(self):
         self.fail_call("-base", "starchart: current report is incomplete: unknown tags")
         result = self.make("metrics")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("unknown tags", result.stderr)
-        self.assertEqual(self.calls(), [self.base_call, self.COMPARE])
+        self.assertEqual(self.calls, [self.base_call, self.COMPARE])
 
     def test_incompatible_base_gives_the_current_report(self):
         self.fail_call("-base", "starchart: base report is incompatible: different module")
@@ -116,7 +115,7 @@ class MetricsTest(TargetCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("different module", result.stderr)
         self.assertIn(f"report of {self.CURRENT}\n", result.stdout)
-        self.assertEqual(self.calls(), [self.base_call, self.COMPARE, self.CURRENT])
+        self.assertEqual(self.calls, [self.base_call, self.COMPARE, self.CURRENT])
 
 
 class ImpactTest(TargetCase):
@@ -133,7 +132,7 @@ class ImpactTest(TargetCase):
             ". inspect -impact -base .cache/base-snapshot.json -head .cache/head-snapshot.json "
             f"-revisions {self.base}:{self.head} -changes .cache/changes"
         )
-        self.assertEqual(self.calls(), [*self.snapshots(), compare])
+        self.assertEqual(self.calls, [*self.snapshots(), compare])
         self.assertIn(f"report of {compare}\n", result.stdout)
         self.assertEqual(self.cached("changes"), "two words.txt\0")
         names = sorted(path.name for path in (self.root / ".cache" / "trees" / self.head).iterdir())
@@ -142,13 +141,13 @@ class ImpactTest(TargetCase):
     def test_failed_snapshot_stops_the_comparison(self):
         self.fail_call(f"{self.head} inspect -snapshot")
         self.assertNotEqual(self.make("impact").returncode, 0)
-        self.assertEqual(self.calls(), self.snapshots())
+        self.assertEqual(self.calls, self.snapshots())
 
     def test_equal_commits_give_a_message(self):
         result = self.make("impact", "topic")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no commit after the merge base", result.stderr)
-        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.calls, [])
 
 
 class CacheTest(TargetCase):
@@ -164,7 +163,7 @@ class CacheTest(TargetCase):
                     self.assertNotEqual(result.returncode, 0)
                     self.assertIn("Git must not track files in .cache", result.stderr)
                 self.assertEqual(list(Path(outside).iterdir()), [])
-                self.assertEqual(self.calls(), [])
+                self.assertEqual(self.calls, [])
                 self.git("rm", "--quiet", "--cached", "--", link)
                 path.unlink()
 
@@ -179,12 +178,12 @@ class ViewsTest(TargetCase):
     def test_failed_html_view_fails(self):
         self.fail_call("view -observed")
         self.assertNotEqual(self.make("views").returncode, 0)
-        self.assertEqual(self.calls(), [". view -observed"])
+        self.assertEqual(self.calls, [". view -observed"])
 
     def test_failed_json_view_fails(self):
         self.fail_call("-format json")
         self.assertNotEqual(self.make("views").returncode, 0)
-        self.assertEqual(self.calls(), [". view -observed", ". view -observed -format json"])
+        self.assertEqual(self.calls, [". view -observed", ". view -observed -format json"])
 
 
 if __name__ == "__main__":
