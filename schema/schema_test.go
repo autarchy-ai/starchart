@@ -207,6 +207,7 @@ func TestModelSchemasDifferOnlyInVersionTwoParts(t *testing.T) {
 	}
 	rule["anyOf"] = alternatives[:2]
 	schemaObject(t, two, "properties", "version")["const"] = 1.0
+	schemaObject(t, two, "$defs")["text"] = schemaObject(t, one, "$defs", "text")
 	// Version 1 keeps its narrower Go path and symbol patterns.
 	for _, keys := range [][]string{
 		{"properties", "module"},

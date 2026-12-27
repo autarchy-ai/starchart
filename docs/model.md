@@ -7,6 +7,8 @@ The `version` field selects the JSON schema that defines the format: [version 1]
 Version 2 has all the version 1 fields and two more prohibitions for rules.
 It also accepts more [Go paths and symbols](#go-paths-and-symbols).
 
+In version 2, each name, technology, description, reason and fix must contain a character that is not white space. Version 1 also accepts text that is only white space.
+
 The checker also applies the semantic rules on this page.
 For steps to create a model, see the [task guide](check-module.md#set-up-the-model).
 
