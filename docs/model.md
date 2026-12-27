@@ -131,7 +131,10 @@ It gives priority to first-class ports. It loads the package for that port with 
 The go command selects the files for each port with the effective build settings of that port.
 These settings include the tags in `GOFLAGS` and the architecture feature tags of the port, for example `amd64.v1`.
 
-Each excluded file can cause a maximum of one more load. The checker includes only new files from each load.
+Each excluded file can cause a maximum of one more load. The checker adds the new files from each load.
+
+A name in a shared file can refer to a different symbol on each port.
+Thus the checker also adds the new symbol uses of the files that it read before.
 
 The checker reports files and directories that it cannot read.
 Examples include a file with the `ignore` build tag and a file that needs cgo on a different port.
