@@ -1,3 +1,12 @@
+baseline
+cp env.txt internal/core/core.go
+replace architecture/model.yaml 'version: 1' 'version: 2'
+cp architecture/model.yaml blank.yaml
+replace architecture/model.yaml 'external: []' 'external: [{path: example.com/money, reason: The core calculates prices.}]'
+replace architecture/model.yaml 'fix: Pass the value in.' 'fix: "Pass the value in.\nRead it in the command.\n"'
+replace blank.yaml 'external: []' 'external: [{path: example.com/money, reason: "   "}]'
+replace blank.yaml 'fix: Pass the value in.' 'fix: "   "'
+
 # A rule with visible text gives a readable message.
 exitcode 1 starchart
 ! stdout .
@@ -10,85 +19,7 @@ stderr '^blank.yaml: model: the value at "/layers/0/external/0/reason" breaks th
 stderr '^blank.yaml: model: the value at "/rules/0/fix" breaks the schema: '
 stderr '^starchart: 2 findings$'
 
--- go.mod --
-module example.com/m
-
-go 1.27
--- architecture/model.yaml --
-version: 2
-module: example.com/m
-system:
-  id: m
-  name: M
-  description: A system.
-people: []
-external_systems: []
-relationships: []
-containers:
-  - id: app
-    name: App
-    technology: Go
-    description: The application.
-layers:
-  - id: core
-    directory: internal/core
-    description: The core.
-    uses: []
-    external:
-      - path: example.com/money
-        reason: The core calculates prices.
-components: []
-test_modules: []
-rules:
-  - id: no-env
-    description: The core reads no environment variable.
-    scope:
-      layers: [core]
-      test_files: false
-    forbid_symbols: [os.Getenv]
-    fix: |
-      Pass the value in.
-      Read it in the command.
--- blank.yaml --
-version: 2
-module: example.com/m
-system:
-  id: m
-  name: M
-  description: A system.
-people: []
-external_systems: []
-relationships: []
-containers:
-  - id: app
-    name: App
-    technology: Go
-    description: The application.
-layers:
-  - id: core
-    directory: internal/core
-    description: The core.
-    uses: []
-    external:
-      - path: example.com/money
-        reason: "   "
-components: []
-test_modules: []
-rules:
-  - id: no-env
-    description: The core reads no environment variable.
-    scope:
-      layers: [core]
-      test_files: false
-    forbid_symbols: [os.Getenv]
-    fix: "   "
--- architecture/designs/0001-start.md --
----
-design: 1
-issue: 1
-title: Start
----
--- internal/core/core.go --
+-- env.txt --
 package core
 
 import "os"

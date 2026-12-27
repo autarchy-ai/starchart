@@ -1,3 +1,6 @@
+baseline
+rm go.mod architecture/designs internal
+
 # View needs only the selected model, with no module or design records.
 starchart view
 stdout '<!DOCTYPE html>'
@@ -31,30 +34,6 @@ exitcode 1 starchart view -model malformed.yaml
 stderr 'decode the model'
 ! stdout .
 
--- architecture/model.yaml --
-version: 1
-module: example.com/m
-system:
-  id: m
-  name: M
-  description: A system.
-people: []
-external_systems: []
-relationships: []
-containers:
-  - id: app
-    name: App
-    technology: Go
-    description: The application.
-layers:
-  - id: core
-    directory: internal/core
-    description: The core.
-    uses: []
-    external: []
-components: []
-test_modules: []
-rules: []
 -- invalid.yaml --
 version: 9
 -- malformed.yaml --
