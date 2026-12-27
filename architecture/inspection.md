@@ -19,7 +19,8 @@ The [component report](#component-report-version-2) uses the inventory for the m
 The command package selects `inspect` before the ordinary flag check.
 It uses the current directory as the module root.
 
-Only `-components`, also with `-model path`, `-suggest -model path` and `-snapshot REVISION -model path` read an architecture model.
+Only `-components`, `-api`, `-suggest -model path` and `-snapshot REVISION -model path` read an architecture model.
+The [exported API design](exported-api.md#actual-interface) specifies the `-api` query.
 No query reads a design record, a reservation or the Git repository.
 
 `-report` and `-snapshot` accept the checkout revision as an argument.
@@ -28,7 +29,7 @@ The ordinary command and `reserve` keep their flags and exit status.
 The help text is as follows.
 
 ```text
-usage: starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]...]
+usage: starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 Inspect one Go build in the current module.
 With no query, show packages and direct imports.
   -tests               Include separate test variants for inventory, -symbol, -path, -suggest or -report.
@@ -49,6 +50,7 @@ With no query, show packages and direct imports.
   -model path          With -suggest, compare the packages with a local model.
                        With -snapshot, add the package owners of a local model.
                        With -components, try this model on the same build.
+                       With -api, read this model instead of architecture/model.yaml.
   -snapshot REVISION   Write a JSON snapshot with the commit ID of this checkout.
   -impact              Show the owners, importers, candidate tests and declaration uses of a change.
   -package PATH        With -impact, propose a change to one package in the base snapshot.
@@ -58,6 +60,7 @@ With no query, show packages and direct imports.
   -report UNIT         Write the import report of this module for starchart system.
   -revision REV        With -report, give the checkout revision of this module.
   -bind JSON           With -report, give the revision of one selected module. Repeat for each module.
+  -api ID              Print the actual Go interfaces for one API configuration of the model.
 Use -components without -tests or another query. It reads architecture/model.yaml.
 Use only one of -component, -base and -edge.
 Use only one of -omit and -model, without -component or -base. A trial changes no file.
@@ -87,12 +90,13 @@ Use -report with -revision and without -json or another query. It always writes 
 Set GOOS, GOARCH and CGO_ENABLED for -report.
 REV is a full Git object ID. JSON is a -bind value of starchart system for consumer UNIT.
 Without a binding, the report gives no provider revision and the system check reports a gap.
+Use -api without -tests, -json or another query. It does not change the declared interfaces.
 A gap identifies a limit of the evidence.
 ```
 
 General help prints the same first line before the flag list.
 Ordinary error messages stay the same.
-A separate Go `flag.FlagSet` uses `ContinueOnError`, six Boolean flags and sixteen string flags.
+A separate Go `flag.FlagSet` uses `ContinueOnError`, six Boolean flags and seventeen string flags.
 
 All Boolean flags start at false.
 Go flag syntax permits any flag order, one or two hyphens, repeated flags and explicit Boolean values with `=`.

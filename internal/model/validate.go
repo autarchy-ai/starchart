@@ -27,6 +27,7 @@ func Validate(m *Model, location string) []finding.Finding {
 	v.checkComponents()
 	v.checkTestLists()
 	v.checkRules()
+	v.checkAPIConfigurations()
 	return finding.Sort(v.findings)
 }
 
@@ -291,6 +292,18 @@ func (v *validator) checkRules() {
 		ids[r.ID] = true
 		v.checkScope(r, layers)
 		v.checkForbids(r)
+	}
+}
+
+// checkAPIConfigurations checks the identifiers, because each one selects the
+// interface file of one build.
+func (v *validator) checkAPIConfigurations() {
+	ids := map[string]bool{}
+	for _, c := range v.model.APIConfigurations {
+		if ids[c.ID] {
+			v.addf("API configuration identifier %q is used more than once", c.ID)
+		}
+		ids[c.ID] = true
 	}
 }
 

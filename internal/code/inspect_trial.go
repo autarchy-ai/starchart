@@ -283,7 +283,7 @@ func compareViews(ctx context.Context, before, after *trialView, selected compon
 // unevaluatedChecks lists what a trial cannot show.
 func unevaluatedChecks() []string {
 	return []string{
-		"compilation", "tests", "runtime behavior", "symbol rules", "import path rules", "method rules", "test files",
+		"compilation", "tests", "runtime behavior", "symbol rules", "import path rules", "method rules", "exported APIs", "test files",
 		"files outside this build", "component patterns without a package", "owners of test support packages", "design records",
 	}
 }

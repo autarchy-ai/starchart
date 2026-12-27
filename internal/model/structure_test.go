@@ -64,8 +64,8 @@ func TestSameStructureLists(t *testing.T) {
 }
 
 func TestSameStructureEmptyLists(t *testing.T) {
-	omitted := &Model{Layers: []Layer{{}}, Components: []Component{{}}, Rules: []Rule{{}}}
-	empty := &Model{Layers: []Layer{{}}, Components: []Component{{}}, Rules: []Rule{{}}}
+	omitted := &Model{Layers: []Layer{{}}, Components: []Component{{}}, Rules: []Rule{{}}, APIConfigurations: []APIConfiguration{{}}}
+	empty := &Model{Layers: []Layer{{}}, Components: []Component{{}}, Rules: []Rule{{}}, APIConfigurations: []APIConfiguration{{}}}
 	visit(reflect.ValueOf(empty).Elem(), "Model", func(_ string, list reflect.Value) {
 		if list.Kind() == reflect.Slice && list.IsNil() {
 			list.Set(reflect.MakeSlice(list.Type(), 0, 0))

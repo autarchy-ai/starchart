@@ -16,6 +16,10 @@ func inspectionRenderer(ctx context.Context, dir string, opts inspectOptions) (f
 	if opts.report.unit != "" {
 		return inspectImports(ctx, dir, opts)
 	}
+	if opts.api != "" {
+		text, err := inspectAPI(ctx, dir, opts)
+		return func(w io.Writer) error { return inspectMessage(w, text) }, err
+	}
 	if opts.suggest {
 		r, err := inspectOwners(ctx, dir, opts)
 		return func(w io.Writer) error { return renderOwnershipInspection(w, r, opts.json) }, err
