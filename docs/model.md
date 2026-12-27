@@ -235,6 +235,7 @@ An interrupt cancels Go package loading. A canceled check exits with status `1`
 and does not print `starchart: no findings`.
 
 Paths for `-model` and `-designs` are relative to that root. Other path flags accept relative or absolute paths.
+Module checks and `reserve` also accept a leading `./`, a trailing separator and the path separators of the operating system in these two flags.
 
 | Flag | Default | Meaning |
 | --- | --- | --- |

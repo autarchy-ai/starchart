@@ -75,6 +75,7 @@ import (
 	"os"
 	"os/signal"
 	"path"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -180,7 +181,17 @@ func parse(args []string, stderr io.Writer) (options, bool) {
 		_, _ = fmt.Fprintln(stderr, "usage: starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]...")
 		return options{}, false
 	}
+	opts.model, opts.designs = modulePath(opts.model), modulePath(opts.designs)
 	return opts, true
+}
+
+// modulePath converts a module-relative operating system path to its fs.FS name.
+// It returns any other path unchanged, and the file system rejects that path.
+func modulePath(name string) string {
+	if !filepath.IsLocal(name) {
+		return name
+	}
+	return filepath.ToSlash(filepath.Clean(name))
 }
 
 // check returns the findings of the model, the design records and the code.
