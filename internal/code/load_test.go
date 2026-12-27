@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -523,7 +525,7 @@ func TestLoadPreCanceled(t *testing.T) {
 			return err
 		}},
 		{"builder", func() error { b := graphBuilder{root: dir}; return b.add(ctx, nil, []string{"./..."}) }},
-		{"other ports", func() error { b := graphBuilder{root: dir}; _, err := b.addOtherPorts(ctx); return err }},
+		{"other ports", func() error { b := graphBuilder{root: dir}; _, err := b.addOtherPorts(ctx, os.DirFS(dir)); return err }},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -535,7 +537,7 @@ func TestLoadPreCanceled(t *testing.T) {
 }
 
 // checkpointContext cancels at a selected synchronous cancellation checkpoint.
-// These tests have no package queries, so Err is called only by the target loop.
+// These tests have no package queries, so only the target loop calls Err.
 type checkpointContext struct {
 	remaining int
 	done      chan struct{}
@@ -558,24 +560,133 @@ func (c *checkpointContext) Err() error {
 	return nil
 }
 
-func TestOtherPortsCancellationCheckpoints(t *testing.T) {
+func TestLoadTargetsCancellationCheckpoints(t *testing.T) {
+	ps := []port{{goos: "linux"}, {goos: "windows"}}
+	included := [][]string{{"a.go"}, {"b.go"}}
 	for _, tc := range []struct {
 		name       string
 		checkpoint int
+		wantLoads  int
 	}{
-		{"before first target", 2},
-		{"between targets", 3},
-		{"after last target", len(ports()) + 2},
+		{"before first target", 1, 0},
+		{"between targets", 2, 1},
+		{"after last target", 3, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx := &checkpointContext{remaining: tc.checkpoint, done: make(chan struct{})}
-			b := graphBuilder{root: t.TempDir(), read: make(map[string]bool)}
-			got, err := b.addOtherPorts(ctx)
-			if !errors.Is(err, context.Canceled) || got != nil {
-				t.Errorf("addOtherPorts() = %v, %v, want nil, context.Canceled", got, err)
+			loads := 0
+			err := loadTargets(ctx, ps, included, func(port, []string) error { loads++; return nil })
+			if !errors.Is(err, context.Canceled) || loads != tc.wantLoads {
+				t.Errorf("loadTargets() = %v after %d loads, want context.Canceled after %d loads", err, loads, tc.wantLoads)
 			}
 		})
 	}
+}
+
+func TestLoadTargets(t *testing.T) {
+	ps := []port{{goos: "linux"}, {goos: "darwin"}, {goos: "windows"}, {goos: "plan9"}}
+	for _, tc := range []struct {
+		name     string
+		included [][]string
+		want     map[string][]string
+	}{
+		{"no candidate", make([][]string, len(ps)), map[string][]string{}},
+		{"each file one time", [][]string{{"a.go"}, {"a.go"}, {"a.go", "b.go"}, {"b.go"}}, map[string][]string{"linux": {"a.go"}, "windows": {"b.go"}}},
+		// The missing elements show that the selection reads no later target.
+		{"stop after last candidate", [][]string{{"a.go"}}, map[string][]string{"linux": {"a.go"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := make(map[string][]string)
+			err := loadTargets(t.Context(), ps, tc.included, func(p port, names []string) error {
+				got[p.goos] = append(got[p.goos], names...)
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("loadTargets() error = %v", err)
+			}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("loads mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// countingFS counts the listings of each directory and refuses to list denied.
+type countingFS struct {
+	fs.FS
+
+	visits map[string]int
+	denied string
+}
+
+func (f countingFS) ReadDir(name string) ([]fs.DirEntry, error) {
+	f.visits[name]++
+	if name == f.denied {
+		return nil, fs.ErrPermission
+	}
+	return fs.ReadDir(f.FS, name)
+}
+
+// TestOtherPortsWalkOnce checks that the loads of other targets do not repeat
+// the walk of the module, and that the unread paths stay correct.
+func TestOtherPortsWalkOnce(t *testing.T) {
+	if testing.Short() {
+		t.Skip("loads packages with the go command")
+	}
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		read  []string
+		want  []string
+	}{
+		{"host only", nil, []string{"p/p.go"}, []string{"locked"}},
+		{"multiple targets", map[string]string{
+			"p/ignored.go":   "//go:build ignore\n\npackage p\n",
+			"p/p_plan9.go":   "package p\n",
+			"p/p_solaris.go": "package p\n",
+			"p/p_windows.go": "package p\n",
+		}, []string{"p/p.go", "p/p_plan9.go", "p/p_solaris.go", "p/p_windows.go"}, []string{"locked", "p/ignored.go"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, read, visits := walkOtherPorts(t, tc.files)
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("unread paths mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(tc.read, read); diff != "" {
+				t.Errorf("read files mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(map[string]int{".": 1, "locked": 1, "p": 1}, visits); diff != "" {
+				t.Errorf("directory visits mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// walkOtherPorts loads a module with the files for the host and then for the
+// other ports. It returns the unread paths, the read files and the number of
+// listings of each directory.
+func walkOtherPorts(t *testing.T, files map[string]string) (missed, read []string, visits map[string]int) {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFiles(t, dir, map[string]string{
+		"go.mod":           "module example.com/walk\n\ngo 1.27.0\n",
+		"p/p.go":           "package p\n",
+		"locked/README.md": "A directory that the walk cannot list.\n",
+	})
+	writeFiles(t, dir, files)
+	b := graphBuilder{root: dir, byPath: make(map[string]*Package), read: make(map[string]bool)}
+	if err = b.add(t.Context(), nil, []string{"./..."}); err != nil {
+		t.Fatalf("add() error = %v", err)
+	}
+	fsys := countingFS{FS: os.DirFS(dir), visits: make(map[string]int), denied: "locked"}
+	missed, err = b.addOtherPorts(t.Context(), fsys)
+	if err != nil {
+		t.Fatalf("addOtherPorts() error = %v", err)
+	}
+	return missed, slices.Sorted(maps.Keys(b.read)), fsys.visits
 }
 
 func TestModulePathRejectsDuplicateDeclarations(t *testing.T) {
