@@ -1,0 +1,132 @@
+# Version 2 accepts a module path without a slash and a Unicode symbol. The rules match them.
+exitcode 1 starchart
+! stdout .
+cmp stderr want.txt
+
+# Go module path rules reject a path without a dot.
+exitcode 1 starchart -model invalid-module.yaml
+stderr '^invalid-module.yaml: model: the module path is not valid: malformed module path "example": missing dot in first path element$'
+! stderr 'no-write'
+
+# Go identifier rules reject a symbol that is not exported.
+exitcode 1 starchart -model invalid-symbol.yaml
+stderr '^invalid-symbol.yaml: model: rule "no-write" has invalid symbol "example.com/internal/text.écrire"$'
+! stderr 'breaks the rule'
+
+# Version 1 keeps its narrower patterns.
+exitcode 1 starchart -model version-one.yaml
+stderr 'the value at "/module" breaks the schema'
+stderr 'the value at "/rules/0/forbid_symbols/0" breaks the schema'
+
+-- go.mod --
+module example.com
+
+go 1.27
+-- architecture/model.yaml --
+version: 2
+module: example.com
+system: {id: m, name: M, description: A system.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: app, name: App, technology: Go, description: The application.}
+layers:
+  - {id: core, directory: internal/core, description: The core., uses: [text], external: []}
+  - {id: text, directory: internal/text, description: The text., uses: [], external: []}
+components: []
+test_modules: []
+rules:
+  - id: no-write
+    description: The core writes no text.
+    scope: {layers: [core], test_files: false}
+    forbid_symbols: [example.com/internal/text.Écrire]
+    forbid_imports: [example.com/internal/text/c++/...]
+    fix: Return the text.
+-- invalid-module.yaml --
+version: 2
+module: example
+system: {id: m, name: M, description: A system.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: app, name: App, technology: Go, description: The application.}
+layers:
+  - {id: core, directory: internal/core, description: The core., uses: [], external: []}
+components: []
+test_modules: []
+rules: []
+-- invalid-symbol.yaml --
+version: 2
+module: example.com
+system: {id: m, name: M, description: A system.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: app, name: App, technology: Go, description: The application.}
+layers:
+  - {id: core, directory: internal/core, description: The core., uses: [], external: []}
+components: []
+test_modules: []
+rules:
+  - id: no-write
+    description: The core writes no text.
+    scope: {layers: [core], test_files: false}
+    forbid_symbols: [example.com/internal/text.écrire]
+    fix: Return the text.
+-- version-one.yaml --
+version: 1
+module: example.com
+system: {id: m, name: M, description: A system.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: app, name: App, technology: Go, description: The application.}
+layers:
+  - {id: core, directory: internal/core, description: The core., uses: [], external: []}
+components: []
+test_modules: []
+rules:
+  - id: no-write
+    description: The core writes no text.
+    scope: {layers: [core], test_files: false}
+    forbid_symbols: [example.com/internal/text.Écrire]
+    fix: Return the text.
+-- architecture/designs/0001-start.md --
+---
+design: 1
+issue: 1
+title: Start
+---
+-- internal/core/core.go --
+package core
+
+import (
+	"example.com/internal/text"
+	_ "example.com/internal/text/c++/sub"
+)
+
+// Run uses one forbidden and one permitted function.
+func Run() {
+	text.Écrire()
+	text.Écrire2()
+}
+-- internal/text/text.go --
+package text
+
+// Écrire writes.
+func Écrire() {}
+
+// Écrire2 also writes.
+func Écrire2() {}
+-- internal/text/c++/sub/sub.go --
+package sub
+-- want.txt --
+internal/core/core.go:10: no-write: use of example.com/internal/text.Écrire breaks the rule: The core writes no text.
+	fix: Return the text.
+internal/core/core.go:5: no-write: import of "example.com/internal/text/c++/sub" breaks the rule: The core writes no text.
+	fix: Return the text.
+starchart: 2 findings

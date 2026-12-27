@@ -356,9 +356,10 @@ func ValidLayerDirectory(directory string) (bool, error) {
 	return err == nil && len(violations) == 0, err
 }
 
-// ValidComponentPackage reports whether a component can declare the exact import path.
-func ValidComponentPackage(path string) (bool, error) {
-	violations, err := schema.ValidateComponentPackage(path)
+// ValidComponentPackage reports whether a component of a model with the
+// version can declare the exact import path.
+func ValidComponentPackage(version int, path string) (bool, error) {
+	violations, err := schema.ValidateComponentPackage(version, path)
 	return err == nil && len(violations) == 0 && module.CheckImportPath(path) == nil, err
 }
 

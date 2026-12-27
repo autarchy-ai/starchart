@@ -208,6 +208,21 @@ func TestModelSchemasDifferOnlyInVersionTwoParts(t *testing.T) {
 	rule["anyOf"] = alternatives[:2]
 	schemaObject(t, two, "properties", "version")["const"] = 1.0
 	schemaObject(t, two, "$defs")["text"] = schemaObject(t, one, "$defs", "text")
+	// Version 1 keeps its narrower Go path and symbol patterns.
+	for _, keys := range [][]string{
+		{"properties", "module"},
+		{"properties", "rules", "items", "properties", "forbid_imports", "items"},
+		{"properties", "rules", "items", "properties", "forbid_symbols", "items"},
+		{"$defs", "importPath"},
+		{"$defs", "packagePattern"},
+	} {
+		for _, document := range []map[string]any{one, two} {
+			value := schemaObject(t, document, keys...)
+			for _, key := range []string{"type", "pattern", "$ref"} {
+				delete(value, key)
+			}
+		}
+	}
 	for _, key := range []string{"$id", "title", "description"} {
 		if one[key] == two[key] {
 			t.Errorf("%s = %v in both schemas, want different values", key, one[key])
@@ -347,6 +362,10 @@ func BenchmarkValidate(b *testing.B) {
 	}
 }
 
+func componentPackage(version int) func(string) ([]Violation, error) {
+	return func(pattern string) ([]Violation, error) { return ValidateComponentPackage(version, pattern) }
+}
+
 func TestValidateModelParts(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -355,7 +374,8 @@ func TestValidateModelParts(t *testing.T) {
 		invalid  string
 	}{
 		{"layer directory", ValidateLayerDirectory, "internal/my-core", "internal/v2"},
-		{"component package", ValidateComponentPackage, "example.com/m/v2/...", "example.com/m/a+b"},
+		{"version 1 component package", componentPackage(1), "example.com/m/v2/...", "example.com/m/a+b"},
+		{"version 2 component package", componentPackage(2), "example.com/m/a+b", "example.com/m/a b"},
 	} {
 		if v, err := tc.validate(tc.valid); err != nil || len(v) > 0 {
 			t.Errorf("%s %q: %v %v", tc.name, tc.valid, v, err)

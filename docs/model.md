@@ -5,6 +5,8 @@ The model describes one Go module. The default model is `architecture/model.yaml
 The `version` field selects the JSON schema that defines the format: [version 1](../schema/model.schema.json) or [version 2](../schema/model-v2.schema.json).
 
 Version 2 has all the version 1 fields and two more prohibitions for rules.
+It also accepts more [Go paths and symbols](#go-paths-and-symbols).
+
 In version 2, each name, technology, description, reason and fix must contain a character that is not white space. Version 1 also accepts text that is only white space.
 
 The checker also applies the semantic rules on this page.
@@ -67,6 +69,20 @@ The `method` is an exported name.
 - A forbidden method matches one declaration. A method with the same name on a different type does not match.
 - A use of a promoted method matches the type that declares the method. A type alias or a type that only embeds the method matches nothing.
 - An interface method matches uses through that interface. It does not match the methods that implement it.
+
+## Go paths and symbols
+
+Version 2 accepts each path and symbol that meets the Go rules in [model checks](#model-checks). The version 1 schema is narrower.
+
+| Value | Version 1 | Version 2 |
+| --- | --- | --- |
+| Module path without a slash, for example `example.com` | Rejected in `module` | Accepted |
+| `~` in the path in `module` | Rejected | Accepted after the first slash |
+| `+` in an import path, a package pattern or a symbol path | Rejected | Accepted |
+| `_` or `~` before the first slash of an import path or a package pattern | Rejected | Accepted |
+| Symbol name with letters or digits outside ASCII, for example `example.com/text.Écrire` | Rejected | Accepted |
+
+To use these values in a version 1 model, change the model to `version: 2`.
 
 ## Model checks
 

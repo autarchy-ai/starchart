@@ -665,6 +665,7 @@ For each package without an owner, the first failure gives one unresolved item w
 | The exact path fails the component package schema or the model import path rules | `invalid-package` |
 
 The exact path must pass the package pattern check and `module.CheckImportPath`.
+The package pattern check uses the schema of the model version, or the version 1 schema without a model.
 A schema engine error stops the report with `incomplete package inventory`.
 
 Group only the remaining packages without owners by directory.
