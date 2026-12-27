@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -146,21 +148,101 @@ func TestLoadPortError(t *testing.T) {
 	}
 }
 
+// TestPorts compares the port list with the toolchain that runs the test. The
+// make targets run the toolchain that mise.toml pins.
 func TestPorts(t *testing.T) {
-	got := ports()
-	if len(got) != 47 {
-		t.Errorf("len(ports()) = %d, want 47", len(got))
+	if testing.Short() {
+		t.Skip("loads a package of the toolchain with the go command")
 	}
-	if got[0] != (port{goos: "linux", goarch: "amd64"}) || got[len(got)-1] != (port{goos: "windows", goarch: "arm64"}) {
-		t.Errorf("ports() = %v, want linux/amd64 first and windows/arm64 last", got)
+	firstClass, other := toolchainPorts(t)
+	// Load tries the first-class ports in this order, before the other ports.
+	preferred := []string{
+		"linux/amd64", "linux/arm64", "darwin/arm64", "darwin/amd64",
+		"windows/amd64", "linux/386", "linux/arm", "windows/386",
 	}
-	seen := make(map[port]bool)
-	for _, p := range got {
-		if seen[p] || p.goos == "" || p.goarch == "" {
-			t.Errorf("ports() has the empty or repeated port %v", p)
+	if diff := cmp.Diff(firstClass, slices.Sorted(slices.Values(preferred))); diff != "" {
+		t.Errorf("first-class ports mismatch (-toolchain +preferred):\n%s", diff)
+	}
+	var got []string
+	for _, p := range ports() {
+		got = append(got, p.goos+"/"+p.goarch)
+	}
+	if diff := cmp.Diff(slices.Concat(preferred, other), got); diff != "" {
+		t.Errorf("ports() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// toolchainPorts returns the ports of "go tool dist list", in its order. It
+// reads the port table in the internal/platform package of the toolchain,
+// which marks the first-class ports and the broken ports. The go command does
+// not list a broken port.
+func toolchainPorts(t *testing.T) (firstClass, other []string) {
+	t.Helper()
+	config := &packages.Config{Context: t.Context(), Mode: packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedSyntax}
+	pkgs, err := packages.Load(config, "internal/platform")
+	if err != nil {
+		t.Fatalf("load internal/platform: %v", err)
+	}
+	if len(pkgs) != 1 || len(pkgs[0].Errors) != 0 {
+		t.Fatalf("load internal/platform = %v, want one package without errors", pkgs)
+	}
+	for _, file := range pkgs[0].Syntax {
+		for node := range ast.Preorder(file) {
+			key, info, ok := portEntry(node)
+			if !ok || hasField(info, "Broken") {
+				continue
+			}
+			pair := portPair(t, key)
+			if hasField(info, "FirstClass") {
+				firstClass = append(firstClass, pair)
+			} else {
+				other = append(other, pair)
+			}
 		}
-		seen[p] = true
 	}
+	return firstClass, other
+}
+
+// portEntry returns the key and the value of an entry in the port table.
+func portEntry(node ast.Node) (key, info *ast.CompositeLit, ok bool) {
+	entry, ok := node.(*ast.KeyValueExpr)
+	if !ok {
+		return nil, nil, false
+	}
+	key, isKey := entry.Key.(*ast.CompositeLit)
+	info, isInfo := entry.Value.(*ast.CompositeLit)
+	return key, info, isKey && isInfo
+}
+
+// portPair returns the "goos/goarch" text of a key in the port table.
+func portPair(t *testing.T, key *ast.CompositeLit) string {
+	t.Helper()
+	var parts []string
+	for _, element := range key.Elts {
+		literal, ok := element.(*ast.BasicLit)
+		if !ok {
+			t.Fatalf("port table key element = %T, want a literal", element)
+		}
+		part, err := strconv.Unquote(literal.Value)
+		if err != nil {
+			t.Fatalf("port table key element %s: %v", literal.Value, err)
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, "/")
+}
+
+// hasField reports whether the literal sets the field. The port table sets
+// only the fields that are true.
+func hasField(literal *ast.CompositeLit, name string) bool {
+	return slices.ContainsFunc(literal.Elts, func(element ast.Expr) bool {
+		field, ok := element.(*ast.KeyValueExpr)
+		if !ok {
+			return false
+		}
+		key, ok := field.Key.(*ast.Ident)
+		return ok && key.Name == name
+	})
 }
 
 func TestPortIncludes(t *testing.T) {
