@@ -188,6 +188,64 @@ func TestValidateVersionOneRejectsVersionTwoFields(t *testing.T) {
 	}
 }
 
+// apiDocument returns a version 2 model with two API configurations. The
+// second one is the one that a test changes.
+func apiDocument() (doc, configuration map[string]any) {
+	doc, _ = versionTwoDocument()
+	configuration = map[string]any{"id": "linux-amd64", "goos": "linux", "goarch": "amd64", "tags": []any{"integration", "go1.27", "_é2"}}
+	doc["api_configurations"] = []any{map[string]any{"id": "js", "goos": "js", "goarch": "wasm"}, configuration}
+	return doc, configuration
+}
+
+func TestValidateAPIConfigurations(t *testing.T) {
+	valid, _ := apiDocument()
+	if violations, err := Validate(valid); err != nil || len(violations) != 0 {
+		t.Errorf("Validate() of two configurations = %v, %v, want no violations", violations, err)
+	}
+	requireViolation := func(name, location string, doc map[string]any) {
+		t.Helper()
+		violations, err := Validate(doc)
+		if err != nil || len(violations) != 1 || violations[0].Location != location {
+			t.Errorf("Validate() with %s = %v, %v, want one violation at %q", name, violations, err, location)
+		}
+	}
+	const second = "/api_configurations/1"
+	for _, value := range []any{"", "a,b", "a b", "a\"b", "a'b", "-a", "a=b", "a\nb", "../x", 1, nil} {
+		for _, field := range []string{"id", "goos", "goarch"} {
+			doc, configuration := apiDocument()
+			configuration[field] = value
+			requireViolation(field, second+"/"+field, doc)
+		}
+		doc, configuration := apiDocument()
+		configuration["tags"] = []any{value}
+		requireViolation("tags", second+"/tags/0", doc)
+	}
+	for _, field := range []string{"id", "goos", "goarch"} {
+		doc, configuration := apiDocument()
+		delete(configuration, field)
+		requireViolation("no "+field, second, doc)
+	}
+	doc, configuration := apiDocument()
+	configuration["cgo"] = true
+	requireViolation("an unknown field", second, doc)
+	doc, configuration = apiDocument()
+	configuration["tags"] = []any{"a", "a"}
+	requireViolation("a repeated tag", second+"/tags", doc)
+	doc, _ = apiDocument()
+	doc["api_configurations"] = []any{}
+	requireViolation("no configuration", "/api_configurations", doc)
+}
+
+func TestValidateVersionOneRejectsAPIConfigurations(t *testing.T) {
+	doc := validDocument()
+	two, _ := apiDocument()
+	doc["api_configurations"] = two["api_configurations"]
+	violations, err := Validate(doc)
+	if err != nil || len(violations) != 1 || violations[0].Location != "" || !strings.Contains(violations[0].Message, "api_configurations") {
+		t.Errorf("Validate() = %v, %v, want one violation that names the field", violations, err)
+	}
+}
+
 // TestModelSchemasDifferOnlyInVersionTwoParts keeps the two independent
 // schema files the same outside the parts that version 2 adds.
 func TestModelSchemasDifferOnlyInVersionTwoParts(t *testing.T) {
@@ -197,6 +255,8 @@ func TestModelSchemasDifferOnlyInVersionTwoParts(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	schemaObject(t, two, "properties", "api_configurations")
+	delete(schemaObject(t, two, "properties"), "api_configurations")
 	rule := schemaObject(t, two, "properties", "rules", "items")
 	fields := schemaObject(t, rule, "properties")
 	delete(fields, "forbid_reachable")

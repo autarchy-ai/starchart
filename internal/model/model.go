@@ -4,7 +4,8 @@
 // A model describes one Go module: its C4 context and containers, the layers
 // that own its directories, the components that own its packages, and the
 // rules that forbid imports, symbols, import paths and methods in parts of the
-// code. The format has versions 1 and 2, which docs/model.md describes.
+// code. It can also declare the builds with declared Go interfaces. The format
+// has versions 1 and 2, which docs/model.md describes.
 package model
 
 import (
@@ -46,6 +47,9 @@ type Model struct {
 	TestSupport []string `yaml:"test_support"`
 	// Rules forbid imports, symbols, import paths and methods in parts of the code.
 	Rules []Rule `yaml:"rules"`
+	// APIConfigurations are the builds whose exported APIs have declared
+	// interfaces. Only version 2 has them.
+	APIConfigurations []APIConfiguration `yaml:"api_configurations"`
 }
 
 // An Element is the system, a person or an external system.
@@ -149,6 +153,17 @@ type Scope struct {
 	Layers []string `yaml:"layers"`
 	// TestFiles makes the rule apply to test files and test support packages.
 	TestFiles bool `yaml:"test_files"`
+}
+
+// An APIConfiguration is one Go build. A file declares the interface of each
+// package in that build.
+type APIConfiguration struct {
+	// ID is also the name of the interface file, without its extension.
+	ID     string `yaml:"id"`
+	GOOS   string `yaml:"goos"`
+	GOARCH string `yaml:"goarch"`
+	// Tags are the build tags.
+	Tags []string `yaml:"tags"`
 }
 
 // Parse decodes a model and validates it against the JSON schema of the

@@ -5,11 +5,13 @@
 //	starchart [-model path] [-designs dir] [-base-model path] [-base-designs path] [-reservations path] [-code=false]
 //	starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 //	starchart reserve -repo owner/name -issue N [-designs dir]
-//	starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]...]
+//	starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 //	starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]...
 //
 // The command checks the model, design records, and Go packages. The path and
-// method rules of model version 2 use only the active Go build. The
+// method rules of model version 2 use only the active Go build. The API
+// configurations of the model select the builds for which the command compares
+// the exported Go APIs with their declared interfaces. The
 // -code=false flag skips the package check. The -base-model and -base-designs
 // flags must appear together. They require a record with a new design
 // number for a structural change. The base design list has one file name per
@@ -40,6 +42,8 @@
 // changed between two commits. It also shows the uses of changed exported
 // functions, methods and types, or with -symbol, of one proposed declaration. It
 // runs neither Git nor tests.
+// The -api query prints the actual Go interfaces for one API configuration of
+// the model. The command never changes the declared interfaces.
 // Use -symbol to select a declaration and its module uses. Use -type with
 // -interface to check value and pointer satisfaction.
 //
@@ -234,7 +238,11 @@ func check(ctx context.Context, opts options, fsys fs.FS, dir string) ([]finding
 	if err != nil {
 		return nil, err
 	}
-	return finding.Sort(append(findings, active...)), nil
+	interfaces, err := code.CheckAPI(ctx, dir, m, opts.model, fsys)
+	if err != nil {
+		return nil, err
+	}
+	return finding.Sort(slices.Concat(findings, active, interfaces)), nil
 }
 
 // checkChange compares the model with the base model. The base files can sit

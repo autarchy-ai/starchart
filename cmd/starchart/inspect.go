@@ -16,7 +16,7 @@ import (
 	"github.com/autarchy-ai/starchart/internal/model"
 )
 
-const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]...]"
+const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]"
 const inspectHelp = inspectUsage + "\n" +
 	"Inspect one Go build in the current module.\n" +
 	"With no query, show packages and direct imports.\n" +
@@ -38,6 +38,7 @@ const inspectHelp = inspectUsage + "\n" +
 	"  -model path          With -suggest, compare the packages with a local model.\n" +
 	"                       With -snapshot, add the package owners of a local model.\n" +
 	"                       With -components, try this model on the same build.\n" +
+	"                       With -api, read this model instead of architecture/model.yaml.\n" +
 	"  -snapshot REVISION   Write a JSON snapshot with the commit ID of this checkout.\n" +
 	"  -impact              Show the owners, importers, candidate tests and declaration uses of a change.\n" +
 	"  -package PATH        With -impact, propose a change to one package in the base snapshot.\n" +
@@ -47,6 +48,7 @@ const inspectHelp = inspectUsage + "\n" +
 	"  -report UNIT         Write the import report of this module for starchart system.\n" +
 	"  -revision REV        With -report, give the checkout revision of this module.\n" +
 	"  -bind JSON           With -report, give the revision of one selected module. Repeat for each module.\n" +
+	"  -api ID              Print the actual Go interfaces for one API configuration of the model.\n" +
 	"Use -components without -tests or another query. It reads architecture/model.yaml.\n" +
 	"Use only one of -component, -base and -edge.\n" +
 	"Use only one of -omit and -model, without -component or -base. A trial changes no file.\n" +
@@ -76,6 +78,7 @@ const inspectHelp = inspectUsage + "\n" +
 	"Set GOOS, GOARCH and CGO_ENABLED for -report.\n" +
 	"REV is a full Git object ID. JSON is a -bind value of starchart system for consumer UNIT.\n" +
 	"Without a binding, the report gives no provider revision and the system check reports a gap.\n" +
+	"Use -api without -tests, -json or another query. It does not change the declared interfaces.\n" +
 	"A gap identifies a limit of the evidence.\n"
 
 var (
@@ -98,6 +101,7 @@ type inspectOptions struct {
 	symbol, typ, iface code.Selector
 	from, to           code.InspectionSelector
 	report             reportOptions
+	api                string
 }
 
 func parseInspect(args []string) (inspectOptions, error) {
@@ -158,6 +162,7 @@ func inspectFlags(opts *inspectOptions) *flag.FlagSet {
 	flags.BoolVar(&opts.components, "components", false, "")
 	impactFlags(flags, opts)
 	reportFlags(flags, &opts.report)
+	flags.Func("api", "", nonemptyFlag(&opts.api))
 	flags.Func("component", "", nonemptyFlag(&opts.component))
 	flags.Func("base", "", nonemptyFlag(&opts.base))
 	flags.Func("omit", "", func(value string) error {
@@ -231,7 +236,7 @@ func validateInspectQueries(opts inspectOptions) error {
 	hasSymbol, hasType, hasInterface := opts.symbol != (code.Selector{}), opts.typ != (code.Selector{}), opts.iface != (code.Selector{})
 	queries := 0
 	// With -impact, -symbol selects a declaration in the snapshot.
-	for _, active := range []bool{hasSymbol && !opts.impact, hasType || hasInterface, opts.path, opts.components, opts.suggest, opts.snapshot != "", opts.impact, opts.report.unit != ""} {
+	for _, active := range []bool{hasSymbol && !opts.impact, hasType || hasInterface, opts.path, opts.components, opts.suggest, opts.snapshot != "", opts.impact, opts.report.unit != "", opts.api != ""} {
 		if active {
 			queries++
 		}
@@ -239,10 +244,7 @@ func validateInspectQueries(opts inspectOptions) error {
 	if queries > 1 || hasType != hasInterface || opts.tests && (hasType || opts.components || opts.snapshot != "" || opts.impact) {
 		return errInspectArguments
 	}
-	if opts.model != "" && !opts.suggest && !opts.components && opts.snapshot == "" {
-		return errInspectArguments
-	}
-	if !validImpactInputs(opts) {
+	if !validModelInput(opts) || !validImpactInputs(opts) || opts.api != "" && (opts.tests || opts.json) {
 		return errInspectArguments
 	}
 	if err := opts.report.validate(opts.json); err != nil {
@@ -252,6 +254,11 @@ func validateInspectQueries(opts inspectOptions) error {
 		return err
 	}
 	return validateComponentQueries(opts)
+}
+
+// validModelInput permits a model only with a query that reads one.
+func validModelInput(opts inspectOptions) bool {
+	return opts.model == "" || opts.suggest || opts.components || opts.snapshot != "" || opts.api != ""
 }
 
 // trying reports whether a component query has a trial.
@@ -367,7 +374,7 @@ func inspectionDiagnostic(err error) string {
 		code.ErrInspectionRoot, code.ErrInspectionIncomplete, code.ErrInspectionNoMatch, code.ErrInspectionAmbiguous,
 		code.ErrInspectionInterface, code.ErrInspectionSource, code.ErrInspectionTarget,
 		code.ErrComponentsEmpty, code.ErrComponentUnknown, code.ErrComponentModule, code.ErrComponentNoOwner, code.ErrComponentEdge,
-		code.ErrPackageImport, code.ErrImportScope, code.ErrImportReport, errInspectModel, errTrialModel,
+		code.ErrPackageImport, code.ErrImportScope, code.ErrImportReport, code.ErrAPIConfiguration, code.ErrAPIEmpty, errInspectModel, errTrialModel,
 	} {
 		if errors.Is(err, known) {
 			return known.Error()

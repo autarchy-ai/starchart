@@ -34,6 +34,8 @@ const (
 	ComponentDependency = "component-dependency"
 	// ComponentModule marks an import of a module that the component does not list.
 	ComponentModule = "component-module"
+	// ExportedAPI marks an exported API that differs from its declared interface.
+	ExportedAPI = "exported-api"
 )
 
 // A Finding is one way in which the model, the design records or the code

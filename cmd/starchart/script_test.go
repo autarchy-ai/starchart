@@ -34,10 +34,11 @@ func TestScripts(t *testing.T) {
 	testscript.Run(t, testscript.Params{
 		Dir: "testdata/script",
 		Cmds: map[string]func(*testscript.TestScript, bool, []string){
-			"baseline": writeBaseline,
-			"exitcode": checkExitCode,
-			"nullist":  writeNULList,
-			"replace":  replaceText,
+			"appendfile": appendFile,
+			"baseline":   writeBaseline,
+			"exitcode":   checkExitCode,
+			"nullist":    writeNULList,
+			"replace":    replaceText,
 		},
 		Setup: func(env *testscript.Env) error {
 			env.Setenv("GOCACHE", cache)
@@ -72,6 +73,14 @@ func replaceText(ts *testscript.TestScript, neg bool, args []string) {
 		ts.Fatalf("replace: %q occurs %d times in %s, want 1", args[1], n, args[0])
 	}
 	ts.Check(os.WriteFile(ts.MkAbs(args[0]), []byte(strings.Replace(text, args[1], args[2], 1)), 0o600))
+}
+
+// appendFile adds the text of the second file to the end of the first file.
+func appendFile(ts *testscript.TestScript, neg bool, args []string) {
+	if neg || len(args) != 2 {
+		ts.Fatalf("usage: appendfile file more")
+	}
+	ts.Check(os.WriteFile(ts.MkAbs(args[0]), []byte(ts.ReadFile(args[0])+ts.ReadFile(args[1])), 0o600))
 }
 
 // writeNULList converts lines to the output format of git diff -z.

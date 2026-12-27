@@ -1,0 +1,138 @@
+# The ordinary check compares the exported API of each package with the
+# declared interface of each API configuration.
+env GOWORK=off
+env CGO_ENABLED=0
+env GOFLAGS=
+baseline
+replace architecture/model.yaml 'version: 1' 'version: 2'
+exec starchart
+stdout '^starchart: no findings$'
+
+# Version 1 rejects the configurations.
+cp architecture/model.yaml one.yaml
+replace one.yaml 'version: 2' 'version: 1'
+appendfile one.yaml configurations.yaml
+exitcode 1 starchart -code=false -model one.yaml
+stderr 'additional properties ''api_configurations'' not allowed'
+
+# A new configuration is a structural change, and each package needs an interface.
+cp architecture/model.yaml base.yaml
+appendfile architecture/model.yaml configurations.yaml
+exitcode 1 starchart -code=false -base-model base.yaml -base-designs designs.txt
+stderr 'adds no design record'
+exitcode 1 starchart
+! stdout .
+cmp stderr missing.txt
+
+# The command prints the actual interface. The user declares it.
+exitcode 0 starchart inspect -api linux
+! stderr .
+cmp stdout linux.txt
+! exists architecture/api
+mkdir architecture/api
+cp stdout architecture/api/linux.txt
+exec starchart inspect -api windows -model architecture/model.yaml
+cmp stdout windows.txt
+cp stdout architecture/api/windows.txt
+exec starchart
+stdout '^starchart: no findings$'
+
+# A private change passes.
+cp private.txt internal/core/core.go
+exec starchart
+stdout '^starchart: no findings$'
+
+# A new exported function fails in each build, and no command changes the files.
+cp exported.txt internal/core/core.go
+exitcode 1 starchart
+! stdout .
+cmp stderr difference.txt
+exec starchart inspect -api linux
+stdout '^func Added\(\)$'
+cmp architecture/api/linux.txt linux.txt
+cmp architecture/api/windows.txt windows.txt
+
+# A change for one target fails only in that build.
+cp private.txt internal/core/core.go
+appendfile internal/core/core_windows.go exported_windows.txt
+exitcode 1 starchart
+stderr 'API configuration "windows" has a line that is not declared: func More\(\)'
+stderr '^starchart: 1 finding$'
+
+# The query gives fixed messages for a model that it cannot use.
+exitcode 1 starchart inspect -api private-marker
+! stdout .
+stderr '^starchart inspect: API configuration not found in the architecture model$'
+! stderr private-marker
+exitcode 1 starchart inspect -api linux -model base.yaml
+stderr '^starchart inspect: API configuration not found in the architecture model$'
+exitcode 1 starchart inspect -api linux -model private-marker.yaml
+stderr '^starchart inspect: check the architecture model$'
+exitcode 2 starchart inspect -api linux -json
+stderr '^starchart inspect: invalid arguments$'
+
+# A malformed file is an error, not a finding.
+cp malformed.txt architecture/api/linux.txt
+exitcode 1 starchart
+! stdout .
+stderr '^starchart: architecture/api/linux.txt: line 1 comes before the first package line$'
+
+-- configurations.yaml --
+api_configurations:
+  - id: linux
+    goos: linux
+    goarch: amd64
+  - id: windows
+    goos: windows
+    goarch: amd64
+-- designs.txt --
+architecture/designs/0001-start.md
+-- internal/core/core_windows.go --
+package core
+
+// Windows is only in one build.
+const Windows = true
+-- missing.txt --
+architecture/api/linux.txt: exported-api: package "example.com/m/internal/core" has no declared interface for API configuration "linux"
+	fix: Correct the code, or run "starchart inspect -api linux -model architecture/model.yaml", review the actual interface and change the declared interface.
+architecture/api/windows.txt: exported-api: package "example.com/m/internal/core" has no declared interface for API configuration "windows"
+	fix: Correct the code, or run "starchart inspect -api windows -model architecture/model.yaml", review the actual interface and change the declared interface.
+starchart: 2 findings
+-- linux.txt --
+package example.com/m/internal/core
+name core
+func Name() string
+-- windows.txt --
+package example.com/m/internal/core
+name core
+const Windows untyped bool = true
+func Name() string
+-- private.txt --
+package core
+
+type cache struct{ Name string }
+
+// Name returns the name of the core.
+func Name() string { return load().Name }
+
+func load() cache { return cache{Name: "core"} }
+-- exported.txt --
+package core
+
+// Name returns the name of the core.
+func Name() string { return "core" }
+
+// Added is new.
+func Added() {}
+-- exported_windows.txt --
+
+// More is new.
+func More() {}
+-- difference.txt --
+architecture/api/linux.txt: exported-api: package "example.com/m/internal/core" in API configuration "linux" has a line that is not declared: func Added()
+	fix: Correct the code, or run "starchart inspect -api linux -model architecture/model.yaml", review the actual interface and change the declared interface.
+architecture/api/windows.txt: exported-api: package "example.com/m/internal/core" in API configuration "windows" has a line that is not declared: func Added()
+	fix: Correct the code, or run "starchart inspect -api windows -model architecture/model.yaml", review the actual interface and change the declared interface.
+starchart: 2 findings
+-- malformed.txt --
+name core
