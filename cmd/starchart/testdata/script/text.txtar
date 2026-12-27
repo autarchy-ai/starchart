@@ -1,0 +1,101 @@
+# A rule with visible text gives a readable message.
+exitcode 1 starchart
+! stdout .
+cmp stderr want.txt
+
+# A version 2 model rejects a fix and a reason that are only white space.
+exitcode 1 starchart -model blank.yaml
+! stdout .
+stderr '^blank.yaml: model: the value at "/layers/0/external/0/reason" breaks the schema: '
+stderr '^blank.yaml: model: the value at "/rules/0/fix" breaks the schema: '
+stderr '^starchart: 2 findings$'
+
+-- go.mod --
+module example.com/m
+
+go 1.27
+-- architecture/model.yaml --
+version: 2
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A system.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: app
+    name: App
+    technology: Go
+    description: The application.
+layers:
+  - id: core
+    directory: internal/core
+    description: The core.
+    uses: []
+    external:
+      - path: example.com/money
+        reason: The core calculates prices.
+components: []
+test_modules: []
+rules:
+  - id: no-env
+    description: The core reads no environment variable.
+    scope:
+      layers: [core]
+      test_files: false
+    forbid_symbols: [os.Getenv]
+    fix: |
+      Pass the value in.
+      Read it in the command.
+-- blank.yaml --
+version: 2
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A system.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: app
+    name: App
+    technology: Go
+    description: The application.
+layers:
+  - id: core
+    directory: internal/core
+    description: The core.
+    uses: []
+    external:
+      - path: example.com/money
+        reason: "   "
+components: []
+test_modules: []
+rules:
+  - id: no-env
+    description: The core reads no environment variable.
+    scope:
+      layers: [core]
+      test_files: false
+    forbid_symbols: [os.Getenv]
+    fix: "   "
+-- architecture/designs/0001-start.md --
+---
+design: 1
+issue: 1
+title: Start
+---
+-- internal/core/core.go --
+package core
+
+import "os"
+
+// Name returns the name of the core.
+func Name() string { return os.Getenv("NAME") }
+-- want.txt --
+internal/core/core.go:6: no-env: use of os.Getenv breaks the rule: The core reads no environment variable.
+	fix: Pass the value in.\nRead it in the command.
+starchart: 1 finding
