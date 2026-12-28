@@ -41,9 +41,6 @@ func InspectSnapshot(ctx context.Context, dir, revision string, m *model.Model) 
 	if err != nil {
 		return nil, err
 	}
-	if err := addBuildSettings(ctx, dir, &b.report, load); err != nil {
-		return nil, err
-	}
 	s := newSnapshot(b.report, revision, m)
 	if err := s.addDeclarations(ctx, b); err != nil {
 		return nil, err

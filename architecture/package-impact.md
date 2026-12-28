@@ -60,7 +60,7 @@ The dependencies between components and layers stay the same.
 
 ### Capture
 
-`InspectSnapshot` makes one typed load with test variants and adds the [build settings](inspection.md#build-settings).
+`InspectSnapshot` makes one typed load with test variants. The load supplies the [build settings](inspection.md#build-settings).
 The same load gives the inventory and the [declarations with their uses](declaration-impact.md#uses).
 
 Without `-model`, the snapshot has no owners.

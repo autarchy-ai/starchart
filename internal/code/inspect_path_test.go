@@ -257,8 +257,8 @@ func TestInspectPathLiteralByteColumns(t *testing.T) {
 func fakePathQuery(t *testing.T, dir string, tests bool, roots []*packages.Package, from, to InspectionSelector) (InspectionPath, error) {
 	t.Helper()
 	return inspectPathWithLoader(t.Context(), dir, tests, from, to, func(_ *packages.Config, patterns ...string) ([]*packages.Package, error) {
-		if slices.Equal(patterns, []string{"std"}) {
-			return nil, errors.New("optional ownership unavailable")
+		if !slices.Equal(patterns, []string{"./..."}) {
+			return nil, errors.New("optional metadata unavailable")
 		}
 		return roots, nil
 	})
@@ -432,7 +432,7 @@ func TestInspectPathCancellation(t *testing.T) {
 	dir, roots := alternativeGraph(t)
 	for at := 1; at <= 80; at++ {
 		ctx := &checkpointContext{remaining: at, done: make(chan struct{})}
-		r, err := inspectPathWithLoader(ctx, dir, false, productionSelector("example.com/m"), productionSelector("example.com/m/end"), func(*packages.Config, ...string) ([]*packages.Package, error) { return roots, nil })
+		r, err := inspectPathWithLoader(ctx, dir, false, productionSelector("example.com/m"), productionSelector("example.com/m/end"), graphLoader(roots))
 		if ctx.remaining <= 0 && (!errors.Is(err, context.Canceled) || !cmp.Equal(r, InspectionPath{})) {
 			t.Fatalf("checkpoint %d: %+v %v", at, r, err)
 		}

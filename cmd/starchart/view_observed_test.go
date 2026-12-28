@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -200,7 +201,7 @@ func TestViewObservedRelationships(t *testing.T) {
 	if report.Observations.Path != nil || len(report.Observations.Packages) != 4 {
 		t.Fatalf("observations %+v", report.Observations)
 	}
-	requireTexts(t, text, "Go version: Unavailable", "Tags: Unavailable", "Gaps in the evidence", "goVersion", "Tests: false")
+	requireTexts(t, text, "Go version: "+runtime.Version(), "Gaps in the evidence", "Tests: false")
 	a := htmlSection(t, root, "component-a")
 	requireTexts(t, htmlText(t, a.Inner), "Declared: Component b", "a/a.go:2:10", "Declared: Component c", "No observed import in this build.")
 	if links := sectionLinks(a, "#observed-site-"); len(links) != 1 {
@@ -209,6 +210,32 @@ func TestViewObservedRelationships(t *testing.T) {
 	requireTexts(t, htmlText(t, htmlSection(t, root, "component-idle").Inner), "No packages observed in this build.")
 	if strings.Contains(text, "unknown-package") {
 		t.Error("coverage finding in the selected build")
+	}
+}
+
+// TestViewObservedBuildSettings separates unknown tags from an empty list.
+func TestViewObservedBuildSettings(t *testing.T) {
+	dir := observedFixture(t)
+	for _, tc := range []struct {
+		name, flags, level, want string
+		tags                     []string
+	}{
+		{name: "empty", want: "Tags: <ul><li>None</li></ul>", tags: []string{}},
+		{name: "escaped", flags: "-tags=<b>x,a", want: "Tags: <ul><li>&lt;b&gt;x</li><li>a</li></ul>", tags: []string{"<b>x", "a"}},
+		{name: "unknown", flags: "-tags=a", level: "v3", want: "Tags: Unavailable</li>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GOARCH", "amd64")
+			t.Setenv("GOFLAGS", tc.flags)
+			t.Setenv("GOAMD64", tc.level)
+			report, _, _ := observedReports(t, dir)
+			if diff := cmp.Diff(tc.tags, report.Observations.Build.Tags); diff != "" {
+				t.Error(diff)
+			}
+			if _, html, _ := runObserved(t, dir); !strings.Contains(html, tc.want) {
+				t.Errorf("HTML does not contain %q", tc.want)
+			}
+		})
 	}
 }
 

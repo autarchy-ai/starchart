@@ -56,6 +56,9 @@ func loadInspection(ctx context.Context, dir string, tests, inventory bool, quer
 	for _, entry := range entries {
 		r.Packages = append(r.Packages, entry.report)
 	}
+	if err = addBuildSettings(&config, &r.Scope, query); err != nil {
+		return inspectionBuild{}, err
+	}
 	if err = finishInspection(&r); err != nil {
 		return inspectionBuild{}, err
 	}

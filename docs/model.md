@@ -489,7 +489,14 @@ The JSON version is independent of the model version.
 | File | `path`, `imports`. |
 | Import | `path`, `kind`, `module`, `replacement`, `line`, `column`. |
 
-`goVersion` and `tags` are unknown, except in [component reports](#component-reports) and [snapshots](#package-impact).
+`goVersion` is the version in the `VERSION` file of the selected Go installation.
+It is not the language version in `go.mod`.
+
+`tags` is the sorted `-tags` list of the effective `GOFLAGS`. An empty list means that the build has no such tags.
+
+Some settings add other build tags, so `tags` is unknown with them.
+These settings are `-race`, `-msan`, `-asan`, `-compiler`, `GOEXPERIMENT`, `GOFIPS140` and architecture levels such as `GOAMD64`.
+
 `goos` and `goarch` report only validated explicit environment settings after a successful load.
 `cgo` reports an explicit `CGO_ENABLED` value of `0` or `1`, or a selected source import of `C`.
 
@@ -738,7 +745,7 @@ Missing required semantic evidence uses `incomplete package inventory`.
 Common load, cancellation and write rules stay the same.
 
 Reports disclose private names, receivers, source sites, uses, enclosing declarations and satisfaction results.
-They exclude source bodies, signatures, constant values, type arguments, environment values and absolute host paths.
+They exclude source bodies, signatures, constant values, type arguments, absolute host paths and environment values other than the build settings in `scope`.
 Control access to both formats.
 
 The queries keep no persistent index and make no call graph.
@@ -865,13 +872,7 @@ Empty collections are arrays.
 `internal` gives the imports between packages of one component.
 These imports do not change a count, and text omits them.
 
-`scope` and `gaps` have the same meaning as in the inventory, with evidence for two more settings.
-
-- `goVersion` is the version in the `VERSION` file of the selected Go installation.
-- `tags` is the sorted `-tags` list of the effective `GOFLAGS`.
-
-Some settings add other build tags, so `tags` is unknown with them.
-These settings are `-race`, `-msan`, `-asan`, `-compiler`, `GOEXPERIMENT`, `GOFIPS140` and architecture levels such as `GOAMD64`.
+`scope` and `gaps` have the same meaning as in the [inventory](#inspection).
 
 `testSupport` gives the `test_support` patterns of the model.
 The report field `component` gives the selected ID, or `null` without a filter.
@@ -1259,6 +1260,7 @@ The [report design](architecture-views.md#json-version-2) defines the fields.
 | Permitted component dependency without an import | “No observed import in this build.” |
 | Package without a component | `owner: null` and “Owner unavailable”. |
 | Unknown build setting | A null value, a name in `gaps` and “Unavailable”. |
+| Build without a `-tags` list | An empty `tags` list and “None”. |
 | Known packages without a path | `found: false`, no steps and “Unreachable in this build.” |
 
 All these results give status `0`.

@@ -91,7 +91,7 @@ No selector supplies a pattern, file name, build flag or environment setting.
 
 Reuse the package, variant, source and import checks in `inspectionEntries` before the query.
 Keep the association between each module source and its typed package during validation.
-Use the same scope rules, including the evidence from an import of `C`.
+Use the same scope rules, including the [build settings](inspection.md#build-settings) and the evidence from an import of `C`.
 
 Check selected dependency paths and test identities with the same path and variant rules.
 Exclude synthetic test programs and empty placeholders.

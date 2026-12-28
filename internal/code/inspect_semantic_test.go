@@ -71,18 +71,26 @@ func selected(t *testing.T, input string, methods bool) Selector {
 }
 
 func graphLoader(roots []*packages.Package) inspectionLoader {
-	return func(*packages.Config, ...string) ([]*packages.Package, error) { return roots, nil }
+	return func(_ *packages.Config, patterns ...string) ([]*packages.Package, error) {
+		if !slices.Equal(patterns, []string{"./..."}) {
+			return nil, errors.New("metadata unavailable")
+		}
+		return roots, nil
+	}
 }
 
 func TestSemanticLoadContract(t *testing.T) {
 	dir, roots := semanticFixture(t)
 	calls := 0
 	loader := func(c *packages.Config, patterns ...string) ([]*packages.Package, error) {
+		checkInspectionDriver(t, c.Env)
+		if slices.Equal(patterns, []string{"runtime"}) {
+			return nil, errors.New("private marker")
+		}
 		calls++
 		if c.Context != t.Context() || c.Dir != dir || c.Tests || c.Mode != packages.LoadAllSyntax|packages.NeedModule|packages.NeedForTest || !slices.Equal(patterns, []string{"./..."}) {
 			t.Fatalf("load = %+v, %v", c, patterns)
 		}
-		checkInspectionDriver(t, c.Env)
 		return roots, nil
 	}
 	r, err := inspectSymbolWithLoader(t.Context(), dir, false, selected(t, "example.com/m.F", true), loader)

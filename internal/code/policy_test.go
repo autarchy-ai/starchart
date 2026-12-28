@@ -98,6 +98,9 @@ func TestCheckActiveSharedLoad(t *testing.T) {
 			policyRule("old", true, func(r *model.Rule) { r.ForbidSymbols = []string{"panic"} }))
 		loads := 0
 		_, err := checkActiveWithLoader(t.Context(), dir, m, func(c *packages.Config, patterns ...string) ([]*packages.Package, error) {
+			if slices.Equal(patterns, []string{"runtime"}) {
+				return load(c, patterns...)
+			}
 			loads++
 			if c.Tests != tests || !slices.Equal(patterns, []string{"./..."}) || !slices.Contains(c.Env, "GOPACKAGESDRIVER=off") {
 				t.Errorf("load = tests %t, patterns %v, want tests %t of ./... without a driver", c.Tests, patterns, tests)

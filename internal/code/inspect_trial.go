@@ -101,7 +101,7 @@ func TryComponents(ctx context.Context, dir string, m *model.Model, trial Trial)
 			return ComponentTrial{}, ComparisonError("proposed model is incompatible: different " + item)
 		}
 	}
-	build, err := inspectBuild(ctx, dir)
+	build, err := Inspect(ctx, dir, false)
 	if err != nil {
 		return ComponentTrial{}, err
 	}
