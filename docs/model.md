@@ -6,7 +6,7 @@ The `version` field selects the JSON schema that defines the format: [version 1]
 
 Version 2 has all the version 1 fields and two more prohibitions for rules.
 It can also declare the builds that have [declared Go interfaces](#exported-apis).
-It also accepts more [Go paths and symbols](#go-paths-and-symbols).
+It also accepts more [Go paths and symbols](#go-paths-and-symbols) and the layer directory `.` for the package at the module root.
 
 In version 2, each name, technology, description, reason and fix must contain a character that is not white space. Version 1 also accepts text that is only white space.
 
@@ -22,7 +22,7 @@ For steps to create a model, see the [task guide](check-module.md#set-up-the-mod
 | `system`, `people`, `external_systems` | The C4 context. Each element has an `id`, a `name`, and a `description`. |
 | `relationships` | Connections between elements and containers. Each has `from`, `to`, `description`, and optional `technology` fields. |
 | `containers` | Deployable or runtime units. Each has an `id`, a `name`, a `technology`, and a `description`. |
-| `layers` | Package groups. Each has an `id`, a `directory`, a `description`, a `uses` list, and an `external` list. Each external entry has a `path` and a `reason`. The optional `isolated` field prohibits dependencies between components in the same layer, but not in test files. |
+| `layers` | Package groups. Each has an `id`, a `directory`, a `description`, a `uses` list, and an `external` list. In version 2, `directory` can be `.`, which owns only the package at the module root. Each external entry has a `path` and a `reason`. The optional `isolated` field prohibits dependencies between components in the same layer, but not in test files. |
 | `components` | Package owners. Each has an `id`, a `description`, a list of `containers`, and a list of `packages`. The optional `depends_on` and `modules` lists permit dependencies on other components and external modules. |
 | `test_modules` | External modules that test files can import. |
 | `test_support` | Optional list of test support package patterns. Examples include shared fakes and conformance suites. |
@@ -83,6 +83,7 @@ Version 2 accepts each path and symbol that meets the Go rules in [model checks]
 | `+` in an import path, a package pattern or a symbol path | Rejected | Accepted |
 | `_` or `~` before the first slash of an import path or a package pattern | Rejected | Accepted |
 | Symbol name with letters or digits outside ASCII, for example `example.com/text.Écrire` | Rejected | Accepted |
+| Layer directory `.` for the package at the module root | Rejected | Accepted |
 
 To use these values in a version 1 model, change the model to `version: 2`.
 
@@ -96,7 +97,7 @@ It checks the rules below when the model meets the schema.
 - Layer directories cannot overlap. Layer uses and component dependencies cannot contain cycles or references to themselves.
 - Module paths, package patterns, and forbidden import patterns must have valid Go paths. Component and test support package patterns must name paths in the module.
 - External entries in a layer have distinct paths outside the Go standard library.
-- All package patterns for a component must belong to one layer. Component package patterns cannot overlap.
+- All package patterns for a component must belong to one layer. A component cannot use `<module>/...`, because `.` owns only the root package. Component package patterns cannot overlap.
 - A component in an isolated layer cannot depend on another component in the same layer.
 - If a component depends on a component in a different layer, its layer must list that layer in `uses`.
 - A forbidden symbol must name a builtin function or use `importpath.Name` with an exported `Name`.
@@ -111,7 +112,7 @@ A design record finding does not. The checker reports record and code findings t
 The checker loads the module's packages and test files with `golang.org/x/tools/go/packages`. It checks the rules below.
 
 - The module path in `go.mod` must match `module` in the model.
-- Each package must belong to a layer. The schema permits only layer directories below the module root.
+- Each package must belong to a layer. In version 2, a layer with directory `.` owns only the package at the module root and no child directory.
 - To import a package in a different layer, the importing layer must list that layer in `uses`.
 - To import a package from another module, the layer must have a matching `external` entry.
 - If the model has components, each package must have a component. Each component package pattern must match at least one package.
@@ -561,8 +562,12 @@ The following lists complete the report.
 | `assignments` | Each observed package with its declared layer and component IDs |
 | `ownershipGaps` | Packages without a layer or component in the explicit model |
 | `candidates` | One directory, layer ID, exact package list and reason per group. A null ID indicates a new layer. |
-| `unresolved` | Root packages, invalid directories or paths, and conflicts with declared layers |
+| `unresolved` | Invalid directories or paths, and conflicts with declared layers |
 | `packages` | The inventory with separate test variants and observed imports |
+
+Without a model, version 2 rules apply to candidates, so the root package gets a candidate with directory `.`.
+With a version 1 model, a root package gives a `missing-layer` gap and an `invalid-directory` unresolved item.
+Change the model to version 2 to give the root package an owner.
 
 A gap or unresolved package permits status 0.
 Invalid arguments give status 2 with `starchart inspect: invalid arguments` and help.

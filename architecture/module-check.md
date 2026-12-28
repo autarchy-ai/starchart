@@ -92,6 +92,29 @@ The path and method rules use only the active target.
 The comparison of exported APIs uses only the [declared configurations](exported-api.md#configurations).
 [Check each target](../docs/check-module.md#check-each-target) gives the commands for more targets.
 
+## Root package ownership
+
+A version 2 model can give the package at the module root to a layer with the directory `.`.
+[Decision 0023](../docs/decisions/0023-root-package-ownership.md) gives the format and the reasons.
+
+`model.LayerOf` finds the layer of a package for each check and report.
+The checker, the component reports and the trials use one lookup for the component of a package.
+Thus all commands apply the same rule, and the data flow stays the same.
+
+The protected asset is the correct owner of each package.
+
+| Boundary and threat | Control | Verification |
+| --- | --- | --- |
+| Model file: the root layer takes a child directory | The directory `.` matches only the root package | A child package without a layer gives a `layer` finding |
+| Model file: `example.com/m/...` takes packages in other layers | The pattern is not in exactly one layer | The model check gives a finding before the package load |
+| Model file: two owners claim the root package | The overlap checks apply to layers and to components | Each duplicate gives a `model` finding |
+| Model file: a different text form selects the root or a parent directory | The schema accepts only the exact value `.` | The values `./`, `..`, `./api` and `/` give schema findings |
+| Model file: a version 1 model gets a new meaning | The version 1 schema stays unchanged | A version 1 model with `.` gives a schema finding |
+| Source: a nested module looks like a child package | The inventory contains only the active module | A nested module gives no package and no finding |
+
+The maintainer can still select an incorrect owner or permit too many dependencies.
+A review of the model and its design record must find such an error.
+
 ## Unused dependencies
 
 The comparison also reports each `depends_on` and `external` entry without a use in the loaded files.

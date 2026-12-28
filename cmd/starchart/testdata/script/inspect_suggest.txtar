@@ -203,10 +203,10 @@ query "suggest" version="1"
 scope "example.com/m" go=null goos="linux" goarch="amd64" tags=null cgo=false tests=false
 gaps ["goVersion","tags"]
 model false
+candidate "." null ["example.com/m"] "root-package"
 candidate "internal/a" null ["example.com/m/internal/a"] "second-directory"
 candidate "internal/b" null ["example.com/m/internal/b/deep"] "second-directory"
 candidate "lib" null ["example.com/m/lib"] "first-directory"
-unresolved "example.com/m" null "root-package"
 unresolved "example.com/m/internal/v2" "internal/v2" "invalid-directory"
 package "example.com/m" "m" "production" null
   file "m.go"
