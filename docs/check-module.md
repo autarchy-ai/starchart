@@ -330,7 +330,8 @@ The trial changes no file.
 5. Read the `permission`, `restriction` and `finding` lines.
    - `permission added` or `restriction removed` shows a wider policy. It can remove a finding while the import stays.
    - `permission removed` or `restriction added` shows a narrower policy.
-   - A `rules.except_components` entry names a component that the rule does not restrict. Compare these entries when a rule has a new ID.
+   - The `rules.permit_packages` entries and the `rules.except_` entries name parts that the rule does not restrict. Compare these entries when a rule has a new ID.
+   - The value `*` in a `rules.scope` entry shows a model that does not have this list for the rule.
    - A finding with new text, such as a changed rule description, is one removed finding and one added finding.
 6. After you edit the real files, run the [ordinary check](#run-the-check) and the tests.
 
@@ -520,14 +521,43 @@ Model version 2 can forbid an indirect import path or the use of one method.
 ### Change the model to version 2
 
 1. Set `version: 2` in the model. The other version 1 fields stay valid.
-2. Add `forbid_reachable` or `forbid_methods` to a rule. See the [prohibitions](model.md#prohibitions) for the fields.
-3. Add a [design record](#number-a-design-record) that gives the reasons for the change.
-4. Run `starchart`.
+2. Remove each layer from a rule scope if the rule excludes all packages of that layer. Version 1 accepts this condition, but version 2 rejects it.
+   If no layer remains, remove the rule, because it has no effect.
+3. Add the version 2 fields that you need. See the [prohibitions](model.md#prohibitions), the [rule sources](model.md#rule-sources) and the [permitted packages](model.md#permitted-packages).
+4. Add a [design record](#number-a-design-record) that gives the reasons for the change.
+5. Run `starchart`.
 
 With `-base-model` and `-base-designs`, the change of `version` alone needs a new design record.
-Each later change of a prohibition, scope or exception also needs one.
+Each later change of a prohibition, scope, exception or permission also needs one.
 
 An older Starchart release rejects a version 2 model. Update the command in CI before you change the model.
+
+### Permit only a public package
+
+Use this procedure to make some components use one public package of a subsystem.
+It needs a version 2 model.
+
+1. Compare the need with the existing permissions.
+   If a full layer or component is prohibited, remove it from `uses` or `depends_on`. A rule is not necessary.
+2. Add a rule that selects the components in `scope.components`.
+3. Prohibit the full subsystem in `forbid_imports` and `forbid_reachable`.
+4. Name the public package in `permit_packages`.
+5. Name each prohibited method in `forbid_methods`.
+6. Run `starchart`.
+
+See the [example rule](model.md#permitted-packages).
+
+To replace a list of private packages, put one pattern for the subsystem in the prohibition and permit the public package.
+The rule then also includes each new private package.
+
+### Limit the sources of a rule
+
+- To select a part of a layer, add `scope.packages` to `scope.layers`. A package must match both lists.
+- To exclude a package from a rule, use `except_packages`.
+- To let only the tests of one component break a rule, use `except_test_components`.
+  The rule must have `test_files: true`. Other rules still apply to these tests.
+
+See the [rule sources](model.md#rule-sources) for all conditions.
 
 ### Check each target
 

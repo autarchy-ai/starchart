@@ -83,11 +83,16 @@ func sameRule(a, b Rule) bool {
 	return a.ID == b.ID &&
 		a.Scope.TestFiles == b.Scope.TestFiles &&
 		sameStrings(a.Scope.Layers, b.Scope.Layers) &&
+		sameStrings(a.Scope.Components, b.Scope.Components) &&
+		sameStrings(a.Scope.Packages, b.Scope.Packages) &&
 		sameStrings(a.ForbidImports, b.ForbidImports) &&
 		sameStrings(a.ForbidSymbols, b.ForbidSymbols) &&
 		sameStrings(a.ForbidReachable, b.ForbidReachable) &&
 		sameItems(a.ForbidMethods, b.ForbidMethods, Method.String, sameMethod) &&
-		sameStrings(a.ExceptComponents, b.ExceptComponents)
+		sameStrings(a.PermitPackages, b.PermitPackages) &&
+		sameStrings(a.ExceptComponents, b.ExceptComponents) &&
+		sameStrings(a.ExceptPackages, b.ExceptPackages) &&
+		sameStrings(a.ExceptTestComponents, b.ExceptTestComponents)
 }
 
 func sameMethod(a, b Method) bool { return a == b }

@@ -2,6 +2,8 @@
 
 Date: 2026-12-19. Decision for [issue #119](https://github.com/OpenRAE/go-archcheck/issues/119). See the [detailed design](../../architecture/architecture-policy.md).
 
+Record [0024](0024-combined-rule-selectors.md) extends the rule scope, the exceptions and the path search.
+
 ## User journeys
 
 - A maintainer permits a service to import a facade. They need a finding if that facade reaches a prohibited storage package through another package.

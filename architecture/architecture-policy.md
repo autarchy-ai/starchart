@@ -1,6 +1,8 @@
 # Path and method rules for one Go build
 
 [Decision 0014](../docs/decisions/0014-architecture-policy.md) adds two prohibitions to the module check.
+[Decision 0024](../docs/decisions/0024-combined-rule-selectors.md) adds source selectors, exceptions and permitted packages to rules.
+
 The [model](model.yaml) gives the component boundaries.
 The [inspection design](inspection.md) gives the package identities and import sites.
 
@@ -108,6 +110,69 @@ For example, this rule has two prohibitions.
   fix: Use the public read operation.
 ```
 
+### Source selection
+
+These version 2 fields select the sources of a rule.
+
+| Field | Condition |
+| --- | --- |
+| `scope.layers`, `scope.components`, `scope.packages` | One entry of each list that the scope contains must match. |
+| `except_components`, `except_packages` | No entry can match. |
+| `except_test_components` | No entry can match the owner of a test file or a test support package. |
+| `scope.test_files` | The value must be `true` for a test file or a test support package. |
+
+The schema requires one or more of the three selector lists.
+Each list contains one or more different entries, except that `except_components` can be empty.
+
+One function in the code package applies these conditions.
+The ordinary check, the active build check, the trial and the observed view use it.
+
+A package without a layer gives the ordinary `layer` finding and no rule finding.
+
+### Permitted packages
+
+`permit_packages` contains import patterns.
+They have an effect only on `forbid_imports` and `forbid_reachable` of the same rule.
+
+- A permitted package does not match a prohibition of the rule.
+- A path search does not continue through a permitted package, unless that package is the source.
+
+Thus a source can use the public package although that package imports a private one.
+A different path to the same private package still gives a finding.
+
+```mermaid
+flowchart LR
+    Source[Package in the scope] -->|Permitted import| Public[storage/api]
+    Source -->|Finding| Private[storage/disk]
+    Source --> Helper[Package outside the scope]
+    Helper -->|Finding with the full path| Private
+    Public -.->|The search stops before this import| Private
+```
+
+A permission in one rule has no effect on a different rule or on a direct permission check.
+
+### Contradictions
+
+The model package represents each layer, component and package entry as package patterns.
+It compares these patterns and needs no source code.
+It reports these conditions as model findings, so the command makes no load.
+
+| Condition | Versions |
+| --- | --- |
+| A scope entry has no package in common with the other selector lists. | 2 |
+| The rule excludes each package of a scope entry. With `test_files: false`, test support packages are also excluded. | 2 |
+| A permission includes all of a prohibited pattern. | 2 |
+| A permission has no effect: no import prohibition overlaps it, and it is outside the module or the rule has no path prohibition. | 2 |
+| A test exception is in a rule with `test_files: false`. | 2 |
+
+Version 1 accepts a rule that excludes all packages of a scope entry, so the checker keeps that behavior.
+
+An exception outside the scope is not an error, because it removes no source.
+A valid pattern can match no package in the code.
+As for a prohibited pattern, this condition gives no finding.
+
+### References and patterns
+
 The model package verifies layer and component references.
 A path pattern selects a package in the module.
 
@@ -130,7 +195,7 @@ For migration, change a version 1 model to `version: 2` before you use the new f
 Replace each required text that is only white space, because version 2 rejects it.
 With both base inputs, the version change alone needs a new design record.
 
-The comparison includes the version, rule ID, scope, exceptions and all prohibitions.
+The comparison includes the version, rule ID, scope, exceptions, permitted packages and all prohibitions.
 It ignores descriptions and fixes.
 
 ## Sources in the active build
@@ -150,10 +215,10 @@ For other variants, the source package path gives this information.
 A recompiled package keeps its own owner.
 
 The existing rule filter uses the first import file or the file with the method reference.
-An exception removes only that rule for that source component.
+An exception removes only that rule for the selected sources.
 It cannot remove a direct permission check or a different rule.
 
-All applicable restrictions must pass.
+All applicable restrictions must pass, and each broken rule gives its own finding.
 A direct import can also give a path finding.
 
 A production rule uses only production variants.
@@ -175,7 +240,7 @@ The inspection search uses breadth-first order.
 The search ignores ineligible edges before it selects a predecessor.
 This keeps a longer eligible path available when a shorter path uses test support.
 
-One search from a source can supply all targets for the same test setting.
+One search from a source supplies all targets of one rule, because each rule can have different permitted packages.
 The first visit gives the shortest path.
 The order for equal lengths is the target identity, then the import file, line and byte column at each step.
 
@@ -257,6 +322,13 @@ It removes exact duplicates.
 | Invalid path pattern | `forbid_reachable pattern "../store" of rule "service-storage" is not an import path in module "example.org/m"` |
 | Invalid method field | `rule "service-storage" has invalid forbid_methods receiver "*Client"` |
 | Unknown layer or component | Existing scope finding with the rule ID and unknown ID |
+| Invalid scope or exception pattern | `scope.packages pattern "../orders" of rule "storage-boundary" is not an import path in module "example.org/m"` |
+| Scope entry without a common package | `scope entry "billing" of rule "storage-boundary" has no package in common with the other selectors` |
+| Excluded scope entry | `rule "storage-boundary" never applies to scope entry "billing", because its exceptions or its test_files value exclude each package` |
+| Invalid permission | `rule "storage-boundary" has invalid permit_packages pattern "../api"` |
+| Permission for a full prohibition | `rule "storage-boundary" permits all of its prohibited pattern "example.org/m/storage/api"` |
+| Permission without an effect | `rule "storage-boundary" permits "example.org/m/web", which it does not prohibit` |
+| Test exception without test files | `rule "storage-boundary" has except_test_components, but its test_files value is false` |
 | Structural change without a new record | Existing `design-record` finding |
 | Active module error | `starchart: check go.mod in the current directory` |
 | Selected Go toolchain not available | `starchart: the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause` |
@@ -275,6 +347,9 @@ Only a successful check gives `starchart: no findings` on standard output and st
 | --- | --- | --- |
 | Model input can hide a rule or change a load. | Use closed schemas and fixed load patterns. | Try unknown fields, flag text and invalid paths before a load. |
 | A base change can remove a restriction without a record. | Compare both model structures. | Change each selector and the test scope separately. Compare a change to the fix only. |
+| A contradictory selector can disable a rule without a sign. | Compare the selector patterns before a load. | Try each contradiction with a source file that cannot compile. |
+| An exception or a permission can hide a violation of a different rule. | Apply each rule independently. | Break two rules at one site, and add the exception or the permission to one of them. |
+| A permitted package can hide a different path to a private package. | Stop only the search through the permitted package. | Compare a path through the public package with a path through a helper package. |
 | A foreign package can give a false path. | Use the physical module root and module identity at each step. | Try a workspace peer and a source link outside the root. |
 | Different builds can give a false path. | Keep one graph with separate variants. | Compare incompatible files and test copies with a connected path. |
 | Equal names can identify different methods. | Compare declaration objects and typed selections. | Compare two receivers and an interface with the same method name. |
