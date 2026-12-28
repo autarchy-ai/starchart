@@ -1,0 +1,228 @@
+package code
+
+import (
+	"cmp"
+	"context"
+	"maps"
+	"slices"
+)
+
+// BoundaryDifference compares import groups against directory or component boundaries.
+type BoundaryDifference struct {
+	Basis   string            `json:"basis"`
+	Kind    string            `json:"kind"`
+	ID      string            `json:"id"`
+	Parts   []string          `json:"parts"`
+	Imports []ComponentImport `json:"imports"`
+}
+
+// BoundaryCycle reports connected cyclic edges between boundaries and alternatives.
+type BoundaryCycle struct {
+	Basis       string          `json:"basis"`
+	Join        []string        `json:"join"`
+	JoinLimits  []string        `json:"joinLimits"`
+	Divide      []string        `json:"divide"`
+	Connections []ComponentEdge `json:"connections"`
+}
+
+func compareGroupBoundaries(ctx context.Context, ga *groupAnalysis) ([]BoundaryDifference, []BoundaryCycle, error) {
+	dirBetween, dirWithin, err := measureBoundaries(ctx, ga.prodPkgs, ga.model, ga.pkgDir, false)
+	if err != nil {
+		return nil, nil, err
+	}
+	diffs := basisDifferences("directory", ga.groups, ga.pkgGroup, ga.pkgDir, dirWithin)
+	cycles, err := basisCycles(ctx, ga, "directory", dirBetween, ga.pkgDir)
+	if err != nil {
+		return nil, nil, err
+	}
+	if ga.model != nil {
+		_, compWithin, err := measureBoundaries(ctx, ga.prodPkgs, ga.model, ga.pkgComp, true)
+		if err != nil {
+			return nil, nil, err
+		}
+		diffs = append(diffs, basisDifferences("component", ga.groups, ga.pkgGroup, ga.pkgComp, compWithin)...)
+		compCycleOwners := componentCycleBoundaries(ga)
+		compBetween, _, err := measureBoundaries(ctx, ga.prodPkgs, ga.model, compCycleOwners, false)
+		if err != nil {
+			return nil, nil, err
+		}
+		compCycles, err := basisCycles(ctx, ga, "component", compBetween, compCycleOwners)
+		if err != nil {
+			return nil, nil, err
+		}
+		cycles = append(cycles, compCycles...)
+	}
+	slices.SortFunc(diffs, compareGroupDifferences)
+	slices.SortFunc(cycles, compareGroupCycles)
+	return diffs, cycles, nil
+}
+
+func componentCycleBoundaries(ga *groupAnalysis) map[string]string {
+	groupSoleOwner := make(map[string]string, len(ga.groups))
+	for _, g := range ga.groups {
+		if len(g.Owners) == 1 {
+			groupSoleOwner[g.ID] = g.Owners[0]
+		}
+	}
+	owners := make(map[string]string, len(ga.prodPaths))
+	for _, pkg := range ga.prodPaths {
+		switch {
+		case ga.pkgComp[pkg] != "":
+			owners[pkg] = ga.pkgComp[pkg]
+		case pkg == ga.mod:
+			owners[pkg] = "."
+		case groupSoleOwner[ga.pkgGroup[pkg]] != "":
+			owners[pkg] = groupSoleOwner[ga.pkgGroup[pkg]]
+		default:
+			owners[pkg] = ga.pkgGroup[pkg]
+		}
+	}
+	return owners
+}
+
+func basisDifferences(basis string, groups []PackageGroup, pkgGroup, pkgBoundary map[string]string, boundaryWithin []ComponentEdge) []BoundaryDifference {
+	diffs := []BoundaryDifference{}
+	boundaryGroups := map[string]map[string]bool{}
+	for _, g := range groups {
+		parts := map[string]bool{}
+		for _, member := range g.Packages {
+			b, ok := pkgBoundary[member.Path]
+			if !ok {
+				continue
+			}
+			parts[b] = true
+			if boundaryGroups[b] == nil {
+				boundaryGroups[b] = map[string]bool{}
+			}
+			boundaryGroups[b][g.ID] = true
+		}
+		if len(parts) >= 2 {
+			diffs = append(diffs, BoundaryDifference{
+				Basis:   basis,
+				Kind:    "group-spans",
+				ID:      g.ID,
+				Parts:   sortedKeys(parts),
+				Imports: crossBoundaryImports(g.Imports, pkgBoundary),
+			})
+		}
+	}
+	withinByBoundary := make(map[string][]ComponentImport, len(boundaryWithin))
+	for _, e := range boundaryWithin {
+		withinByBoundary[e.From] = e.Imports
+	}
+	for _, b := range slices.Sorted(maps.Keys(boundaryGroups)) {
+		if len(boundaryGroups[b]) >= 2 {
+			diffs = append(diffs, BoundaryDifference{
+				Basis:   basis,
+				Kind:    "boundary-splits",
+				ID:      b,
+				Parts:   sortedKeys(boundaryGroups[b]),
+				Imports: crossBoundaryImports(withinByBoundary[b], pkgGroup),
+			})
+		}
+	}
+	return diffs
+}
+
+func crossBoundaryImports(imports []ComponentImport, boundary map[string]string) []ComponentImport {
+	out := []ComponentImport{}
+	for _, imp := range imports {
+		fromB, okFrom := boundary[imp.From]
+		toB, okTo := boundary[imp.To]
+		if okFrom && okTo && fromB != toB {
+			out = append(out, imp)
+		}
+	}
+	return out
+}
+
+func basisCycles(ctx context.Context, ga *groupAnalysis, basis string, edges []ComponentEdge, pkgBoundary map[string]string) ([]BoundaryCycle, error) {
+	explained, err := explainEdges(ctx, edges, edges)
+	if err != nil {
+		return nil, err
+	}
+	var cyclic []ComponentEdge
+	for _, e := range explained {
+		if len(e.ReturnPath) > 0 {
+			cyclic = append(cyclic, e.Edge)
+		}
+	}
+	if len(cyclic) == 0 {
+		return []BoundaryCycle{}, nil
+	}
+	components := groupCyclicEdges(cyclic)
+	cycles := make([]BoundaryCycle, 0, len(components))
+	for _, compEdges := range components {
+		cycle, err := buildBoundaryCycle(ga, basis, compEdges, pkgBoundary)
+		if err != nil {
+			return nil, err
+		}
+		cycles = append(cycles, cycle)
+	}
+	return cycles, nil
+}
+
+func buildBoundaryCycle(ga *groupAnalysis, basis string, compEdges []ComponentEdge, pkgBoundary map[string]string) (BoundaryCycle, error) {
+	slices.SortFunc(compEdges, func(a, b ComponentEdge) int {
+		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To))
+	})
+	joinSet := map[string]bool{}
+	divideSet := map[string]bool{}
+	for _, e := range compEdges {
+		joinSet[e.From] = true
+		joinSet[e.To] = true
+		for _, imp := range e.Imports {
+			divideSet[ga.pkgGroup[imp.From]] = true
+			divideSet[ga.pkgGroup[imp.To]] = true
+		}
+	}
+	var joinedPaths []string
+	for _, pkg := range ga.prodPaths {
+		if joinSet[pkgBoundary[pkg]] {
+			joinedPaths = append(joinedPaths, pkg)
+		}
+	}
+	joinLimits, err := ga.packageSetLimits(joinedPaths)
+	if err != nil {
+		return BoundaryCycle{}, err
+	}
+	return BoundaryCycle{
+		Basis:       basis,
+		Join:        sortedKeys(joinSet),
+		JoinLimits:  joinLimits,
+		Divide:      sortedKeys(divideSet),
+		Connections: compEdges,
+	}, nil
+}
+
+func groupCyclicEdges(edges []ComponentEdge) [][]ComponentEdge {
+	adj := map[string][]string{}
+	for _, e := range edges {
+		adj[e.From] = append(adj[e.From], e.To)
+		adj[e.To] = append(adj[e.To], e.From)
+	}
+	compOf := map[string]int{}
+	nextID := 0
+	for _, node := range slices.Sorted(maps.Keys(adj)) {
+		if _, seen := compOf[node]; seen {
+			continue
+		}
+		queue := []string{node}
+		compOf[node] = nextID
+		for i := 0; i < len(queue); i++ {
+			for _, nb := range adj[queue[i]] {
+				if _, seen := compOf[nb]; !seen {
+					compOf[nb] = nextID
+					queue = append(queue, nb)
+				}
+			}
+		}
+		nextID++
+	}
+	grouped := make([][]ComponentEdge, nextID)
+	for _, e := range edges {
+		id := compOf[e.From]
+		grouped[id] = append(grouped[id], e)
+	}
+	return grouped
+}

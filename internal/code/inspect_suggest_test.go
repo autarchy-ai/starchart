@@ -56,7 +56,7 @@ func TestInspectSuggestGroups(t *testing.T) {
 	if diff := cmp.Diff(want, got.Candidates); diff != "" {
 		t.Fatal(diff)
 	}
-	if got.Query != "suggest" || got.Version != "1" || got.Model || len(got.Assignments) != 0 || len(got.OwnershipGaps) != 0 || len(got.Unresolved) != 0 {
+	if got.Query != "suggest" || got.Version != "2" || got.Model || len(got.Assignments) != 0 || len(got.OwnershipGaps) != 0 || len(got.Unresolved) != 0 {
 		t.Fatalf("report = %+v", got)
 	}
 }
@@ -191,7 +191,7 @@ func TestInspectSuggestEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"query":"suggest","version":"1","scope":{"module":"example.com/m","goVersion":null,"goos":null,"goarch":null,"tags":null,"cgo":null,"tests":false},"gaps":[],"model":false,"assignments":[],"ownershipGaps":[],"candidates":[],"unresolved":[],"packages":[]}`
+	want := `{"query":"suggest","version":"2","scope":{"module":"example.com/m","goVersion":null,"goos":null,"goarch":null,"tags":null,"cgo":null,"tests":false},"gaps":[],"model":false,"assignments":[],"ownershipGaps":[],"candidates":[],"unresolved":[],"groups":[],"connections":[],"differences":[],"cycles":[],"packages":[]}`
 	if string(data) != want {
 		t.Fatalf("empty = %s", data)
 	}

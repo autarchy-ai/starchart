@@ -299,12 +299,10 @@ func (n NeighborChanges) changed() bool { return len(n.Added)+len(n.Removed) > 0
 // The sorted graph makes the first ID sequence win between equal paths.
 func explainEdges(ctx context.Context, graph, selected []ComponentEdge) ([]ExplainedEdge, error) {
 	byPair := make(map[componentPair]ComponentEdge, len(graph))
-	steps := map[InspectionSelector][]InspectionStep{}
 	for _, e := range graph {
 		byPair[edgePair(e)] = e
-		from := InspectionSelector{Path: e.From}
-		steps[from] = append(steps[from], InspectionStep{To: InspectionEndpoint{Path: e.To}})
 	}
+	steps := edgeStepMap(graph)
 	explained := []ExplainedEdge{}
 	for _, e := range selected {
 		found, _, err := shortestInspectionPath(ctx, steps, InspectionSelector{Path: e.To}, InspectionSelector{Path: e.From})

@@ -1,0 +1,120 @@
+# Import groups change with imports while directories stay fixed.
+env GOWORK=off
+env CGO_ENABLED=0
+env GOOS=linux
+env GOARCH=amd64
+env GOFLAGS=
+env GH_TOKEN=
+env GITHUB_TOKEN=
+
+# Fixture 1: one group spans directories, and changing the import moves pricing.
+cd span
+exitcode 0 starchart inspect -suggest
+! stderr .
+cp stdout ../span-a.txt
+exitcode 0 starchart inspect -suggest
+cmp stdout ../span-a.txt
+stdout '^group "example.com/span/orders" owners=\[\] usedBy=\[\] uses=\[\] limits=\["no-common-layer"\]$'
+stdout '^  member "example.com/span/pricing" "pricing" null "one-importer-group"$'
+stdout '^group "example.com/span/solo" owners=\[\] usedBy=\[\] uses=\[\] limits=\[\]$'
+stdout '^difference "directory" "group-spans" "example.com/span/orders" \["orders","pricing"\]$'
+exitcode 0 starchart inspect -suggest -json
+! stderr .
+cp stdout ../span-a.json
+exitcode 0 starchart inspect -suggest -json
+cmp stdout ../span-a.json
+stdout '"id":"example.com/span/orders"'
+stdout '"limits":\["no-common-layer"\]'
+
+# Change only imports (directories stay fixed): shipping imports pricing instead of orders.
+cp ../span-b-orders.go orders/o.go
+cp ../span-b-shipping.go shipping/s.go
+exitcode 0 starchart inspect -suggest
+! stderr .
+! cmp stdout ../span-a.txt
+stdout '^group "example.com/span/shipping" owners=\[\] usedBy=\[\] uses=\[\] limits=\["no-common-layer"\]$'
+stdout '^  member "example.com/span/pricing" "pricing" null "one-importer-group"$'
+stdout '^difference "directory" "group-spans" "example.com/span/shipping" \["pricing","shipping"\]$'
+exitcode 0 starchart inspect -suggest -json
+! stderr .
+! cmp stdout ../span-a.json
+stdout '"id":"example.com/span/shipping"'
+
+# Fixture 2: one directory splits into two independent groups, then shares a package.
+cd ../split
+exitcode 0 starchart inspect -suggest
+! stderr .
+cp stdout ../split-a.txt
+exitcode 0 starchart inspect -suggest
+cmp stdout ../split-a.txt
+stdout '^group "example.com/split/internal/shop/mail" owners=\[\] usedBy=\["example.com/split/cmd/app"\] uses=\[\] limits=\[\]$'
+stdout '^group "example.com/split/internal/shop/orders" owners=\[\] usedBy=\["example.com/split/cmd/app"\] uses=\[\] limits=\[\]$'
+stdout '^difference "directory" "boundary-splits" "internal/shop" \["example.com/split/internal/shop/mail","example.com/split/internal/shop/orders"\]$'
+exitcode 0 starchart inspect -suggest -json
+! stderr .
+cp stdout ../split-a.json
+exitcode 0 starchart inspect -suggest -json
+cmp stdout ../split-a.json
+
+# Change only imports: mail also imports tax, creating a shared group with alternatives.
+cp ../split-b-mail.go internal/shop/mail/m.go
+exitcode 0 starchart inspect -suggest
+! stderr .
+! cmp stdout ../split-a.txt
+stdout '^group "example.com/split/internal/shop/tax" owners=\[\] usedBy=\["example.com/split/internal/shop/mail","example.com/split/internal/shop/orders"\] uses=\[\] limits=\[\]$'
+stdout '^  member "example.com/split/internal/shop/tax" "internal/shop" null "several-importer-groups"$'
+stdout '^  alternative join="example.com/split/internal/shop/mail" cycle=\[\] limits=\[\]$'
+stdout '^  alternative join="example.com/split/internal/shop/orders" cycle=\[\] limits=\[\]$'
+stdout '^connection "example.com/split/internal/shop/mail" "example.com/split/internal/shop/tax"$'
+stdout '^connection "example.com/split/internal/shop/orders" "example.com/split/internal/shop/tax"$'
+exitcode 0 starchart inspect -suggest -json
+! stderr .
+! cmp stdout ../split-a.json
+stdout '"reason":"several-importer-groups"'
+stdout '"join":"example.com/split/internal/shop/mail"'
+
+-- span/go.mod --
+module example.com/span
+
+go 1.27.0
+-- span/orders/o.go --
+package orders
+import _ "example.com/span/pricing"
+-- span/pricing/p.go --
+package pricing
+-- span/shipping/s.go --
+package shipping
+-- span/solo/solo.go --
+package solo
+-- span-b-orders.go --
+package orders
+-- span-b-shipping.go --
+package shipping
+import _ "example.com/span/pricing"
+-- split/go.mod --
+module example.com/split
+
+go 1.27.0
+-- split/cmd/app/main.go --
+package main
+import (
+	_ "example.com/split/internal/shop/mail"
+	_ "example.com/split/internal/shop/orders"
+)
+func main() {}
+-- split/internal/shop/orders/o.go --
+package orders
+import _ "example.com/split/internal/shop/tax"
+-- split/internal/shop/tax/t.go --
+package tax
+-- split/internal/shop/mail/m.go --
+package mail
+import _ "example.com/split/internal/shop/smtp"
+-- split/internal/shop/smtp/s.go --
+package smtp
+-- split-b-mail.go --
+package mail
+import (
+	_ "example.com/split/internal/shop/smtp"
+	_ "example.com/split/internal/shop/tax"
+)

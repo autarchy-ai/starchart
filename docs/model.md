@@ -416,7 +416,7 @@ It does not combine files from other targets as the ordinary checker does.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-tests` | `false` | Include separate test variants. |
-| `-json` | `false` | Write compact JSON. Path reports, component reports, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
+| `-json` | `false` | Write compact JSON. Path reports, ownership reports, component reports, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
 | `-symbol` | Empty | Select a declaration and its uses in this module. With `-impact`, propose a change to one exported function, method or type. |
 | `-type` | Empty | Select the type for an interface check. Requires `-interface`. |
 | `-interface` | Empty | Select the interface for `-type`. |
@@ -426,7 +426,7 @@ It does not combine files from other targets as the ordinary checker does.
 | `-base` | Empty | Show the changes since the component report in this file. Requires `-components`. With `-impact`, read the base snapshot from this file. |
 | `-edge` | Empty | Show one component dependency and its return path. Requires `-components` and `FROM:TO`. With a trial, select the cycle. |
 | `-omit` | Empty | Try the build without the imports of the second package in the first package. Requires `-components` and `PATH:PATH`. |
-| `-suggest` | `false` | Show candidate layers and component owners. |
+| `-suggest` | `false` | Show candidate layers, component owners and package groups from imports. |
 | `-model path` | None | Use a validated model with `-suggest`, `-snapshot`, `-components` or `-api` only. With `-components`, try this model on the same build. With `-api`, the default is `architecture/model.yaml`. |
 | `-snapshot` | Empty | Write a JSON snapshot with this commit ID. The snapshot always includes tests. |
 | `-impact` | `false` | Show the owners, importers, candidate tests and declaration uses of a change. Requires `-base`. |
@@ -554,22 +554,26 @@ Inventory reports disclose package names, module paths and relative file names, 
 
 ### Ownership candidates
 
-`starchart inspect -suggest` shows candidate layers and component owners for the active build.
+`starchart inspect -suggest` shows candidate layers, component owners and package groups from production imports for the active build.
 It reads no default model.
 
 With `-model path`, the file must be a regular file below the module root.
 No segment can be a symbolic link.
 The command checks the schema, semantic rules and module path before the build.
 
-The report starts with `query` (`"suggest"`), `version` (`"1"`), `scope`, `gaps` and `model` (true for an explicit model).
+The report starts with `query` (`"suggest"`), `version` (`"2"`), `scope`, `gaps` and `model` (true for an explicit model).
 The following lists complete the report.
 
 | Field | Contents |
 | --- | --- |
 | `assignments` | Each observed package with its declared layer and component IDs |
 | `ownershipGaps` | Packages without a layer or component in the explicit model |
-| `candidates` | One directory, layer ID, exact package list and reason per group. A null ID indicates a new layer. |
+| `candidates` | One directory, layer ID, exact package list and reason per directory group. A null ID indicates a new layer. |
 | `unresolved` | Invalid directories or paths, and conflicts with declared layers |
+| `groups` | Candidate package groups from production imports, with members, reasons, internal imports, external neighbors, model limits and alternatives (with cycle and model limits) for shared heads |
+| `connections` | Directed imports between candidate groups with physical source sites |
+| `differences` | Where import groups span or split directories or declared components, with supporting import sites |
+| `cycles` | Connected cycles between directories or component boundaries, with `join`, `joinLimits`, `divide` and import sites |
 | `packages` | The inventory with separate test variants and observed imports |
 
 Without a model, version 2 rules apply to candidates, so the root package gets a candidate with directory `.`.
@@ -577,13 +581,14 @@ With a version 1 model, a root package gives a `missing-layer` gap and an `inval
 Change the model to version 2 to give the root package an owner.
 
 A gap or unresolved package permits status 0.
+An `unknown` import kind or a main-module import without a source site stops the report with status 1 and `starchart inspect: incomplete package inventory`.
 Invalid arguments give status 2 with `starchart inspect: invalid arguments` and help.
 
 A model error gives status 1 with `starchart inspect: check the architecture model`.
 A module mismatch gives status 1 with `starchart inspect: model module does not match go.mod`.
 The common inventory errors apply.
 
-See the [ownership report](../architecture/inspection.md#ownership-report-version-1) for grouping rules, reasons, field order and text output.
+See the [ownership report](../architecture/inspection.md#ownership-report-version-2) for grouping rules, reasons, field order and text output.
 
 ### Import reports
 

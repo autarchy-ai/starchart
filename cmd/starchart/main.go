@@ -54,9 +54,10 @@
 // directed import path with a physical source site per step. Production uses
 // a package path; test variants use PATH:VARIANT:FORTEST with -tests.
 //
-// The -suggest flag groups packages into candidate layers and components. It
-// shows declared owners, ownership gaps and unresolved packages. It writes no
-// model and gives no permissions.
+// The -suggest flag groups packages into candidate layers and components and
+// derives candidate groups from production imports. It compares those groups
+// with directories and declared owners, shows alternatives for shared packages
+// and cycles, and notes model limits. It writes no model and gives no permissions.
 //
 // Each JSON report has its own version. See docs/model.md.
 // External packages can terminate a path but cannot supply outgoing edges.

@@ -34,7 +34,7 @@ const inspectHelp = inspectUsage + "\n" +
 	"  -edge FROM:TO        With -components, show one dependency and its shortest return path.\n" +
 	"                       With -omit or -model, show this cycle before and after the trial.\n" +
 	"  -omit PATH:PATH      With -components, try the build without one package import.\n" +
-	"  -suggest             Show candidate layers and component owners.\n" +
+	"  -suggest             Show candidate layers, component owners and package groups from imports.\n" +
 	"  -model path          With -suggest, compare the packages with a local model.\n" +
 	"                       With -snapshot, add the package owners of a local model.\n" +
 	"                       With -components, try this model on the same build.\n" +

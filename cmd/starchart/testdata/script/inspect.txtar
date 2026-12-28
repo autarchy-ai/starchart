@@ -98,7 +98,7 @@ With no query, show packages and direct imports.
   -edge FROM:TO        With -components, show one dependency and its shortest return path.
                        With -omit or -model, show this cycle before and after the trial.
   -omit PATH:PATH      With -components, try the build without one package import.
-  -suggest             Show candidate layers and component owners.
+  -suggest             Show candidate layers, component owners and package groups from imports.
   -model path          With -suggest, compare the packages with a local model.
                        With -snapshot, add the package owners of a local model.
                        With -components, try this model on the same build.

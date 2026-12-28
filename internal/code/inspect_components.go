@@ -100,9 +100,10 @@ func compareComponentPairs(a, b componentPair) int {
 
 // componentMeasurement groups the import sites by component pair and package pair.
 type componentMeasurement struct {
-	model  *model.Model
-	owners map[string]string
-	sites  map[componentPair]map[componentPair][]InspectionSite
+	model         *model.Model
+	owners        map[string]string
+	sites         map[componentPair]map[componentPair][]InspectionSite
+	ignoreUnowned bool
 }
 
 func newComponentMeasurement(m *model.Model) componentMeasurement {
@@ -186,11 +187,17 @@ func (c *componentMeasurement) addImport(from string, file *string, imp Inspecti
 	default:
 		return ErrInspectionIncomplete
 	}
-	if isTestSupport(c.model, imp.Path) {
+	if c.model != nil && isTestSupport(c.model, imp.Path) {
 		return nil
 	}
 	target, ok := c.owners[imp.Path]
-	if !ok || file == nil || imp.Line == nil || imp.Column == nil {
+	if !ok {
+		if c.ignoreUnowned {
+			return nil
+		}
+		return ErrInspectionIncomplete
+	}
+	if file == nil || imp.Line == nil || imp.Column == nil {
 		return ErrInspectionIncomplete
 	}
 	c.addSite(componentPair{from, imp.Path}, componentPair{c.owners[from], target}, InspectionSite{File: *file, Line: *imp.Line, Column: *imp.Column})

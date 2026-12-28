@@ -199,7 +199,7 @@ rules: []
 -- model-error.txt --
 starchart inspect: check the architecture model
 -- start.txt --
-query "suggest" version="1"
+query "suggest" version="2"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 model false
@@ -208,6 +208,24 @@ candidate "internal/a" null ["example.com/m/internal/a"] "second-directory"
 candidate "internal/b" null ["example.com/m/internal/b/deep"] "second-directory"
 candidate "lib" null ["example.com/m/lib"] "first-directory"
 unresolved "example.com/m/internal/v2" "internal/v2" "invalid-directory"
+group "example.com/m" owners=[] usedBy=[] uses=["example.com/m/internal/a"] limits=[]
+  member "example.com/m" "." null "root-package"
+group "example.com/m/internal/a" owners=[] usedBy=["example.com/m"] uses=[] limits=[]
+  member "example.com/m/internal/a" "internal/a" null "program-importer"
+  member "example.com/m/internal/b/deep" "internal/b" null "one-importer-group"
+  import "example.com/m/internal/a" "example.com/m/internal/b/deep"
+    site "internal/a/a.go":2:10
+  alternative join="example.com/m" cycle=[] limits=["no-common-layer"]
+group "example.com/m/internal/v2" owners=[] usedBy=[] uses=[] limits=["invalid-directory"]
+  member "example.com/m/internal/v2" "internal/v2" null "no-importer"
+group "example.com/m/lib" owners=[] usedBy=[] uses=[] limits=[]
+  member "example.com/m/lib" "lib" null "no-importer"
+connection "example.com/m" "example.com/m/internal/a"
+  import "example.com/m" "example.com/m/internal/a"
+    site "m.go":2:10
+difference "directory" "group-spans" "example.com/m/internal/a" ["internal/a","internal/b"]
+  import "example.com/m/internal/a" "example.com/m/internal/b/deep"
+    site "internal/a/a.go":2:10
 package "example.com/m" "m" "production" null
   file "m.go"
     import "example.com/m/internal/a" "main" "example.com/m" "none" 2:10
@@ -221,13 +239,21 @@ package "example.com/m/internal/v2" "v2" "production" null
 package "example.com/m/lib" "lib" "production" null
   file "lib/l.go"
 -- partial.txt --
-query "suggest" version="1"
+query "suggest" version="2"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 model true
 assignment "example.com/m/internal/core" "core" "core"
 ownership-gap "example.com/m/internal/app" null "missing-layer"
 candidate "internal/app" null ["example.com/m/internal/app"] "second-directory"
+group "example.com/m/internal/app" owners=["core"] usedBy=[] uses=[] limits=["no-common-layer"]
+  member "example.com/m/internal/app" "internal/app" null "no-importer"
+  member "example.com/m/internal/core" "internal/core" "core" "one-importer-group"
+  import "example.com/m/internal/app" "example.com/m/internal/core"
+    site "internal/app/app.go":2:10
+difference "directory" "group-spans" "example.com/m/internal/app" ["internal/app","internal/core"]
+  import "example.com/m/internal/app" "example.com/m/internal/core"
+    site "internal/app/app.go":2:10
 package "example.com/m/internal/app" "app" "production" null
   file "internal/app/app.go"
     import "example.com/m/internal/core" "main" "example.com/m" "none" 2:10
