@@ -9,7 +9,7 @@ env GITHUB_TOKEN=
 cd start
 exitcode 0 starchart inspect -suggest
 ! stderr .
-cmp stdout ../start.txt
+cmpenv stdout ../start.txt
 exitcode 0 starchart inspect -suggest -json
 ! stderr .
 cp stdout ../first.json
@@ -35,7 +35,7 @@ cmp stderr ../model-error.txt
 cd ../adopt
 exitcode 0 starchart inspect -suggest -model partial.yaml
 ! stderr .
-cmp stdout ../partial.txt
+cmpenv stdout ../partial.txt
 
 # The candidates give no permission: the ordinary check rejects the import after adoption.
 exitcode 1 starchart -model adopted.yaml
@@ -200,8 +200,8 @@ rules: []
 starchart inspect: check the architecture model
 -- start.txt --
 query "suggest" version="2"
-scope "example.com/m" go=null goos="linux" goarch="amd64" tags=null cgo=false tests=false
-gaps ["goVersion","tags"]
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
 model false
 candidate "." null ["example.com/m"] "root-package"
 candidate "internal/a" null ["example.com/m/internal/a"] "second-directory"
@@ -240,8 +240,8 @@ package "example.com/m/lib" "lib" "production" null
   file "lib/l.go"
 -- partial.txt --
 query "suggest" version="2"
-scope "example.com/m" go=null goos="linux" goarch="amd64" tags=null cgo=false tests=false
-gaps ["goVersion","tags"]
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
 model true
 assignment "example.com/m/internal/core" "core" "core"
 ownership-gap "example.com/m/internal/app" null "missing-layer"

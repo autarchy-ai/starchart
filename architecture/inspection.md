@@ -236,7 +236,7 @@ A visit to the graph also finds test copies outside the root list.
 The loader checks cancellation between packages.
 No graph or inventory persists after the command stops.
 
-A second query is necessary only for imports without module data.
+A second query for package metadata is necessary only for imports without module data.
 The same Go driver loads `std` with `NeedName | NeedFiles` and tests off.
 A match requires the same package path and physical directory in both queries.
 
@@ -291,9 +291,9 @@ The public package API does not give all these settings.
 
 | Field | Evidence |
 | --- | --- |
-| `goVersion` | Unknown: the module language version and the Starchart runtime cannot identify the selected Go toolchain. [More evidence](#build-settings) exists for some queries. |
+| `goVersion` | The version of the selected Go installation. See [build settings](#build-settings). |
 | `goos`, `goarch` | Each explicit target setting from known Go target names in the Go driver environment after a successful load |
-| `tags` | Unknown: the driver does not give the effective tag list. [More evidence](#build-settings) exists for some queries. |
+| `tags` | The `-tags` list of the effective `GOFLAGS`. See [build settings](#build-settings). |
 | `cgo` | False for explicit `CGO_ENABLED=0`, true for explicit `CGO_ENABLED=1` or a selected source import of `C` |
 | `tests` | The Boolean value from the command |
 
@@ -310,10 +310,10 @@ The loader resolves `GOFLAGS` in the same order as the Go command to reject sour
 The third source needs one query for the directory of package `runtime`.
 This query always uses the Go driver, because another driver cannot answer for the Go command.
 
-For the flags, the loader makes this query only when the first two sources have no value.
-If the query fails, the load stops.
+For the overlay check, the loader makes this query only when the first two sources have no value.
+If that query fails, the load stops.
 
-Only the component queries, snapshots and the import report use these flags for a scope setting.
+These flags also supply the `tags` field.
 
 Host defaults cannot prove the target.
 The caller controls the revision and the stability of the workspace during inspection.
@@ -339,6 +339,43 @@ With `-tests`, its test variants remain in the report.
 A failed source load, dependency error, type error or missing required fact stops the report.
 A conflict between observations also stops the report.
 No partial inventory represents a successful load.
+
+### Build settings
+
+`loadInspection` adds the Go toolchain and the build tags to the scope after it validates the packages.
+Thus each report of one build has the same evidence for these settings.
+
+| Field | Evidence |
+| --- | --- |
+| `goVersion` | The first line of the `VERSION` file in the selected Go installation |
+| `tags` | The last `-tags` value in the effective `GOFLAGS`, sorted, with each tag once. Without that flag, the list is empty. |
+
+The language version in `go.mod` and the version of the Starchart runtime do not supply `goVersion`.
+
+After the load, one query to the same Go driver gives the directory of package `runtime`.
+The query uses the same directory and environment, so the Go command selects the same toolchain.
+The installation is two directories above that package.
+
+If the query fails, both settings stay unknown.
+Cancellation during the query stops inspection.
+
+The version must pass `IsValid` from the standard package `go/version`.
+A development toolchain without a `VERSION` file leaves `goVersion` unknown.
+
+The tag parser follows `cmd/go`.
+A value with a space or a single quote uses the word rules of `splitGoFlags`.
+All other values use commas.
+
+The loader passes no build flags, so `GOFLAGS` is the only source of `-tags`.
+
+Other settings add build tags that are not in this list.
+Each of these settings leaves `tags` unknown:
+
+- `-race`, `-msan`, `-asan` or `-compiler` in the effective `GOFLAGS`.
+- A value for `GOEXPERIMENT`, `GOFIPS140` or an architecture level such as `GOAMD64`, in one of the three sources of [Go settings](#scope-and-gaps).
+
+An unknown setting stays null and keeps its gap.
+The report does not show defaults that are compiled into the Go toolchain.
 
 ## Package identity
 
@@ -539,6 +576,7 @@ Version 1 does not identify a target variant for a dependency path query.
 
 The version string is independent of the model version.
 A change to fields or meanings requires a new version.
+New evidence for a nullable field keeps the version, because null still means unknown.
 
 ```text
 Report  = {version: "1", scope: Scope, gaps: [string], packages: [Package]}
@@ -993,8 +1031,6 @@ The module path in the model must equal `scope.module`.
 The checker alone compares imports with permissions.
 A dependency without a declaration still contributes to the measurement.
 
-Before the measurement, the function adds the [build settings](#build-settings) to the scope.
-
 1. Start with one row per model component, including components without active packages.
 2. Use the checker test support predicate on each production package.
    Omit each matching package and all its imports.
@@ -1024,41 +1060,6 @@ Go maps and sorted slices suffice for the groups.
 
 Storage increases with the number of components, packages, pairs and sites.
 No component matrix or second build is necessary.
-
-### Build settings
-
-[Comparison](component-comparison.md#compatibility) needs the Go toolchain and the build tags, and the [import report](system-boundaries.md#go-report-producer) needs the tags.
-The component queries, [snapshots](package-impact.md#capture) and the import report read these two settings after a successful load.
-The other queries keep their scope and gaps.
-
-| Field | Evidence |
-| --- | --- |
-| `goVersion` | The first line of the `VERSION` file in the selected Go installation |
-| `tags` | The last `-tags` value in the effective `GOFLAGS`, sorted, with each tag once. Without that flag, the list is empty. |
-
-One more query to the same Go driver gives the directory of package `runtime`.
-The query uses the same directory and environment, so the Go command selects the same toolchain.
-The installation is two directories above that package.
-
-If the query fails, both settings stay unknown.
-
-The version must pass `IsValid` from the standard package `go/version`.
-A development toolchain without a `VERSION` file leaves `goVersion` unknown.
-
-The tag parser follows `cmd/go`.
-A value with a space or a single quote uses the word rules of `splitGoFlags`.
-All other values use commas.
-
-The loader passes no build flags, so `GOFLAGS` is the only source of `-tags`.
-
-Other settings add build tags that are not in this list.
-Each of these settings leaves `tags` unknown:
-
-- `-race`, `-msan`, `-asan` or `-compiler` in the effective `GOFLAGS`.
-- A value for `GOEXPERIMENT`, `GOFIPS140` or an architecture level such as `GOAMD64`, in one of the three sources of [Go settings](#scope-and-gaps).
-
-An unknown setting stays null and keeps its gap.
-The report does not show defaults that are compiled into the Go toolchain.
 
 ### Output
 
@@ -1193,9 +1194,6 @@ flowchart LR
 | A filter hides incomplete evidence | All assignments and imports precede selection | An unknown import outside the selection stops output |
 | Repeated sites change counts | One edge per ordered owner pair | Duplicate sites leave both counts unchanged |
 | Names add terminal lines | JSON fields and safe findings | Quotes and newlines preserve the output layout |
-| An empty `GOFLAGS` hides a saved overlay or saved tags | An empty process value selects the saved value, as in `cmd/go` | A saved overlay with an empty `GOFLAGS` stops the load |
-| The Go installation supplies an overlay or tags | The shared resolution reads its `go.env` file last | An overlay there stops the load, and tags there enter the report |
-| A toolchain file gives a false version | Only a valid Go version enters the report | An absent or invalid `VERSION` file leaves the gap |
 | Interrupted work gives false results | Context checks and checked writes | Cancellation and short writes give status 1 |
 
 A symbolic link at the model path can select a file outside the module.
@@ -1281,6 +1279,10 @@ The command gives no isolation from those actions.
 | A dependency can import a module package | Only inventory entries supply outgoing edges | A workspace peer can be the target, but a path through that peer gives `found=false` |
 | Workspace names can corrupt the report | JSON escaping protects both formats, and invalid UTF-8 stops inspection | Names with quotes and control characters preserve record boundaries |
 | Workspace links and line directives can give false sites | Physical paths and unadjusted positions protect site identity | Outside source links stop the report, and a line directive leaves the byte column unchanged |
+| An empty `GOFLAGS` hides a saved overlay or saved tags | An empty process value selects the saved value, as in `cmd/go` | A saved overlay with an empty `GOFLAGS` stops the load |
+| The Go installation supplies an overlay or tags | The shared resolution reads its `go.env` file last | An overlay there stops the load, and tags there enter the report |
+| A toolchain file gives a false version | Only a valid Go version enters the report | An absent or invalid `VERSION` file leaves the gap |
+| Hidden settings can add tags to the build | A setting that adds other tags leaves `tags` unknown | `-race` or a value for `GOAMD64` leaves the gap |
 | Build settings can mix incompatible files | One typed load supplies the inventory | Opposite targets give separate file sets, and repeated loads give identical bytes for fixed inputs |
 | An older Go command gives a false language version | The loader starts the selected Go command directly and keeps its standard library | An older command and a direct command give equal reports. A type error in the module still stops the load. |
 | A toolchain error can disclose paths and environment values | One fixed message replaces the output of the Go command | An unavailable toolchain and a private `GOPROXY` value leave no marker on either stream |

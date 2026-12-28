@@ -49,7 +49,7 @@ The function gives one report or an error category.
 
 | Existing part | Use |
 | --- | --- |
-| `Inspect`, `addBuildSettings` | One load supplies both views |
+| `Inspect` | One load supplies both views |
 | `measureComponents` | Measures each view with its model |
 | `compareComponentReports` | Compares the views and checks that the evidence is complete |
 | Return path search of `explainEdges` | Finds the paths of the selected cycle in each view |

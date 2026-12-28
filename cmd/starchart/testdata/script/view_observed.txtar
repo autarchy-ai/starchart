@@ -8,7 +8,7 @@ exitcode 0 starchart view -observed -format json -path example.com/m/a example.c
 ! stderr .
 stdout '"report_version":2'
 stdout '"scope":"observed"'
-stdout '"build":{"module":"example.com/m","goVersion":null,"goos":"linux","goarch":"amd64","tags":null,"cgo":false,"tests":false},"gaps":\["goVersion","tags"\]'
+stdout '"build":{"module":"example.com/m","goVersion":"'${GOVERSION@R}'","goos":"linux","goarch":"amd64","tags":\[\],"cgo":false,"tests":false},"gaps":\[\]'
 stdout '"owner":"a","findings":\[\],"imports":\[{"to":{"path":"example.com/m/b","variant":"production","forTest":null,"kind":"main"},"module":"example.com/m","file":"a/a_linux.go","line":2,"column":10,"findings":\[{"location":"a/a_linux.go:2","rule":"component-dependency","message":".*","fix":".*"},{"location":"a/a_linux.go:2","rule":"layer-use","message":".*","fix":".*"}\]}\]'
 stdout '"found":true,"steps":\[{"to":{"path":"example.com/m/b","variant":"production","forTest":null,"kind":"main"},"file":"a/a_linux.go","line":2,"column":10}\]'
 exitcode 0 starchart view -observed

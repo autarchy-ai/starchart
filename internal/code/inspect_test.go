@@ -10,6 +10,7 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -108,10 +109,10 @@ func TestInspectScopeAndTags(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Scope.GOOS == nil || *r.Scope.GOOS != "linux" || r.Scope.GOARCH == nil || *r.Scope.GOARCH != "amd64" || r.Scope.Cgo == nil || *r.Scope.Cgo || r.Scope.GoVersion != nil || r.Scope.Tags != nil {
+	if r.Scope.GOOS == nil || *r.Scope.GOOS != "linux" || r.Scope.GOARCH == nil || *r.Scope.GOARCH != "amd64" || r.Scope.Cgo == nil || *r.Scope.Cgo || r.Scope.GoVersion == nil || *r.Scope.GoVersion != runtime.Version() || r.Scope.Tags != nil {
 		t.Fatalf("scope = %+v", r.Scope)
 	}
-	if diff := cmp.Diff([]string{"goVersion", "tags"}, r.Gaps); diff != "" {
+	if diff := cmp.Diff([]string{"tags"}, r.Gaps); diff != "" {
 		t.Fatal(diff)
 	}
 	var names []string
@@ -310,6 +311,14 @@ func fakeInspectionPackage(t *testing.T, dir, source string) *packages.Package {
 	return p
 }
 
+// requireUnknownSettings checks that a failed query leaves both settings unknown.
+func requireUnknownSettings(t *testing.T, r Inspection) {
+	t.Helper()
+	if r.Scope.GoVersion != nil || r.Scope.Tags != nil || !slices.Contains(r.Gaps, "goVersion") || !slices.Contains(r.Gaps, tagsSetting) {
+		t.Errorf("settings of a failed query = %+v, gaps %q", r.Scope, r.Gaps)
+	}
+}
+
 func TestInspectLoadContract(t *testing.T) {
 	dir := inspectFixture(t, map[string]string{"go.mod": "module example.com/m\n\ngo 1.27.0\n"})
 	p := fakeInspectionPackage(t, dir, "package m\nimport _ \"fmt\"\n")
@@ -326,7 +335,7 @@ func TestInspectLoadContract(t *testing.T) {
 			}
 			return []*packages.Package{p}, nil
 		}
-		if calls != 2 || !slices.Equal(patterns, []string{"std"}) || config.Tests || config.Mode != packages.NeedName|packages.NeedFiles {
+		if want := []string{"", "", "std", "runtime"}; calls >= len(want) || !slices.Equal(patterns, want[calls:calls+1]) || config.Tests || config.Mode != packages.NeedName|packages.NeedFiles {
 			t.Fatalf("metadata query: %+v %v", config, patterns)
 		}
 		return nil, errors.New("private marker")
@@ -335,9 +344,10 @@ func TestInspectLoadContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls != 2 || r.Packages[0].Files[0].Imports[0].Kind != "unknown" || !slices.Contains(r.Gaps, "module") {
+	if calls != 3 || r.Packages[0].Files[0].Imports[0].Kind != "unknown" || !slices.Contains(r.Gaps, "module") {
 		t.Fatalf("unknown = %+v (%d calls)", r, calls)
 	}
+	requireUnknownSettings(t, r)
 }
 
 func TestInspectIncompleteEvidence(t *testing.T) {
@@ -471,7 +481,7 @@ func TestInspectionRejectsCorruptSitesAndTargets(t *testing.T) {
 
 func TestInspectionCanceledDuringLoad(t *testing.T) {
 	dir := inspectFixture(t, map[string]string{"go.mod": "module example.com/m\n\ngo 1.27.0\n"})
-	for _, at := range []int{1, 2} {
+	for _, at := range []int{1, 2, 3} {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		p := fakeInspectionPackage(t, dir, "package m\nimport _ \"fmt\"\n")

@@ -1,55 +1,34 @@
 package code
 
 import (
-	"context"
 	"go/version"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"golang.org/x/tools/go/packages"
 )
 
-// inspectBuild loads the current production build with its toolchain and build tags.
-func inspectBuild(ctx context.Context, dir string) (Inspection, error) {
-	r, err := Inspect(ctx, dir, false)
-	if err != nil {
-		return Inspection{}, err
-	}
-	if err := addBuildSettings(ctx, dir, &r, load); err != nil {
-		return Inspection{}, err
-	}
-	return r, nil
-}
-
 // addBuildSettings records the toolchain and the build tags of a loaded build.
-// A setting without evidence stays unknown and keeps its gap.
-func addBuildSettings(ctx context.Context, dir string, r *Inspection, query inspectionLoader) error {
-	config, _, err := inspectionConfig(ctx, dir, false)
-	if err != nil {
-		return err
-	}
-	installation, err := goInstallation(&config, query)
-	if ctx.Err() != nil {
-		return ctx.Err()
+// A setting without evidence stays unknown.
+func addBuildSettings(config *packages.Config, s *InspectionScope, query inspectionLoader) error {
+	installation, err := goInstallation(config, query)
+	if config.Context.Err() != nil {
+		return config.Context.Err()
 	}
 	if err == nil {
-		r.addInstallationSettings(config.Env, installation)
+		s.addInstallationSettings(config.Env, installation)
 	}
 	return nil
 }
 
-func (r *Inspection) addInstallationSettings(env []string, installation string) {
-	if tags, tagErr := buildTags(env, installation); tagErr == nil && tags != nil {
-		r.Scope.Tags = tags
-		r.closeGap(tagsSetting)
+func (s *InspectionScope) addInstallationSettings(env []string, installation string) {
+	if tags, err := buildTags(env, installation); err == nil {
+		s.Tags = tags
 	}
 	if v := toolchainVersion(installation); v != "" {
-		r.Scope.GoVersion = &v
-		r.closeGap("goVersion")
+		s.GoVersion = &v
 	}
-}
-
-func (r *Inspection) closeGap(name string) {
-	r.Gaps = slices.DeleteFunc(r.Gaps, func(gap string) bool { return gap == name })
 }
 
 // buildTags gives the sorted -tags list of the effective GOFLAGS.

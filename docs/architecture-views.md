@@ -317,6 +317,7 @@ For one endpoint at both ends, `found` is true and `steps` is empty.
 
 The “Observed build” section gives the build scope and gaps.
 Unknown values show “Unavailable”.
+An empty tag list shows “None”, because the build has no `-tags` list.
 
 The declaration sections keep the label “Declared”.
 “No observed import” means only that this build shows no such import.
