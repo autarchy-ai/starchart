@@ -416,12 +416,12 @@ It does not combine files from other targets as the ordinary checker does.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-tests` | `false` | Include separate test variants. |
-| `-json` | `false` | Write compact JSON. Path reports, ownership reports, component reports, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
+| `-json` | `false` | Write compact JSON. Component reports have version `"3"`. Path reports, ownership reports, component comparisons, component trials, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
 | `-symbol` | Empty | Select a declaration and its uses in this module. With `-impact`, propose a change to one exported function, method or type. |
 | `-type` | Empty | Select the type for an interface check. Requires `-interface`. |
 | `-interface` | Empty | Select the interface for `-type`. |
 | `-path` | `false` | Show one shortest directed import path with a source site for each step. Requires two selectors. |
-| `-components` | `false` | Count the direct component dependencies of the production build. |
+| `-components` | `false` | Count the direct component dependencies of the production build. Show the outgoing ratio and the connected package groups of each component. |
 | `-component` | Empty | Show one component and its edges. Requires `-components` and a component ID from the model. |
 | `-base` | Empty | Show the changes since the component report in this file. Requires `-components`. With `-impact`, read the base snapshot from this file. |
 | `-edge` | Empty | Show one component dependency and its return path. Requires `-components` and `FROM:TO`. With a trial, select the cycle. |
@@ -859,6 +859,23 @@ Repeated imports do not change a count.
 
 An isolated component, or a component without packages in this build, has two zero counts.
 
+The outgoing ratio is the outgoing count divided by the sum of the two counts.
+The value is from `0` to `1`. It is `null` if the sum is zero.
+
+The groups are the connected packages of one component.
+An import between two packages of the component puts them in the same group.
+
+A package without such an import is a group with one package.
+A component without packages in this build has no groups.
+
+| Measure | Effect of direction | Limit |
+| --- | --- | --- |
+| Counts | Each direction has its own count. | A count does not show the number of imports. |
+| Outgoing ratio | A neighbor in both directions adds one to each count. A reversed edge changes the ratio. | One neighbor and ten neighbors can give the same ratio. Read it with the counts. |
+| Groups | A reversed import keeps the groups. | A connection through a different component or a test support package does not join packages. |
+
+The ratio and the groups do not show a common purpose or give a quality grade.
+
 `-component` selects one component after the calculation.
 The report keeps its row, each edge with that component at either end, and all assignments.
 
@@ -867,15 +884,18 @@ Empty collections are arrays.
 
 | Report element | Fields |
 | --- | --- |
-| Report | `query` (`"components"`), `version` (`"2"`), `scope`, `gaps`, `testSupport`, `component`, `assignments`, `components`, `edges`, `internal`. |
+| Report | `query` (`"components"`), `version` (`"3"`), `scope`, `gaps`, `testSupport`, `component`, `assignments`, `components`, `edges`, `internal`. |
 | Assignment | `package`, `component`. |
-| Component | `id`, `incoming`, `outgoing`, `incomingFrom`, `outgoingTo`. |
+| Component | `id`, `incoming`, `outgoing`, `outgoingRatio`, `incomingFrom`, `outgoingTo`, `groups`. |
 | Edge, internal item | `from`, `to`, `imports`. |
 | Package import | `from`, `to`, `sites`. |
 | Site | `file`, `line`, `column`. |
 
 `internal` gives the imports between packages of one component.
-These imports do not change a count, and text omits them.
+These imports do not change a count or the ratio. They are the edges of the groups.
+
+`groups` is a list of groups. Each group is a list of package paths.
+Packages are in path order, and groups are in the order of their first packages.
 
 `scope` and `gaps` have the same meaning as in the [inventory](#inspection).
 
@@ -901,7 +921,7 @@ The [load, cancellation and write errors](#import-path-reports) also apply.
 If the model breaks a rule, the command prints the same findings as `starchart`.
 
 The report shows package names, file names and ownership, so control access to it.
-The [inspection design](../architecture/inspection.md#component-report-version-2) defines the complete contract.
+The [inspection design](../architecture/inspection.md#component-report-version-3) defines the complete contract.
 
 ### Component comparison
 
@@ -917,13 +937,15 @@ JSON fields are mandatory and have the order below.
 
 | Report element | Fields |
 | --- | --- |
-| Report | `query` (`"component-comparison"`), `version` (`"1"`), `scope`, `gaps`, `testSupport`, `packages`, `imports`, `edges`, `components`. |
+| Report | `query` (`"component-comparison"`), `version` (`"2"`), `scope`, `gaps`, `testSupport`, `packages`, `imports`, `edges`, `components`. |
 | Packages | `added`, `removed` with `package` and `component`. `reassigned` with `package`, `from` and `to`. |
 | Imports | `added`, `removed` with package imports. |
 | Edges | `added` with `edge` and `returnPath`. `removed` with edges. |
-| Component | `id`, `base`, `current`, `trend`, `ownershipChanged`, `incoming`, `outgoing`. |
-| Base, current, trend | `incoming`, `outgoing`. |
+| Component | `id`, `base`, `current`, `trend`, `ownershipChanged`, `incoming`, `outgoing`, `groups`. |
+| Base, current | `incoming`, `outgoing`, `groups` with the number of groups, `outgoingRatio`. |
+| Trend | `incoming`, `outgoing`. |
 | Incoming, outgoing | `added`, `removed` with component IDs. |
+| Groups | `added`, `removed` with groups. |
 
 `imports` compares package pairs without their owners.
 A moved import line, or one more import of the same package, is not a change.
@@ -932,9 +954,13 @@ A moved import line, or one more import of the same package, is not a change.
 Between equal paths, the first sequence of component IDs applies.
 An empty list means that the edge closes no cycle.
 
-`components` has only components with a changed neighbor, an ownership change or an absent side.
-`trend` is the difference of the counts.
-It is `null` if a component is absent from one report, or if a changed package owner affects its counts.
+`components` has only components with a changed neighbor, a changed group, an ownership change or an absent side.
+A group with different packages is one removed group and one added group.
+
+`trend` is the difference of the neighbor counts. The ratio and the groups have no trend.
+It is `null` if a component is absent from one report, or if a changed package owner affects its measures.
+
+If owners and imports change together, the report does not assign a changed group to one of the two causes.
 
 `-edge FROM:TO` gives the report `component-edge` with version `"1"`.
 Its fields are `query`, `version`, `scope`, `gaps`, `testSupport`, `edge` and `returnPath`.
@@ -946,7 +972,7 @@ Each of these conditions gives status `1` and no report, in addition to the cond
 | Base file that the command cannot read or does not permit | `cannot read base report` |
 | Base file larger than 8 MiB | `base report exceeds 8 MiB` |
 | Changed, damaged or inconsistent base report | `base report is malformed; write it again with starchart inspect -components -json` |
-| Other report or version | `base report is incompatible: not component report version 2` |
+| Other report or version | `base report is incompatible: not component report version 3` |
 | Base report with a filter | `base report is incomplete: component filter` |
 | Unknown setting in the base report | `base report is incomplete: unknown` and the field name |
 | Unknown setting in the current build | `current report is incomplete: unknown` and the field name |
@@ -974,7 +1000,7 @@ It must have the `version`, `module` and `test_support` of the current model.
 
 It must give each production package a component. This rule excludes test support packages.
 
-The JSON report has the fields of a [component comparison](#component-comparison), with the `query` value `"component-trial"` and version `"1"`.
+The JSON report has the fields of a [component comparison](#component-comparison), with the `query` value `"component-trial"` and version `"2"`.
 `base` is the first view and `current` is the second view.
 These fields follow in the order below.
 

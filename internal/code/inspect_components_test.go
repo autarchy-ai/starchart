@@ -58,11 +58,11 @@ func wantComponents() ([]ComponentAssignment, []ComponentCoupling, []ComponentEd
 		{m + "a", "a"}, {m + "a/x", "a"}, {m + "a/z", "a"}, {m + "b", "b"}, {m + "b/y", "b"}, {m + "c", "c"}, {m + "d", "d"},
 	}
 	rows := []ComponentCoupling{
-		{ID: "a", Incoming: 1, Outgoing: 2, IncomingFrom: []string{"b"}, OutgoingTo: []string{"b", "c"}},
-		{ID: "b", Incoming: 1, Outgoing: 2, IncomingFrom: []string{"a"}, OutgoingTo: []string{"a", "c"}},
-		{ID: "c", Incoming: 2, Outgoing: 0, IncomingFrom: []string{"a", "b"}, OutgoingTo: []string{}},
-		{ID: "d", IncomingFrom: []string{}, OutgoingTo: []string{}},
-		{ID: "e", IncomingFrom: []string{}, OutgoingTo: []string{}},
+		{ID: "a", Incoming: 1, Outgoing: 2, OutgoingRatio: new(2.0 / 3), IncomingFrom: []string{"b"}, OutgoingTo: []string{"b", "c"}, Groups: [][]string{{m + "a", m + "a/x"}, {m + "a/z"}}},
+		{ID: "b", Incoming: 1, Outgoing: 2, OutgoingRatio: new(2.0 / 3), IncomingFrom: []string{"a"}, OutgoingTo: []string{"a", "c"}, Groups: [][]string{{m + "b"}, {m + "b/y"}}},
+		{ID: "c", Incoming: 2, Outgoing: 0, OutgoingRatio: new(0.0), IncomingFrom: []string{"a", "b"}, OutgoingTo: []string{}, Groups: [][]string{{m + "c"}}},
+		{ID: "d", IncomingFrom: []string{}, OutgoingTo: []string{}, Groups: [][]string{{m + "d"}}},
+		{ID: "e", IncomingFrom: []string{}, OutgoingTo: []string{}, Groups: [][]string{}},
 	}
 	edges := []ComponentEdge{
 		{From: "a", To: "b", Imports: []ComponentImport{
@@ -92,7 +92,7 @@ func TestComponentMeasurement(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := ComponentInspection{
-		Query: "components", Version: "2",
+		Query: "components", Version: "3",
 		Scope:       InspectionScope{Module: "example.com/m", GoVersion: new(runtime.Version()), GOOS: new("linux"), GOARCH: new("amd64"), Tags: []string{}, Cgo: new(false)},
 		Gaps:        []string{},
 		TestSupport: []string{"example.com/m/kit", "example.com/m/testkit/..."},
@@ -179,11 +179,101 @@ func TestComponentExcludedImports(t *testing.T) {
 	if err != nil || len(r.Edges) != 1 || len(r.Edges[0].Imports) != 1 || len(r.Edges[0].Imports[0].Sites) != 1 {
 		t.Fatalf("duplicate site = %+v, %v", r, err)
 	}
+	checkMeasures(t, r.Components[0], 1, 1)
 	m := componentModel()
 	m.TestSupport = nil
 	if r, err = measureComponents(t.Context(), componentInventory(), m, ""); err != nil || r.TestSupport == nil {
 		t.Fatalf("absent test support = %+v, %v", r, err)
 	}
+}
+
+// checkMeasures requires a defined ratio and a number of groups.
+func checkMeasures(t *testing.T, c ComponentCoupling, ratio float64, groups int) {
+	t.Helper()
+	if c.OutgoingRatio == nil || *c.OutgoingRatio != ratio || len(c.Groups) != groups {
+		t.Errorf("measures = %+v, want ratio %v and %d groups", c, ratio, groups)
+	}
+}
+
+// TestComponentSupportGroups shows that a test support package joins no groups.
+func TestComponentSupportGroups(t *testing.T) {
+	file := func(name string, imports ...InspectionImport) []InspectionFile {
+		return []InspectionFile{{Path: new(name), Imports: imports}}
+	}
+	inventory := Inspection{Scope: InspectionScope{Module: "example.com/m"}, Packages: []InspectionPackage{
+		{Path: testModule + "a/x", Files: file("a/x/x.go", componentImport(testModule+"kit", "main"))},
+		{Path: testModule + "a/y"},
+		{Path: testModule + "kit", Files: file("kit/kit.go", componentImport(testModule+"a/y", "main"), componentImport(testModule+"a/x", "main"))},
+	}}
+	groups := func(m *model.Model) [][]string {
+		r, err := measureComponents(t.Context(), inventory, m, "a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r.Components[0].Groups
+	}
+	wantDiff(t, "test support", [][]string{{testModule + "a/x"}, {testModule + "a/y"}}, groups(componentModel()))
+	// The same package joins the groups if it is production code of the component.
+	production := componentModel()
+	production.TestSupport = nil
+	production.Components[4].Packages = append(production.Components[4].Packages, testModule+"kit")
+	wantDiff(t, "production", [][]string{{testModule + "a/x", testModule + "a/y", testModule + "kit"}}, groups(production))
+}
+
+func componentRow(t *testing.T, r ComponentInspection, id string) ComponentCoupling {
+	t.Helper()
+	i := slices.IndexFunc(r.Components, func(c ComponentCoupling) bool { return c.ID == id })
+	if i < 0 {
+		t.Fatalf("no component %q", id)
+	}
+	return r.Components[i]
+}
+
+func TestComponentGroups(t *testing.T) {
+	owners := map[string]string{
+		"joined/a": "joined", "joined/b": "joined", "joined/c": "joined", "joined/d": "joined",
+		"split/a": "split", "split/b": "split", "split/c": "split", "split/d": "split", "top": "top", "base": "base",
+	}
+	neighbors := []string{"top>joined/a", "top>split/a", "joined/d>base", "split/d>base"}
+	joined := [][]string{{testModule + "joined/a", testModule + "joined/b", testModule + "joined/c", testModule + "joined/d"}}
+	split := [][]string{{testModule + "split/a", testModule + "split/c"}, {testModule + "split/b", testModule + "split/d"}}
+	// The second list reverses each internal import and the order.
+	for _, internal := range [][]string{
+		{"joined/a>joined/b", "joined/b>joined/c", "joined/c>joined/d", "split/a>split/c", "split/b>split/d"},
+		{"split/d>split/b", "split/c>split/a", "joined/d>joined/c", "joined/c>joined/b", "joined/b>joined/a"},
+	} {
+		r := completeReport(owners, []string{"idle"}, slices.Concat(neighbors, internal)...)
+		for id, want := range map[string][][]string{
+			"joined": joined, "split": split, "top": {{testModule + "top"}}, "idle": {},
+		} {
+			wantDiff(t, id, want, componentRow(t, r, id).Groups)
+		}
+		a, b := componentRow(t, r, "joined"), componentRow(t, r, "split")
+		if a.Incoming != 1 || a.Outgoing != 1 || b.Incoming != 1 || b.Outgoing != 1 {
+			t.Errorf("neighbor counts = %+v and %+v", a, b)
+		}
+	}
+	// A connection through a different component does not join packages.
+	r := completeReport(map[string]string{"a/x": "a", "a/y": "a", "b": "b"}, nil, "a/x>b", "b>a/y")
+	wantDiff(t, "indirect connection", [][]string{{testModule + "a/x"}, {testModule + "a/y"}}, componentRow(t, r, "a").Groups)
+}
+
+func TestComponentOutgoingRatio(t *testing.T) {
+	owners := map[string]string{"source": "source", "sink": "sink", "both": "both", "other/a": "other", "other/b": "other", "alone": "alone"}
+	ratios := func(imports ...string) map[string]*float64 {
+		result := map[string]*float64{}
+		for _, c := range completeReport(owners, []string{"idle"}, imports...).Components {
+			result[c.ID] = c.OutgoingRatio
+		}
+		return result
+	}
+	// Component both has other in each direction and also uses sink: 2 / (1 + 2).
+	wantDiff(t, "ratios", map[string]*float64{
+		"source": new(1.0), "sink": new(0.0), "both": new(2.0 / 3), "other": new(0.5), "alone": nil, "idle": nil,
+	}, ratios("source>sink", "source>sink", "both>other/a", "other/b>both", "both>sink"))
+	wantDiff(t, "reversed edge", map[string]*float64{
+		"source": new(0.0), "sink": new(1.0), "both": nil, "other": nil, "alone": nil, "idle": nil,
+	}, ratios("sink>source"))
 }
 
 func TestComponentSelection(t *testing.T) {

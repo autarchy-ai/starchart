@@ -202,12 +202,12 @@ A finding that both views contain is not in the report.
 ## Report
 
 `Scope`, `Edge`, `Pair`, null values, escaping, order and line endings follow the [component report](inspection.md#output).
-`Packages`, `Imports`, `Edges` and `Change` are the types of the same fields in a [comparison](component-comparison.md#component-comparison-version-1).
+`Packages`, `Imports`, `Edges` and `Change` are the types of the same fields in a [comparison](component-comparison.md#component-comparison-version-2).
 
 All fields are mandatory. Empty lists are `[]`.
 
 ```text
-Report     = {query: "component-trial", version: "1", scope: Scope, gaps: [string],
+Report     = {query: "component-trial", version: "2", scope: Scope, gaps: [string],
               testSupport: [string], packages: Packages, imports: Imports, edges: Edges,
               components: [Change], assumption: Assumption, unevaluated: [string],
               support: [Support], cycle: Cycle?, permissions: Policy, restrictions: Policy,
@@ -223,6 +223,7 @@ Finding    = {location: string, rule: string, message: string, fix: string}
 
 One `scope` applies to both views.
 In each `Change`, `base` is the first view and `current` is the second view.
+Version 1 had no package groups and no ratio in `Change`.
 
 Exactly one field of `assumption` is not null.
 `omitted` keeps the original sites. `model` is the path from the command.
@@ -231,7 +232,7 @@ Permissions and restrictions are in the order of `field`, `id` and `value`.
 Findings are in the order of the ordinary checker.
 
 ```text
-query "component-trial" version="1"
+query "component-trial" version="2"
 scope <module> go=<goVersion> goos=<goos> goarch=<goarch> tags=<tags> cgo=<cgo> tests=false
 gaps []
 testSupport <testSupport>
@@ -269,7 +270,7 @@ In this example, `client` and `jobs` in component `api` import `store`, and `sto
 The trial omits the import in `client`. The import in `jobs` keeps the cycle.
 
 ```text
-query "component-trial" version="1"
+query "component-trial" version="2"
 scope "example.com/m" go="go1.27.5" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport []

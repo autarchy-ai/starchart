@@ -130,7 +130,7 @@ func TestComponentBuild(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "internal/core/core.go"), "package core\n")
 	args := []string{"inspect", "-components"}
 	var out, errOut bytes.Buffer
-	if status := run(t.Context(), args, os.DirFS(dir), dir, testEnv(""), &out, &errOut); status != 0 || errOut.Len() != 0 || !strings.HasSuffix(out.String(), "component \"core\" incoming=0 outgoing=0 incomingFrom=[] outgoingTo=[]\n") {
+	if status := run(t.Context(), args, os.DirFS(dir), dir, testEnv(""), &out, &errOut); status != 0 || errOut.Len() != 0 || !strings.HasSuffix(out.String(), "component \"core\" incoming=0 outgoing=0 outgoingRatio=null incomingFrom=[] outgoingTo=[]\ngroup \"core\" [\"example.com/m/internal/core\"]\n") {
 		t.Fatalf("report = %d, %q, %q", status, out.String(), errOut.String())
 	}
 	for _, w := range []io.Writer{failWriter{}, shortInspectWriter{}} {
@@ -155,11 +155,14 @@ func TestComponentBuild(t *testing.T) {
 
 func TestComponentOutput(t *testing.T) {
 	r := code.ComponentInspection{
-		Query: "components", Version: "2", Gaps: []string{}, TestSupport: []string{},
+		Query: "components", Version: "3", Gaps: []string{}, TestSupport: []string{},
 		Assignments: []code.ComponentAssignment{{Package: "p", Component: "a"}},
-		Components:  []code.ComponentCoupling{{ID: "a", Outgoing: 1, IncomingFrom: []string{}, OutgoingTo: []string{"b"}}},
+		Components:  []code.ComponentCoupling{{ID: "a", Outgoing: 1, IncomingFrom: []string{}, OutgoingTo: []string{"b"}, Groups: [][]string{{"p\"\n\x1b"}}}},
 		Edges: []code.ComponentEdge{{From: "a", To: "b", Imports: []code.ComponentImport{
 			{From: "p", To: "q", Sites: []code.InspectionSite{{File: "a\"\n\x1b.go", Line: 3, Column: 8}}},
+		}}},
+		Internal: []code.ComponentEdge{{From: "a", To: "a", Imports: []code.ComponentImport{
+			{From: "p", To: "r", Sites: []code.InspectionSite{{File: "i\"\n\x1b.go", Line: 4, Column: 8}}},
 		}}},
 	}
 	for _, format := range []bool{false, true} {
@@ -167,8 +170,10 @@ func TestComponentOutput(t *testing.T) {
 		if err := renderComponents(&full, r, format); err != nil {
 			t.Fatal(err)
 		}
-		if !strings.Contains(full.String(), `"a\"\n\u001b.go"`) {
-			t.Errorf("escaped output = %q", full.String())
+		for _, name := range []string{`"a\"\n\u001b.go"`, `"i\"\n\u001b.go"`, `["p\"\n\u001b"]`} {
+			if !strings.Contains(full.String(), name) {
+				t.Errorf("output without %s = %q", name, full.String())
+			}
 		}
 		for budget := range full.Len() {
 			if err := renderComponents(&budgetInspectionWriter{remaining: budget}, r, format); err == nil {
