@@ -253,6 +253,21 @@ func TestLayerOf(t *testing.T) {
 			t.Errorf("LayerOf(%q) = %q, %t, want %q, %t", tc.pkg, l.ID, ok, tc.layer, tc.ok)
 		}
 	}
+	m.Layers = append(m.Layers, Layer{ID: "root", Directory: "."})
+	for _, tc := range []struct {
+		pkg   string
+		layer string
+		ok    bool
+	}{
+		{"example.com/shop", "root", true},
+		{"example.com/shop/internal/core", "core", true},
+		{"example.com/shop/internal/other", "", false},
+	} {
+		l, ok := LayerOf(m, tc.pkg)
+		if ok != tc.ok || l.ID != tc.layer {
+			t.Errorf("LayerOf(%q) with root layer = %q, %t, want %q, %t", tc.pkg, l.ID, ok, tc.layer, tc.ok)
+		}
+	}
 }
 
 func TestModuleAndSystemVersionsRemainSeparate(t *testing.T) {

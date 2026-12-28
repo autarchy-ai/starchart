@@ -105,7 +105,6 @@ starchart inspect -suggest -model architecture/model.yaml -tests -json
 1. Check the exit status before you use the report.
 2. Keep the existing assignments.
 3. Examine each ownership gap and unresolved package.
-   A root package cannot belong to a layer.
 4. Select the groups that agree with the intended architecture.
    For a new layer, use the candidate directory.
    For an existing layer, keep its directory.
@@ -459,7 +458,23 @@ Use the [tutorial model](tutorial.md#create-the-module) as a starting point.
 
 Set `module` to the module path in `go.mod`.
 Give each package a layer directory that contains it.
-If the module has a package at its root, move that package into a subdirectory before the code check.
+
+In version 2, a layer with `directory: .` owns only the package at the module root, and a component owns it with the exact module path.
+Child directories need their own layers.
+
+### Own the root package
+
+To add a root package owner to an existing version 1 model:
+
+1. Set `version: 2` in the model.
+2. Add a layer with `directory: .`.
+3. Add a component with the exact module path in `packages`.
+4. Add a [design record](#number-a-design-record). With `-base-model` and `-base-designs`, both the version change and the new owner need one.
+5. Run `starchart` to check the model and the code.
+
+A component trial cannot compare a version 1 model with a version 2 model.
+The current model must also own the root package before a trial.
+Adopt the version 2 model and the root owner first, then run trials.
 
 Use [the model reference](model.md#contents) to describe permitted dependencies and the rules for your module.
 

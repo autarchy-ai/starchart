@@ -67,7 +67,7 @@ func suggestReport() code.OwnershipInspection {
 		Assignments:   []code.OwnershipAssignment{{Path: "example.com/m/a", Layer: "a", Component: "owner"}},
 		OwnershipGaps: []code.OwnershipGap{{Path: "example.com/m/b", Reason: "missing-layer"}},
 		Candidates:    []code.OwnershipCandidate{{Directory: "b", Packages: []string{"example.com/m/b"}, Reason: "first-directory"}},
-		Unresolved:    []code.UnresolvedPackage{{Path: "example.com/m", Reason: "root-package"}},
+		Unresolved:    []code.UnresolvedPackage{{Path: "example.com/m/internal/v2", Directory: new("internal/v2"), Reason: "invalid-directory"}},
 		Packages:      []code.InspectionPackage{{Path: "example.com/m", Name: "m", Variant: "production", Files: []code.InspectionFile{{Path: new("p.go"), Imports: []code.InspectionImport{{Path: "fmt", Kind: "standard", Replacement: new("none"), Line: new(2), Column: new(8)}}}}}},
 	}
 }
@@ -79,11 +79,11 @@ func TestRenderInspectSuggest(t *testing.T) {
 		"assignment \"example.com/m/a\" \"a\" \"owner\"\n" +
 		"ownership-gap \"example.com/m/b\" null \"missing-layer\"\n" +
 		"candidate \"b\" null [\"example.com/m/b\"] \"first-directory\"\n" +
-		"unresolved \"example.com/m\" null \"root-package\"\n" +
+		"unresolved \"example.com/m/internal/v2\" \"internal/v2\" \"invalid-directory\"\n" +
 		"package \"example.com/m\" \"m\" \"production\" null\n  file \"p.go\"\n    import \"fmt\" \"standard\" null \"none\" 2:8\n"
 	jsonText := `{"query":"suggest","version":"1","scope":{"module":"example.com/m","goVersion":null,"goos":null,"goarch":null,"tags":null,"cgo":null,"tests":false},"gaps":["cgo","goVersion","goarch","goos","tags"],"model":true,` +
 		`"assignments":[{"path":"example.com/m/a","layer":"a","component":"owner"}],"ownershipGaps":[{"path":"example.com/m/b","layer":null,"reason":"missing-layer"}],` +
-		`"candidates":[{"directory":"b","layer":null,"packages":["example.com/m/b"],"reason":"first-directory"}],"unresolved":[{"path":"example.com/m","directory":null,"reason":"root-package"}],` +
+		`"candidates":[{"directory":"b","layer":null,"packages":["example.com/m/b"],"reason":"first-directory"}],"unresolved":[{"path":"example.com/m/internal/v2","directory":"internal/v2","reason":"invalid-directory"}],` +
 		`"packages":[{"path":"example.com/m","name":"m","variant":"production","forTest":null,"files":[{"path":"p.go","imports":[{"path":"fmt","kind":"standard","module":null,"replacement":"none","line":2,"column":8}]}]}]}` + "\n"
 	for _, tc := range []struct {
 		json bool
@@ -103,7 +103,7 @@ func TestInspectSuggestHostileFields(t *testing.T) {
 	if err := renderOwnershipInspection(&out, r, false); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), `unresolved "a\"\nmodel false\n\u003cx\u003e" null "root-package"`+"\n") || strings.Contains(out.String(), "\nmodel false") {
+	if !strings.Contains(out.String(), `unresolved "a\"\nmodel false\n\u003cx\u003e" "internal/v2" "invalid-directory"`+"\n") || strings.Contains(out.String(), "\nmodel false") {
 		t.Fatalf("text = %q", out.String())
 	}
 }
