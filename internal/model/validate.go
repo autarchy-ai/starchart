@@ -226,6 +226,9 @@ func (v *validator) checkLayerOf(c Component) {
 func ComponentLayer(m *Model, c Component) (Layer, bool) {
 	var found *Layer
 	for _, p := range c.Packages {
+		if p == m.Module+"/..." {
+			return Layer{}, false
+		}
 		l, ok := LayerOf(m, strings.TrimSuffix(p, "/..."))
 		if !ok || (found != nil && found.ID != l.ID) {
 			return Layer{}, false
@@ -363,9 +366,10 @@ func (v *validator) checkMethod(r Rule, m Method) {
 	}
 }
 
-// ValidLayerDirectory reports whether a layer can declare the directory.
-func ValidLayerDirectory(directory string) (bool, error) {
-	violations, err := schema.ValidateLayerDirectory(directory)
+// ValidLayerDirectory reports whether a layer of a model with the version can
+// declare the directory.
+func ValidLayerDirectory(version int, directory string) (bool, error) {
+	violations, err := schema.ValidateLayerDirectory(version, directory)
 	return err == nil && len(violations) == 0, err
 }
 
@@ -377,6 +381,7 @@ func ValidComponentPackage(version int, path string) (bool, error) {
 }
 
 // LayerOf returns the layer that owns the package with the import path pkg.
+// A layer with directory "." owns only the root package of the module.
 func LayerOf(m *Model, pkg string) (Layer, bool) {
 	rel, ok := relativeDir(m.Module, pkg)
 	if !ok {

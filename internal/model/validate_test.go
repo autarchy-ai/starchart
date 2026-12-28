@@ -169,12 +169,15 @@ func hasMessage(findings []finding.Finding, part string) bool {
 }
 
 func TestComponentLayer(t *testing.T) {
-	m := &Model{Module: "example.com/m", Layers: []Layer{{ID: "a", Directory: "a"}, {ID: "b", Directory: "b"}}}
+	m := &Model{Module: "example.com/m", Layers: []Layer{{ID: "root", Directory: "."}, {ID: "a", Directory: "a"}, {ID: "b", Directory: "b"}}}
 	for _, tc := range []struct {
 		packages []string
 		want     string
 		ok       bool
 	}{
+		{[]string{"example.com/m"}, "root", true},
+		{[]string{"example.com/m/..."}, "", false},
+		{[]string{"example.com/m", "example.com/m/a"}, "", false},
 		{[]string{"example.com/m/a/...", "example.com/m/a/sub"}, "a", true},
 		{nil, "", false}, {[]string{"example.com/m/missing"}, "", false},
 		{[]string{"example.com/m/a", "example.com/m/b"}, "", false},
@@ -183,6 +186,43 @@ func TestComponentLayer(t *testing.T) {
 		if got.ID != tc.want || ok != tc.ok {
 			t.Errorf("ComponentLayer(%v)=%q,%v", tc.packages, got.ID, ok)
 		}
+	}
+}
+
+func TestValidateRootOwnership(t *testing.T) {
+	withRoot := func() *Model {
+		m := mustParse(t, versionTwoYAML())
+		m.Layers = append(m.Layers, Layer{ID: "root", Directory: ".", Description: "The root package."})
+		m.Components = append(m.Components, Component{
+			ID:          "root",
+			Containers:  []string{"server"},
+			Description: "The root package.",
+			Packages:    []string{m.Module},
+		})
+		return m
+	}
+	if got := Validate(withRoot(), "model.yaml"); len(got) != 0 {
+		t.Fatalf("Validate(valid root model) = %v, want no findings", got)
+	}
+	dupLayer := withRoot()
+	dupLayer.Layers = append(dupLayer.Layers, Layer{ID: "root-two", Directory: ".", Description: "A second root layer."})
+	if got := Validate(dupLayer, "model.yaml"); !hasMessage(got, `layers "root" and "root-two" overlap`) {
+		t.Errorf("Validate(duplicate root layers) = %v, want layer overlap finding", got)
+	}
+	dupOwner := withRoot()
+	dupOwner.Components = append(dupOwner.Components, Component{
+		ID:          "root-two",
+		Containers:  []string{"server"},
+		Description: "A second root owner.",
+		Packages:    []string{dupOwner.Module},
+	})
+	if got := Validate(dupOwner, "model.yaml"); !hasMessage(got, `package patterns "example.com/shop" and "example.com/shop" overlap`) {
+		t.Errorf("Validate(duplicate root owners) = %v, want component overlap finding", got)
+	}
+	wildcard := withRoot()
+	wildcard.Components[len(wildcard.Components)-1].Packages = []string{wildcard.Module + "/..."}
+	if got := Validate(wildcard, "model.yaml"); !hasMessage(got, `the packages of component "root" must sit in exactly one layer`) {
+		t.Errorf("Validate(module wildcard) = %v, want single-layer finding", got)
 	}
 }
 
@@ -250,6 +290,10 @@ func TestValidateMethodSelectors(t *testing.T) {
 	}
 }
 
+func layerDirectory(version int) func(string) (bool, error) {
+	return func(directory string) (bool, error) { return ValidLayerDirectory(version, directory) }
+}
+
 func componentPackage(version int) func(string) (bool, error) {
 	return func(path string) (bool, error) { return ValidComponentPackage(version, path) }
 }
@@ -261,10 +305,13 @@ func TestSuggestPackageConstraints(t *testing.T) {
 		value   string
 		allowed bool
 	}{
-		{"directory", ValidLayerDirectory, "internal/core", true},
-		{"directory", ValidLayerDirectory, "my-lib", true},
-		{"directory", ValidLayerDirectory, "v2", false},
-		{"directory", ValidLayerDirectory, "", false},
+		{"directory", layerDirectory(1), "internal/core", true},
+		{"directory", layerDirectory(1), "my-lib", true},
+		{"directory", layerDirectory(1), "v2", false},
+		{"directory", layerDirectory(1), "", false},
+		{"directory", layerDirectory(1), ".", false},
+		{"directory", layerDirectory(2), ".", true},
+		{"directory", layerDirectory(2), "./", false},
 		{"package", componentPackage(1), "example.com/m/v2", true},
 		{"package", componentPackage(1), "example.com/m/a+b", false},  // the version 1 schema rejects it
 		{"package", componentPackage(1), "example.com/m/dot.", false}, // only the import path rule rejects it

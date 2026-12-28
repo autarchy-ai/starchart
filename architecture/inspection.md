@@ -175,6 +175,7 @@ The following errors give status 1.
 | Condition | Message |
 | --- | --- |
 | Root or module declaration error | `check go.mod in the current directory` |
+| Selected Go toolchain not available | `the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause` |
 | Go load or package error | `check the Go build and its dependencies` |
 | Missing or conflicting evidence, including duplicate identities | `incomplete package inventory` |
 | No selected source in the module | `source package not in module inventory` |
@@ -242,6 +243,45 @@ A match requires the same package path and physical directory in both queries.
 This query supplies no types or inventory roots.
 An error in this optional query leaves the affected owners unknown.
 Cancellation always stops inspection.
+
+### Toolchain selection
+
+A Go command can select a different toolchain from `GOTOOLCHAIN`, `go.mod` or `go.work`.
+Inspection reads the syntax of the standard library, so the package loader must use the language version of that toolchain.
+
+`go/packages` asks the Go command for this version with `GO111MODULE=off`.
+Toolchain selection needs modules, so an older Go command then gives its own version.
+The [Go issue](https://go.dev/issue/68495) for this behavior is open.
+
+Before an inspection load, `selectGo` queries the directory of package `runtime`.
+A query with an empty `GOROOT` gives the installation of the selected Go command.
+`selectGo` puts the `bin` directory of that installation first in `PATH`.
+
+The loader then starts the selected Go command directly.
+`go/packages` has no option for the Go command, so `PATH` of the Starchart process must change.
+
+If the caller sets `GOROOT`, a second query gives the standard library that this Go command uses.
+`selectGo` sets `GOROOT` to that installation.
+
+An older Go command replaces `GOROOT` when it selects a toolchain, but the selected command obeys the value.
+Thus the standard library is the same before and after the selection.
+
+The Go command refuses to save `GOROOT`, but a user can write it in the settings file.
+`selectGo` cannot find the selected Go command then, so it changes nothing.
+An older Go command can then still fail with the general load diagnostic.
+
+The change applies to the Starchart process and its child processes.
+All other build settings stay the same, for example `GOFLAGS`, `GOOS`, `GOTOOLCHAIN` and `GOWORK`.
+
+The overlay check comes first, so an overlay in the caller settings does not reach the Go command.
+If a query fails, the load stops.
+The loader still rejects each type error, also an error in the standard library.
+
+The first load of the ordinary check does not read the syntax of dependencies, so it does not need `selectGo`.
+Method rules, path rules and API configurations use inspection loads, so the ordinary check uses `selectGo` for them.
+
+If the Go command cannot get the toolchain, each load of the ordinary check or of inspection stops with `ErrToolchain`.
+The error is a fixed message, because the output of the Go command can contain paths and environment values.
 
 ## Scope and gaps
 
@@ -621,6 +661,8 @@ to <path> <variant> <forTest> <kind> found=<found>
 ## Ownership report version 1
 
 [Decision 0012](../docs/decisions/0012-architecture-discovery.md) gives the purpose of `-suggest`.
+[Decision 0023](../docs/decisions/0023-root-package-ownership.md) gives the rule for the root package.
+
 The [Go module layout guide](https://go.dev/doc/modules/layout) gives examples of command and internal directories.
 Only the maintainer can decide which packages belong together.
 
@@ -670,14 +712,14 @@ Use slash boundaries for all comparisons.
 
 Check the context between packages.
 
-The root package gives an unresolved item with reason `root-package` and a null directory.
-It gives no ownership gap or candidate.
+The root package uses the same rules as the other packages.
+Its directory is `.`, and only a layer with that directory owns it.
 It has no effect on the groups below it.
 
 With a model, use `model.LayerOf` and the checker owner lookup with `model.MatchPattern`.
 Keep exact and subtree matches, including the base of each subtree.
 
-| Non-root package | Assignment or gap | Candidate directory and reason |
+| Package | Assignment or gap | Candidate directory and reason |
 | --- | --- | --- |
 | Declared owner | Assignment with layer and component IDs | None |
 | Declared layer without an owner | `missing-component` with layer ID | Declared directory with `missing-component` |
@@ -685,17 +727,22 @@ Keep exact and subtree matches, including the base of each subtree.
 | No model | None | Directory rule below |
 
 Keep each ownership gap even if the package also gives an unresolved item.
-The directory rule uses the import path after the module prefix and the next slash.
+The directory rule uses the import path after the module prefix and the next slash, or `.` for the root package.
 Apply the first applicable row.
 
 | Relative path | Directory | Reason |
 | --- | --- | --- |
+| `.` | `.` | `root-package` |
 | First segment is `cmd` or `internal` and that segment has a package | First segment for the full group, even for a parent alone | `parent-package` |
 | First segment is `cmd` or `internal` without a package | First two segments | `second-directory` |
 | All other paths | First segment | `first-directory` |
 
-Check each proposed directory against `layers[].directory` in the [schema](../schema/model.schema.json).
-Its pattern is `^[a-z]+(-[a-z]+)*(/[a-z]+(-[a-z]+)*)*$`.
+Check each proposed directory against `layers[].directory` in the schema of the model version.
+The [version 1 schema](../schema/model.schema.json) has the pattern `^[a-z]+(-[a-z]+)*(/[a-z]+(-[a-z]+)*)*$`.
+The [version 2 schema](../schema/model-v2.schema.json) also accepts `.`.
+
+Thus the root package is unresolved with reason `invalid-directory` for a version 1 model.
+
 Use `model.Within` to check for a declared layer below the proposed directory.
 
 For each package without an owner, the first failure gives one unresolved item with the selected directory.
@@ -707,7 +754,7 @@ For each package without an owner, the first failure gives one unresolved item w
 | The exact path fails the component package schema or the model import path rules | `invalid-package` |
 
 The exact path must pass the package pattern check and `module.CheckImportPath`.
-The package pattern check uses the schema of the model version, or the version 1 schema without a model.
+The directory and package checks use the schema of the model version, or the version 2 schema without a model.
 A schema engine error stops the report with `incomplete package inventory`.
 
 Group only the remaining packages without owners by directory.
@@ -725,6 +772,7 @@ The checker and the query use the same owner lookup.
 
 | Packages relative to the module | Result without a model |
 | --- | --- |
+| `.`, `api` | One group at `.` and one group at `api` |
 | `api`, `api/v2`, `api/v2/x`, `apix` | `api` for the first three packages and `apix` for the last |
 | `internal/a`, `internal/a/b`, `internal/a/b/c`, `internal/d` | `internal/a` and `internal/d` |
 | `cmd`, `cmd/a`, `cmd/b/x` | One group at `cmd` |
@@ -1057,6 +1105,7 @@ The command gives no isolation from those actions.
 | --- | --- | --- |
 | A model path can select a foreign file | Root file system and regular file check | A traversal or link fails. A local file succeeds. |
 | A false declaration can replace an owner | Schema, semantic and module checks before grouping | Invalid and foreign models fail. A valid subtree keeps its owner. |
+| A layer at the module root can hide a child package without an owner | The layer `.` owns only the root package | A child package outside each layer keeps its `missing-layer` gap |
 | Import evidence can appear to give permission | Separate candidate and inventory fields | The ordinary check rejects an import after adoption without grants. |
 | Caller arguments can disclose data in errors | Fixed diagnostics exclude arguments and raw errors | Invalid options and load errors with marker text leave no marker on either stream |
 | Selectors can change a Go query | Only the search receives the identities | A flag or pattern in a selector gives status 2 |
@@ -1069,6 +1118,8 @@ The command gives no isolation from those actions.
 | A toolchain file gives a false version | Only a valid Go version enters the report | An absent or invalid `VERSION` file leaves the gap |
 | Hidden settings can add tags to the build | A setting that adds other tags leaves `tags` unknown | `-race` or a value for `GOAMD64` leaves the gap |
 | Build settings can mix incompatible files | One typed load supplies the inventory | Opposite targets give separate file sets, and repeated loads give identical bytes for fixed inputs |
+| An older Go command gives a false language version | The loader starts the selected Go command directly and keeps its standard library | An older command and a direct command give equal reports. A type error in the module still stops the load. |
+| A toolchain error can disclose paths and environment values | One fixed message replaces the output of the Go command | An unavailable toolchain and a private `GOPROXY` value leave no marker on either stream |
 | Build tools can read secrets or send private data | Untrusted builds need an isolated job without credentials and with restricted network access | An offline job with local dependencies needs no reservation token |
 | Build tools can exhaust memory or time | The job limits resources, and the loader uses the interrupt context | Cancellation stops output |
 | An output error can leave incomplete data | Consumers check status before use | Failed and short writes give status 1 |

@@ -2,6 +2,7 @@ package code
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 
@@ -80,12 +81,18 @@ func inspectionConfig(ctx context.Context, dir string, tests bool) (packages.Con
 	if err != nil {
 		return packages.Config{}, "", ErrInspectionRoot
 	}
-	env := append(os.Environ(), "GOPACKAGESDRIVER=off")
-	if err = checkBuildFlags(ctx, root, env); err != nil {
-		if ctx.Err() != nil {
-			return packages.Config{}, "", ctx.Err()
-		}
+	if err = checkBuildFlags(ctx, root, nil); err == nil {
+		err = selectGo(ctx, root)
+	}
+	if ctx.Err() != nil {
+		return packages.Config{}, "", ctx.Err()
+	}
+	if errors.Is(err, ErrToolchain) {
+		return packages.Config{}, "", ErrToolchain
+	}
+	if err != nil {
 		return packages.Config{}, "", ErrInspectionLoad
 	}
+	env := append(os.Environ(), "GOPACKAGESDRIVER=off")
 	return packages.Config{Context: ctx, Dir: root, Env: env, Tests: tests, Mode: packages.LoadAllSyntax | packages.NeedModule | packages.NeedForTest}, mod, nil
 }

@@ -75,7 +75,8 @@ type Container struct {
 	Description string `yaml:"description"`
 }
 
-// A Layer owns one directory of the module and every package below it.
+// A Layer owns one directory of the module and every package below it, except
+// the directory ".", which owns only the package at the module root.
 type Layer struct {
 	ID          string `yaml:"id"`
 	Directory   string `yaml:"directory"`

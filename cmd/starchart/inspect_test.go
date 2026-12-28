@@ -171,6 +171,7 @@ func TestInspectionDiagnostics(t *testing.T) {
 	}{
 		{code.ErrInspectionRoot, "check go.mod in the current directory"},
 		{code.ErrInspectionLoad, "check the Go build and its dependencies"},
+		{fmt.Errorf("load: %w", code.ErrToolchain), `the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause`},
 		{code.ErrInspectionIncomplete, "incomplete package inventory"},
 		{fmt.Errorf("load: %w", code.ErrAPIConfiguration), "API configuration not found in the architecture model"},
 		{code.ErrAPIEmpty, "the API configuration builds no package: check its goos, goarch and tags"},

@@ -158,7 +158,8 @@ Each entry has the name of the model field, the ID of its layer, component or ru
 | `rules.except_components`, for a rule in one model | Rule | Component ID |
 
 A `false` value restricts nothing, so it has no entry.
-A layer directory permits packages below it. A directory change can thus move packages to other permissions.
+A layer directory permits packages in that directory and below it, except `.`, which permits only the root package.
+A directory change can thus move packages to other permissions.
 
 An exception permits nothing without its rule.
 When only one model has a rule ID, all entries of that rule are restrictions, with its exceptions.

@@ -147,13 +147,15 @@ type ownerSuggester struct {
 }
 
 func (s *ownerSuggester) add(pkg string) error {
+	var rel string
 	if pkg == s.mod {
-		s.unresolved(pkg, nil, "root-package")
-		return nil
-	}
-	rel, ok := strings.CutPrefix(pkg, s.mod+"/")
-	if !ok {
-		return ErrInspectionIncomplete
+		rel = "."
+	} else {
+		var ok bool
+		rel, ok = strings.CutPrefix(pkg, s.mod+"/")
+		if !ok {
+			return ErrInspectionIncomplete
+		}
 	}
 	candidate := s.newLayer(rel)
 	if s.model != nil {
@@ -173,6 +175,9 @@ func (s *ownerSuggester) add(pkg string) error {
 
 // newLayer applies the directory rule to a package outside all declared layers.
 func (s *ownerSuggester) newLayer(rel string) OwnershipCandidate {
+	if rel == "." {
+		return OwnershipCandidate{Directory: ".", Reason: "root-package"}
+	}
 	first, rest, _ := strings.Cut(rel, "/")
 	if first != "cmd" && first != "internal" {
 		return OwnershipCandidate{Directory: first, Reason: "first-directory"}
@@ -205,15 +210,15 @@ func (s *ownerSuggester) suggest(pkg string, candidate OwnershipCandidate) error
 }
 
 func (s *ownerSuggester) conflict(pkg string, candidate OwnershipCandidate) (string, error) {
-	if valid, err := model.ValidLayerDirectory(candidate.Directory); err != nil || !valid {
+	version := 2
+	if s.model != nil {
+		version = s.model.Version
+	}
+	if valid, err := model.ValidLayerDirectory(version, candidate.Directory); err != nil || !valid {
 		return "invalid-directory", err
 	}
 	if s.model != nil && candidate.Layer == nil && slices.ContainsFunc(s.model.Layers, func(l model.Layer) bool { return model.Within(l.Directory, candidate.Directory) }) {
 		return "layer-overlap", nil
-	}
-	version := 1
-	if s.model != nil {
-		version = s.model.Version
 	}
 	if valid, err := model.ValidComponentPackage(version, pkg); err != nil || !valid {
 		return "invalid-package", err
