@@ -77,7 +77,9 @@ func TestInspectSuggestParentOverlap(t *testing.T) {
 
 func TestInspectSuggestInvalidDirectory(t *testing.T) {
 	r := suggestInventory(suggestPackages("Upper/x", "api/a+b", "api/ok", "internal/v2/x", "real_test")...)
-	got := suggest(t, r, nil)
+	m := suggestModel()
+	m.Version = 1
+	got := suggest(t, r, m)
 	want := []UnresolvedPackage{
 		{Path: suggestModule + "/Upper/x", Directory: new("Upper"), Reason: "invalid-directory"},
 		{Path: suggestModule + "/api/a+b", Directory: new("api"), Reason: "invalid-package"},
@@ -88,6 +90,11 @@ func TestInspectSuggestInvalidDirectory(t *testing.T) {
 		t.Fatal(diff)
 	}
 	if diff := cmp.Diff([]OwnershipCandidate{{Directory: "api", Packages: suggestPackages("api/ok"), Reason: "first-directory"}}, got.Candidates); diff != "" {
+		t.Fatal(diff)
+	}
+	// Without a model, version 2 rules apply so api/a+b is a candidate.
+	noModel := suggest(t, suggestInventory(suggestPackages("api/a+b")...), nil)
+	if diff := cmp.Diff([]OwnershipCandidate{{Directory: "api", Packages: suggestPackages("api/a+b"), Reason: "first-directory"}}, noModel.Candidates); diff != "" {
 		t.Fatal(diff)
 	}
 }
@@ -103,16 +110,79 @@ func TestInspectSuggestVersionTwoPackage(t *testing.T) {
 }
 
 func TestInspectSuggestRootPackage(t *testing.T) {
+	t.Run("no model", testSuggestRootWithoutModel)
+	t.Run("owned root keeps child unowned", testSuggestRootKeepsChildUnowned)
+	t.Run("root layer without component", testSuggestRootWithoutComponent)
+	t.Run("version 1 model rejects root directory", testSuggestRootVersionOne)
+}
+
+func testSuggestRootWithoutModel(t *testing.T) {
 	r := suggestInventory(suggestModule, suggestModule+"/internal/core")
+	got := suggest(t, r, nil)
+	want := []OwnershipCandidate{
+		{Directory: ".", Packages: []string{suggestModule}, Reason: "root-package"},
+		{Directory: "internal/core", Packages: []string{suggestModule + "/internal/core"}, Reason: "second-directory"},
+	}
+	if diff := cmp.Diff(want, got.Candidates); diff != "" {
+		t.Fatal(diff)
+	}
+	if len(got.Unresolved) != 0 || len(got.OwnershipGaps) != 0 {
+		t.Fatalf("report = %+v", got)
+	}
+}
+
+func testSuggestRootKeepsChildUnowned(t *testing.T) {
+	m := &model.Model{
+		Version: 2,
+		Module:  suggestModule,
+		Layers:  []model.Layer{{ID: "root", Directory: "."}},
+		Components: []model.Component{
+			{ID: "root", Packages: []string{suggestModule}},
+		},
+	}
+	got := suggest(t, suggestInventory(suggestModule, suggestModule+"/api"), m)
+	if diff := cmp.Diff([]OwnershipAssignment{{Path: suggestModule, Layer: "root", Component: "root"}}, got.Assignments); diff != "" {
+		t.Fatal(diff)
+	}
+	if diff := cmp.Diff([]OwnershipGap{{Path: suggestModule + "/api", Reason: "missing-layer"}}, got.OwnershipGaps); diff != "" {
+		t.Fatal(diff)
+	}
+	if diff := cmp.Diff([]OwnershipCandidate{{Directory: "api", Packages: []string{suggestModule + "/api"}, Reason: "first-directory"}}, got.Candidates); diff != "" {
+		t.Fatal(diff)
+	}
+	if len(got.Unresolved) != 0 {
+		t.Fatalf("unresolved = %+v", got.Unresolved)
+	}
+}
+
+func testSuggestRootWithoutComponent(t *testing.T) {
+	m := &model.Model{
+		Version: 2,
+		Module:  suggestModule,
+		Layers:  []model.Layer{{ID: "root", Directory: "."}},
+	}
+	got := suggest(t, suggestInventory(suggestModule), m)
+	if diff := cmp.Diff([]OwnershipGap{{Path: suggestModule, Layer: new("root"), Reason: "missing-component"}}, got.OwnershipGaps); diff != "" {
+		t.Fatal(diff)
+	}
+	if diff := cmp.Diff([]OwnershipCandidate{{Directory: ".", Layer: new("root"), Packages: []string{suggestModule}, Reason: "missing-component"}}, got.Candidates); diff != "" {
+		t.Fatal(diff)
+	}
+	if len(got.Unresolved) != 0 {
+		t.Fatalf("unresolved = %+v", got.Unresolved)
+	}
+}
+
+func testSuggestRootVersionOne(t *testing.T) {
 	owner := model.Component{ID: "core", Packages: []string{suggestModule + "/internal/core"}}
-	for _, m := range []*model.Model{nil, suggestModel(owner)} {
-		got := suggest(t, r, m)
-		if diff := cmp.Diff([]UnresolvedPackage{{Path: suggestModule, Reason: "root-package"}}, got.Unresolved); diff != "" {
-			t.Fatal(diff)
-		}
-		if len(got.OwnershipGaps) != 0 {
-			t.Fatalf("gaps = %+v", got.OwnershipGaps)
-		}
+	m := suggestModel(owner)
+	m.Version = 1
+	got := suggest(t, suggestInventory(suggestModule, suggestModule+"/internal/core"), m)
+	if diff := cmp.Diff([]OwnershipGap{{Path: suggestModule, Reason: "missing-layer"}}, got.OwnershipGaps); diff != "" {
+		t.Fatal(diff)
+	}
+	if diff := cmp.Diff([]UnresolvedPackage{{Path: suggestModule, Directory: new("."), Reason: "invalid-directory"}}, got.Unresolved); diff != "" {
+		t.Fatal(diff)
 	}
 }
 

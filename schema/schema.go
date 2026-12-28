@@ -74,9 +74,10 @@ func ValidateResolution(document any) ([]Violation, error) {
 	})
 }
 
-// ValidateLayerDirectory applies the constraint of layers[].directory to one value.
-func ValidateLayerDirectory(directory string) ([]Violation, error) {
-	return validatePart(directory, moduleCompiled, func(model *jsonschema.Schema) *jsonschema.Schema {
+// ValidateLayerDirectory applies the constraint of layers[].directory
+// in the schema of the model version to one value.
+func ValidateLayerDirectory(version int, directory string) ([]Violation, error) {
+	return validatePart(directory, compiledFor(version), func(model *jsonschema.Schema) *jsonschema.Schema {
 		return model.Properties["layers"].Items2020.Properties["directory"]
 	})
 }

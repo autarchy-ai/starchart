@@ -83,6 +83,8 @@ Version 1 keeps its published constraint.
 
 Version 2 keeps the version 1 rule fields.
 Its path and symbol patterns accept each value that the Go rules in the model package accept.
+A layer can have the directory `.`, as [decision 0023](../docs/decisions/0023-root-package-ownership.md) states.
+
 Version 1 keeps its narrower patterns, because a [format change needs a new version](../docs/decisions/0001-one-model-for-structure-and-checks.md#consequences).
 
 Each rule must have one or more of the four prohibition fields.
@@ -257,6 +259,7 @@ It removes exact duplicates.
 | Unknown layer or component | Existing scope finding with the rule ID and unknown ID |
 | Structural change without a new record | Existing `design-record` finding |
 | Active module error | `starchart: check go.mod in the current directory` |
+| Selected Go toolchain not available | `starchart: the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause` |
 | Active load error | `starchart: check the Go build and its dependencies` |
 | Missing or conflicting evidence | `starchart: incomplete package inventory` |
 

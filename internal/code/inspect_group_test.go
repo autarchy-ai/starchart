@@ -243,13 +243,14 @@ func TestImportGroupsAlternatives(t *testing.T) {
 		t.Fatal(diff)
 	}
 
-	// Joining the root package reports both no-common-layer and root-package limits.
+	// Joining the root package with a child package reports no-common-layer
+	// because layer "." owns only the root package.
 	rootJoin := suggest(t, groupInventory(
 		map[string]string{"": "root", "internal/a": "a"},
 		groupImportSpec{from: "", to: "internal/a"},
 	), nil)
 	wantRootAlt := []GroupAlternative{
-		{Join: suggestModule, Cycle: []string{}, Limits: []string{"no-common-layer", "root-package"}},
+		{Join: suggestModule, Cycle: []string{}, Limits: []string{"no-common-layer"}},
 	}
 	if diff := cmp.Diff(wantRootAlt, groupByID(t, rootJoin.Groups, suggestModule+"/internal/a").Alternatives); diff != "" {
 		t.Fatal(diff)
@@ -418,9 +419,11 @@ func TestImportGroupsLimits(t *testing.T) {
 		t.Fatal(diff)
 	}
 
-	// 5. Unresolved reasons surface on group limits.
-	unresolved := suggest(t, groupInventory(map[string]string{"": "root", "Upper": "upper", "api/a+b": "ab"}), nil)
-	if diff := cmp.Diff([]string{"root-package"}, groupByID(t, unresolved.Groups, suggestModule).Limits); diff != "" {
+	// 5. Unresolved reasons surface on group limits (version 1 rejects "." and "api/a+b").
+	v1Model := suggestModel()
+	v1Model.Version = 1
+	unresolved := suggest(t, groupInventory(map[string]string{"": "root", "Upper": "upper", "api/a+b": "ab"}), v1Model)
+	if diff := cmp.Diff([]string{"invalid-directory"}, groupByID(t, unresolved.Groups, suggestModule).Limits); diff != "" {
 		t.Fatal(diff)
 	}
 	if diff := cmp.Diff([]string{"invalid-directory"}, groupByID(t, unresolved.Groups, suggestModule+"/Upper").Limits); diff != "" {

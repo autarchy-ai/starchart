@@ -277,10 +277,10 @@ func productionMetadata(ctx context.Context, mod string, paths []string, m *mode
 }
 
 func packageMetadata(mod, pkg string, paths []string, m *model.Model) (dir, comp, unres string, err error) {
-	if pkg == mod {
-		return ".", "", reasonRootPackage, nil
+	rel := "."
+	if pkg != mod {
+		rel = strings.TrimPrefix(pkg, mod+"/")
 	}
-	rel := strings.TrimPrefix(pkg, mod+"/")
 	cand := directoryCandidate(mod, rel, paths)
 	if m != nil {
 		if layer, found := model.LayerOf(m, pkg); found {
@@ -455,7 +455,11 @@ func commonLayerLimit(mod string, m *model.Model, paths []string) (bool, error) 
 	if common == "" {
 		return true, nil
 	}
-	valid, err := model.ValidLayerDirectory(common)
+	version := 2
+	if m != nil {
+		version = m.Version
+	}
+	valid, err := model.ValidLayerDirectory(version, common)
 	if err != nil {
 		return false, ErrInspectionIncomplete
 	}

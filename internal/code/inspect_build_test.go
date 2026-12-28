@@ -93,7 +93,7 @@ func TestBuildSettings(t *testing.T) {
 	}
 
 	// Failed evidence leaves both settings unknown.
-	t.Setenv("GOFLAGS", "-tags=a -race")
+	t.Setenv("GOFLAGS", "-tags=a")
 	r.Scope.GoVersion, r.Scope.Tags, r.Gaps = nil, nil, append([]string{}, gaps...)
 	failed := func(*packages.Config, ...string) ([]*packages.Package, error) {
 		return nil, errors.New("private-marker")

@@ -104,13 +104,13 @@ func TestGroupCyclesDirectory(t *testing.T) {
 		t.Fatal(diff)
 	}
 
-	// A cycle involving the root package reports both root-package and no-common-layer limits.
+	// A cycle involving the root package reports no-common-layer because layer "." owns only the root package.
 	rootCycle := suggest(t, groupInventory(
 		map[string]string{"": "root", "a/x": "x", "a/y": "y"},
 		groupImportSpec{from: "", to: "a/x"},
 		groupImportSpec{from: "a/y", to: ""},
 	), nil)
-	if len(rootCycle.Cycles) != 1 || !cmp.Equal([]string{"no-common-layer", "root-package"}, rootCycle.Cycles[0].JoinLimits) {
+	if len(rootCycle.Cycles) != 1 || !cmp.Equal([]string{"no-common-layer"}, rootCycle.Cycles[0].JoinLimits) {
 		t.Fatalf("root cycle = %+v", rootCycle.Cycles)
 	}
 

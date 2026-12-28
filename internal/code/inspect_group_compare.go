@@ -67,10 +67,10 @@ func componentCycleBoundaries(ga *groupAnalysis) map[string]string {
 	owners := make(map[string]string, len(ga.prodPaths))
 	for _, pkg := range ga.prodPaths {
 		switch {
-		case pkg == ga.mod:
-			owners[pkg] = "."
 		case ga.pkgComp[pkg] != "":
 			owners[pkg] = ga.pkgComp[pkg]
+		case pkg == ga.mod:
+			owners[pkg] = "."
 		case groupSoleOwner[ga.pkgGroup[pkg]] != "":
 			owners[pkg] = groupSoleOwner[ga.pkgGroup[pkg]]
 		default:

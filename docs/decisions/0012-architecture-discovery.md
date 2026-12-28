@@ -2,6 +2,8 @@
 
 Date: 2026-12-19. Proposal for [issue #117](https://github.com/OpenRAE/go-archcheck/issues/117).
 
+Record [0023](0023-root-package-ownership.md) replaces the rule for the root package.
+
 ## User journeys
 
 - A maintainer starts with a Go module and no model. They need a first list of layers and owners and a reason for each suggestion.

@@ -51,7 +51,7 @@ Only a model with no findings can go to the report builder.
 The builder and the validator use the same `model.ComponentLayer(model, component)` function.
 This function uses the logic of `componentLayer` before the change.
 
-It removes the final `/...` from each package pattern before the call to `LayerOf`.
+It rejects `<module>/...`, then removes the final `/...` from each package pattern before the call to `LayerOf`.
 All patterns must give the same layer.
 
 The function gives the layer and a Boolean result.
@@ -162,6 +162,7 @@ It validates the model before inspection.
 The inspection diagnostic is one of these messages.
 
 - `check go.mod in the current directory`
+- `the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause`
 - `check the Go build and its dependencies`
 - `incomplete package inventory`
 - `source package not in module inventory`

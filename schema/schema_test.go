@@ -268,9 +268,15 @@ func TestModelSchemasDifferOnlyInVersionTwoParts(t *testing.T) {
 	rule["anyOf"] = alternatives[:2]
 	schemaObject(t, two, "properties", "version")["const"] = 1.0
 	schemaObject(t, two, "$defs")["text"] = schemaObject(t, one, "$defs", "text")
-	// Version 1 keeps its narrower Go path and symbol patterns.
+	// Version 1 keeps its narrower Go path, symbol and layer directory patterns.
+	dirTwo := schemaObject(t, two, "properties", "layers", "items", "properties", "directory")
+	if _, ok := dirTwo["description"].(string); !ok {
+		t.Fatalf("version 2 layers[].directory has no description: %v", dirTwo)
+	}
+	delete(dirTwo, "description")
 	for _, keys := range [][]string{
 		{"properties", "module"},
+		{"properties", "layers", "items", "properties", "directory"},
 		{"properties", "rules", "items", "properties", "forbid_imports", "items"},
 		{"properties", "rules", "items", "properties", "forbid_symbols", "items"},
 		{"$defs", "importPath"},
@@ -278,9 +284,9 @@ func TestModelSchemasDifferOnlyInVersionTwoParts(t *testing.T) {
 	} {
 		for _, document := range []map[string]any{one, two} {
 			value := schemaObject(t, document, keys...)
-			for _, key := range []string{"type", "pattern", "$ref"} {
-				delete(value, key)
-			}
+			delete(value, "type")
+			delete(value, "pattern")
+			delete(value, "$ref")
 		}
 	}
 	for _, key := range []string{"$id", "title", "description"} {
@@ -422,6 +428,10 @@ func BenchmarkValidate(b *testing.B) {
 	}
 }
 
+func layerDirectory(version int) func(string) ([]Violation, error) {
+	return func(directory string) ([]Violation, error) { return ValidateLayerDirectory(version, directory) }
+}
+
 func componentPackage(version int) func(string) ([]Violation, error) {
 	return func(pattern string) ([]Violation, error) { return ValidateComponentPackage(version, pattern) }
 }
@@ -430,18 +440,23 @@ func TestValidateModelParts(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		validate func(string) ([]Violation, error)
-		valid    string
-		invalid  string
+		valid    []string
+		invalid  []string
 	}{
-		{"layer directory", ValidateLayerDirectory, "internal/my-core", "internal/v2"},
-		{"version 1 component package", componentPackage(1), "example.com/m/v2/...", "example.com/m/a+b"},
-		{"version 2 component package", componentPackage(2), "example.com/m/a+b", "example.com/m/a b"},
+		{"version 1 layer directory", layerDirectory(1), []string{"internal/my-core"}, []string{"internal/v2", "."}},
+		{"version 2 layer directory", layerDirectory(2), []string{"internal/my-core", "."}, []string{"internal/v2", "./", "..", "./api", "/"}},
+		{"version 1 component package", componentPackage(1), []string{"example.com/m/v2/..."}, []string{"example.com/m/a+b"}},
+		{"version 2 component package", componentPackage(2), []string{"example.com/m/a+b"}, []string{"example.com/m/a b"}},
 	} {
-		if v, err := tc.validate(tc.valid); err != nil || len(v) > 0 {
-			t.Errorf("%s %q: %v %v", tc.name, tc.valid, v, err)
+		for _, valid := range tc.valid {
+			if v, err := tc.validate(valid); err != nil || len(v) > 0 {
+				t.Errorf("%s %q: %v %v", tc.name, valid, v, err)
+			}
 		}
-		if v, err := tc.validate(tc.invalid); err != nil || len(v) != 1 {
-			t.Errorf("%s %q: %v %v", tc.name, tc.invalid, v, err)
+		for _, invalid := range tc.invalid {
+			if v, err := tc.validate(invalid); err != nil || len(v) != 1 {
+				t.Errorf("%s %q: %v %v", tc.name, invalid, v, err)
+			}
 		}
 	}
 }

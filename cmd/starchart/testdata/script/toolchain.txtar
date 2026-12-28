@@ -1,0 +1,29 @@
+# A toolchain that the go command cannot get stops each load with a fixed message.
+env GOWORK=off
+env GOENV=off
+env GOFLAGS=
+env GOTOOLCHAIN=auto
+baseline
+replace go.mod 'go 1.27' 'go 1.99.0'
+exitcode 1 starchart
+! stdout .
+cmp stderr check.txt
+exitcode 1 starchart inspect -json
+! stdout .
+cmp stderr inspect.txt
+exitcode 1 starchart view -observed
+! stdout .
+cmp stderr view.txt
+
+# An older go command that cannot select a toolchain gives the same message.
+env GOTOOLCHAIN=local
+exitcode 1 starchart
+! stdout .
+cmp stderr check.txt
+
+-- check.txt --
+starchart: the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause
+-- inspect.txt --
+starchart inspect: the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause
+-- view.txt --
+starchart: observations unavailable: the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause

@@ -67,7 +67,7 @@ func suggestReport() code.OwnershipInspection {
 		Assignments:   []code.OwnershipAssignment{{Path: "example.com/m/a", Layer: "a", Component: "owner"}},
 		OwnershipGaps: []code.OwnershipGap{{Path: "example.com/m/b", Reason: "missing-layer"}},
 		Candidates:    []code.OwnershipCandidate{{Directory: "b", Packages: []string{"example.com/m/b"}, Reason: "first-directory"}},
-		Unresolved:    []code.UnresolvedPackage{{Path: "example.com/m", Reason: "root-package"}},
+		Unresolved:    []code.UnresolvedPackage{{Path: "example.com/m/internal/v2", Directory: new("internal/v2"), Reason: "invalid-directory"}},
 		Groups: []code.PackageGroup{{
 			ID: "example.com/m/a",
 			Packages: []code.GroupMember{
@@ -115,7 +115,7 @@ func TestRenderInspectSuggest(t *testing.T) {
 		"assignment \"example.com/m/a\" \"a\" \"owner\"\n" +
 		"ownership-gap \"example.com/m/b\" null \"missing-layer\"\n" +
 		"candidate \"b\" null [\"example.com/m/b\"] \"first-directory\"\n" +
-		"unresolved \"example.com/m\" null \"root-package\"\n" +
+		"unresolved \"example.com/m/internal/v2\" \"internal/v2\" \"invalid-directory\"\n" +
 		"group \"example.com/m/a\" owners=[\"owner\"] usedBy=[] uses=[\"example.com/m/c\"] limits=[\"no-common-layer\"]\n" +
 		"  member \"example.com/m/a\" \"a\" \"owner\" \"no-importer\"\n" +
 		"  member \"example.com/m/b\" \"b\" null \"one-importer-group\"\n" +
@@ -135,7 +135,7 @@ func TestRenderInspectSuggest(t *testing.T) {
 		"package \"example.com/m\" \"m\" \"production\" null\n  file \"p.go\"\n    import \"fmt\" \"standard\" null \"none\" 2:8\n"
 	jsonText := `{"query":"suggest","version":"2","scope":{"module":"example.com/m","goVersion":null,"goos":null,"goarch":null,"tags":null,"cgo":null,"tests":false},"gaps":["cgo","goVersion","goarch","goos","tags"],"model":true,` +
 		`"assignments":[{"path":"example.com/m/a","layer":"a","component":"owner"}],"ownershipGaps":[{"path":"example.com/m/b","layer":null,"reason":"missing-layer"}],` +
-		`"candidates":[{"directory":"b","layer":null,"packages":["example.com/m/b"],"reason":"first-directory"}],"unresolved":[{"path":"example.com/m","directory":null,"reason":"root-package"}],` +
+		`"candidates":[{"directory":"b","layer":null,"packages":["example.com/m/b"],"reason":"first-directory"}],"unresolved":[{"path":"example.com/m/internal/v2","directory":"internal/v2","reason":"invalid-directory"}],` +
 		`"groups":[{"id":"example.com/m/a","packages":[{"path":"example.com/m/a","directory":"a","component":"owner","reason":"no-importer"},{"path":"example.com/m/b","directory":"b","component":null,"reason":"one-importer-group"}],"owners":["owner"],"usedBy":[],"uses":["example.com/m/c"],"imports":[{"from":"example.com/m/a","to":"example.com/m/b","sites":[{"file":"a/a.go","line":2,"column":8}]}],"limits":["no-common-layer"],"alternatives":[{"join":"example.com/m/d","cycle":["example.com/m/d","example.com/m/a"],"limits":["no-common-layer"]}]}],` +
 		`"connections":[{"from":"example.com/m/a","to":"example.com/m/c","imports":[{"from":"example.com/m/b","to":"example.com/m/c","sites":[{"file":"b/b.go","line":3,"column":8}]}]}],` +
 		`"differences":[{"basis":"directory","kind":"group-spans","id":"example.com/m/a","parts":["a","b"],"imports":[{"from":"example.com/m/a","to":"example.com/m/b","sites":[{"file":"a/a.go","line":2,"column":8}]}]}],` +
@@ -160,7 +160,7 @@ func TestInspectSuggestHostileFields(t *testing.T) {
 	if err := renderOwnershipInspection(&out, r, false); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out.String(), `unresolved "a\"\nmodel false\n\u003cx\u003e" null "root-package"`+"\n") ||
+	if !strings.Contains(out.String(), `unresolved "a\"\nmodel false\n\u003cx\u003e" "internal/v2" "invalid-directory"`+"\n") ||
 		!strings.Contains(out.String(), `group "g\"\nmodel false\n\u003cy\u003e" `) ||
 		strings.Contains(out.String(), "\nmodel false") {
 		t.Fatalf("text = %q", out.String())
