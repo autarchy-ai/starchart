@@ -17,7 +17,7 @@ func (e ComparisonError) Error() string { return string(e) }
 // Base report errors are fixed diagnostic categories.
 const (
 	ErrBaseMalformed ComparisonError = "base report is malformed; write it again with starchart inspect -components -json"
-	ErrBaseVersion   ComparisonError = "base report is incompatible: not component report version 2"
+	ErrBaseVersion   ComparisonError = "base report is incompatible: not component report version 3"
 )
 
 // parseComponentBase accepts only the unchanged JSON output of a complete component report.
@@ -27,7 +27,7 @@ func parseComponentBase(data []byte) (ComponentInspection, error) {
 	if err := json.Unmarshal(data, &r); err != nil {
 		return ComponentInspection{}, ErrBaseMalformed
 	}
-	if r.Query != "components" || r.Version != "2" {
+	if r.Query != "components" || r.Version != "3" {
 		return ComponentInspection{}, ErrBaseVersion
 	}
 	if item := incompleteItem(r); item != "" {

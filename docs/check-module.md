@@ -214,6 +214,7 @@ See the [path report reference](model.md#import-path-reports) for the complete f
 
 Use `-components` before you move code or change a component boundary.
 The report shows which components depend on a component and which components it uses.
+It also shows the package groups in each component.
 
 First, [set up the model](#set-up-the-model) in `architecture/model.yaml`.
 Give each package a component.
@@ -231,22 +232,42 @@ Three files that import the same component add one neighbor.
 For example, this part of a report shows that `api` depends on `store` through one package pair.
 
 ```text
-component "api" incoming=0 outgoing=1 incomingFrom=[] outgoingTo=["store"]
-component "store" incoming=1 outgoing=0 incomingFrom=["api"] outgoingTo=[]
+component "api" incoming=0 outgoing=1 outgoingRatio=1 incomingFrom=[] outgoingTo=["store"]
+group "api" ["example.com/m/internal/api","example.com/m/internal/api/v1"]
+component "store" incoming=1 outgoing=0 outgoingRatio=0 incomingFrom=["api"] outgoingTo=[]
+group "store" ["example.com/m/internal/store"]
 edge "api" "store"
   import "example.com/m/internal/api" "example.com/m/internal/store"
     site "internal/api/api.go":7:4
+internal "api" "api"
+  import "example.com/m/internal/api" "example.com/m/internal/api/v1"
+    site "internal/api/api.go":6:4
 ```
 
 Read the `import` and `site` lines to find the code that causes a dependency.
 Use `-component` to show one component and its edges in both directions.
-The filter does not change the counts.
+The filter does not change the counts, the ratios or the groups.
+
+Read `outgoingRatio` with the two counts:
+
+- `1` shows a component that only uses other components.
+- `0` shows a component that other components use and that uses none.
+- A value between `0` and `1` shows both directions.
+- `null` shows a component without neighbors.
+
+Each `group` line gives packages that imports in the component connect. The direction of an import does not matter.
+The `internal` lines give those imports and their sites.
+
+Two `group` lines for one component show packages without a connection in that component.
+Examine them before you divide the component.
+
+Separate groups can have a common purpose. One group does not prove a common purpose.
 
 The report excludes test files, test support packages, the standard library and external modules.
 It also includes dependencies that the model does not permit.
 Run the [ordinary check](#run-the-check) to find those dependencies.
 
-A high count is not an error. The report sets no limit.
+A high count, a high ratio or a second group is not an error. The report sets no limit and gives no quality grade.
 
 If the command reports `package has no component`, run `starchart` to show the package path.
 See the [component report reference](model.md#component-reports) for the fields and diagnostics.
@@ -273,6 +294,10 @@ Also use the same workspace and dependency selection, because the command cannot
 Read the `import` lines to find changed code and the `package` lines to find changed owners.
 A `package reassigned` line without an `import` line shows only an ownership change.
 The report then gives `trend=null` for each affected component.
+
+`groupsAdded` and `groupsRemoved` give the changed package groups.
+For example, an import that joins two groups gives one added group and two removed groups.
+Read the `import` lines to find that import.
 
 For each new edge, `returnPath found=true` shows that the edge closes a cycle.
 The `return` lines give the path back and its import sites.

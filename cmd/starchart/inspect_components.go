@@ -69,12 +69,30 @@ func renderComponents(w io.Writer, r code.ComponentInspection, jsonOutput bool) 
 		}
 	}
 	for _, c := range r.Components {
-		if err := inspectionLine(w, "component %s incoming=%s outgoing=%s incomingFrom=%s outgoingTo=%s\n", c.ID, c.Incoming, c.Outgoing, c.IncomingFrom, c.OutgoingTo); err != nil {
+		if err := renderComponentMeasures(w, c); err != nil {
 			return err
 		}
 	}
 	for _, e := range r.Edges {
 		if err := renderComponentEdge(w, "edge", e); err != nil {
+			return err
+		}
+	}
+	for _, e := range r.Internal {
+		if err := renderComponentEdge(w, "internal", e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renderComponentMeasures(w io.Writer, c code.ComponentCoupling) error {
+	if err := inspectionLine(w, "component %s incoming=%s outgoing=%s outgoingRatio=%s incomingFrom=%s outgoingTo=%s\n",
+		c.ID, c.Incoming, c.Outgoing, c.OutgoingRatio, c.IncomingFrom, c.OutgoingTo); err != nil {
+		return err
+	}
+	for _, group := range c.Groups {
+		if err := inspectionLine(w, "group %s %s\n", c.ID, group); err != nil {
 			return err
 		}
 	}

@@ -28,6 +28,7 @@ const inspectHelp = inspectUsage + "\n" +
 	"  -interface selector  Select the interface for -type.\n" +
 	"  -path                Show one shortest import path and its source sites.\n" +
 	"  -components          Show incoming and outgoing component dependencies for the production build.\n" +
+	"                       Show the outgoing ratio and the connected package groups of each component.\n" +
 	"  -component ID        With -components, show one component and its incoming and outgoing edges.\n" +
 	"  -base FILE           With -components, show the changes since the component report in FILE.\n" +
 	"                       With -impact, read the base snapshot from FILE.\n" +
@@ -50,6 +51,7 @@ const inspectHelp = inspectUsage + "\n" +
 	"  -bind JSON           With -report, give the revision of one selected module. Repeat for each module.\n" +
 	"  -api ID              Print the actual Go interfaces for one API configuration of the model.\n" +
 	"Use -components without -tests or another query. It reads architecture/model.yaml.\n" +
+	"The ratio and the groups do not show a common purpose or give a quality grade.\n" +
 	"Use only one of -component, -base and -edge.\n" +
 	"Use only one of -omit and -model, without -component or -base. A trial changes no file.\n" +
 	"Give the package with the import first in -omit. Use two package paths of this module.\n" +

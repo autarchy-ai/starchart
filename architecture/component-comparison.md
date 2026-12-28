@@ -3,7 +3,7 @@
 This design compares two component reports and explains one component dependency.
 It applies the rules in [decision 0013](../docs/decisions/0013-structural-metrics.md).
 
-[Inspection](inspection.md) defines the build, the [component report](inspection.md#component-report-version-2), the common streams and the help text.
+[Inspection](inspection.md) defines the build, the [component report](inspection.md#component-report-version-3), the common streams and the help text.
 The [model](model.yaml) gives the component boundaries.
 
 ## Command interface
@@ -67,7 +67,7 @@ File and package names in the report are data for comparison and output.
 The producer writes one canonical byte sequence for each result.
 Thus, validation can rebuild the report and compare bytes.
 
-1. Decode the JSON into the version 2 report type. Ignore unknown fields until the last step.
+1. Decode the JSON into the version 3 report type. Ignore unknown fields until the last step.
 2. Check the query name and the version.
 3. Check that the evidence is complete.
 4. Check the values that no other part of the report repeats.
@@ -78,11 +78,12 @@ Thus, validation can rebuild the report and compare bytes.
    - Each import joins two different assigned packages.
    - Each site has a file name, and a line and a column of at least one.
 5. Build the report again from these values with the code that measures a build.
-   This gives the sorted tags and patterns, the owners of each edge, the neighbors and the counts.
+   This gives the sorted tags and patterns, the owners of each edge and the neighbors.
+   It also gives the counts, the ratios and the package groups.
 6. Encode the new report. It must equal the input, byte for byte.
 
-The last step rejects unknown, missing, repeated and reordered fields, a second JSON value, invalid UTF-8, repeated items and false counts.
-A separate JSON schema cannot check the counts or the owners, so it adds nothing here.
+The last step rejects unknown, missing, repeated and reordered fields, a second JSON value, invalid UTF-8, repeated items, false measures and false groups.
+A separate JSON schema cannot check the measures or the owners, so it adds nothing here.
 The byte check also rejects a report after a tool changes its format.
 
 ### Completeness
@@ -134,14 +135,18 @@ The command compares the complete reports in this order.
 3. Compare the component edges by their two IDs.
    An edge is new or removed.
 4. Find a return path in the current report for each new edge.
-5. Compare the neighbors and the counts of each component.
+5. Compare the neighbors, the counts and the package groups of each component.
+   A group with the same packages in both reports is not a change.
+   A split into two groups thus gives one removed group and two added groups.
 
 An ownership change without a code change gives reassigned packages and no changed imports.
 It can still give new edges, removed edges and return paths.
 
 ### Withheld trends
 
-The trend of a component is the difference of its two counts.
+The trend of a component is the difference of its two neighbor counts.
+The ratio and the groups have no trend. The report gives both ratios, both numbers of groups and the changed groups.
+
 An ownership change affects these components:
 
 - The old owner and the new owner of each reassigned package.
@@ -150,9 +155,13 @@ An ownership change affects these components:
 The second rule includes a component that only imports the reassigned package.
 Its count can change without a change in its code.
 
+The first rule is sufficient for the groups, because a new owner changes only the groups of the old owner and the new owner.
+
 For an affected component, `ownershipChanged` is true and `trend` is null.
-The report still shows both counts and the changed neighbors, because each count is correct for its revision.
-Added and removed packages do not withhold a trend.
+The report still shows all measures, the changed neighbors and the changed groups, because each value is correct for its revision.
+
+Added and removed packages do not withhold a trend. `packages` shows them separately.
+If an owner and an import change together, the report does not assign a changed group to one of the two causes.
 
 A component ID that occurs in only one report is an addition or a removal.
 The absent side is null, and `trend` is null.
@@ -193,10 +202,10 @@ flowchart LR
 All fields are mandatory.
 Empty lists are `[]`.
 
-### Component comparison version 1
+### Component comparison version 2
 
 ```text
-Report     = {query: "component-comparison", version: "1", scope: Scope, gaps: [string],
+Report     = {query: "component-comparison", version: "2", scope: Scope, gaps: [string],
               testSupport: [string],
               packages: {added: [Assignment], removed: [Assignment], reassigned: [Reassigned]},
               imports: {added: [Pair], removed: [Pair]},
@@ -204,10 +213,12 @@ Report     = {query: "component-comparison", version: "1", scope: Scope, gaps: [
               components: [Change]}
 Reassigned = {package: string, from: string, to: string}
 Explained  = {edge: Edge, returnPath: [Edge]}
-Change     = {id: string, base: Count?, current: Count?, trend: Count?,
-              ownershipChanged: bool, incoming: Neighbors, outgoing: Neighbors}
+Change     = {id: string, base: Measures?, current: Measures?, trend: Count?,
+              ownershipChanged: bool, incoming: Neighbors, outgoing: Neighbors, groups: Groups}
+Measures   = {incoming: integer, outgoing: integer, groups: integer, outgoingRatio: number?}
 Count      = {incoming: integer, outgoing: integer}
 Neighbors  = {added: [string], removed: [string]}
+Groups     = {added: [[string]], removed: [[string]]}
 ```
 
 One `scope` applies to both builds.
@@ -217,11 +228,17 @@ Removed items give the sites of the base report, and added items give the curren
 The first step of `returnPath` starts at the target of `edge`, and the last step ends at its source.
 An empty list means that no return path exists.
 
-`components` has a row only for a component that has a changed neighbor, has an ownership change or occurs in one report.
-All other components have equal counts and neighbors.
+In `Measures`, `groups` is the number of package groups.
+In `Change`, `groups` gives the packages of each changed group.
+`imports` gives the sites of the imports that join or divide a group.
+
+`components` has a row only for a component that has a changed neighbor or group, has an ownership change or occurs in one report.
+All other components have equal measures, neighbors and groups.
+
+Version 1 had no package groups and no ratio.
 
 ```text
-query "component-comparison" version="1"
+query "component-comparison" version="2"
 scope <module> go=<goVersion> goos=<goos> goarch=<goarch> tags=<tags> cgo=<cgo> tests=false
 gaps []
 testSupport <testSupport>
@@ -242,7 +259,7 @@ return <from> <to>
 edge removed <from> <to>
   import <from> <to>
     site <file>:<line>:<column>
-component <id> base=<base> current=<current> trend=<trend> ownershipChanged=<ownershipChanged> incomingAdded=<added> incomingRemoved=<removed> outgoingAdded=<added> outgoingRemoved=<removed>
+component <id> base=<base> current=<current> trend=<trend> ownershipChanged=<ownershipChanged> incomingAdded=<added> incomingRemoved=<removed> outgoingAdded=<added> outgoingRemoved=<removed> groupsAdded=<added> groupsRemoved=<removed>
 ```
 
 The first four lines always occur.
@@ -274,7 +291,7 @@ The base checks follow in the order below and precede the load.
 | Read | Unsafe name, absent file, link, special file or read error | `cannot read base report` |
 | Read | More than 8 MiB | `base report exceeds 8 MiB` |
 | Malformed | Text that does not decode into the report type | `base report is malformed; write it again with starchart inspect -components -json` |
-| Incompatible | Other query name or version | `base report is incompatible: not component report version 2` |
+| Incompatible | Other query name or version | `base report is incompatible: not component report version 3` |
 | Incomplete | Filter | `base report is incomplete: component filter` |
 | Incomplete | Null scope field | `base report is incomplete: unknown <field>` |
 | Incomplete | Other gap | `base report is incomplete: evidence gap` |
@@ -345,7 +362,7 @@ The base report crosses a trust boundary, because a different job or revision wr
 | The base name selects a private or special file | Safe relative names, no links, regular files only, `os.Root` | Parent paths, absolute paths, links, directories and pipes give the read error |
 | Report data selects a file | The code package receives bytes and opens no name from them | A report with an outside file name gives the same result without that file |
 | A large report exhausts memory | Read limit before the decoder | One byte over the limit stops the command |
-| A changed or partial report gives a false result | Repeated measurement and byte comparison | Changes to counts, owners, order, fields and length all stop the command |
+| A changed or partial report gives a false result | Repeated measurement and byte comparison | Changes to counts, ratios, groups, owners, order, fields and length all stop the command |
 | Unknown settings hide a different build | Complete evidence in both reports and equal scope | Each null field and each different item stops the command |
 | A boundary change looks like a code change | Imports compared without owners, trends withheld | An ownership change alone gives no import change and no trend for affected components |
 | A filter hides evidence | A base report with a filter is incomplete, and a comparison has no filter | A filtered base report stops the command |

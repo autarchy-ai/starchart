@@ -1,10 +1,12 @@
 # 0013: Measure changes in component dependencies
 
 Date: 2026-12-19. Proposal for [issue #118](https://github.com/OpenRAE/go-archcheck/issues/118).
+[Issue #206](https://github.com/autarchy-ai/starchart/issues/206) adds the package groups and the outgoing ratio.
 
 ## User journeys
 
 - A reviewer sees one new component dependency in a pull request. They need the import sites and the return path if it closes a cycle.
+- A reviewer compares two components with the same neighbor counts. They need the packages that form separate groups and the components that mainly use others.
 - A coding agent selects a component before a move. It needs to see which owners depend on it and which owners it uses.
 - A supervising agent compares two revisions. It must distinguish a boundary change from a new import and question a change in build scope.
 - CI keeps the two reports with the review. An incomplete report or a different target must stop the comparison.
@@ -38,6 +40,8 @@ Show a component filter after the calculation so that it cannot hide neighbors.
 | --- | --- | --- |
 | Incoming coupling | Count distinct source owners for this target. | Which other components depend directly on this one? |
 | Outgoing coupling | Count distinct target owners for this source. | Which dependencies must a move preserve? |
+| Outgoing ratio | Divide the outgoing count by the sum of both counts. | Does this component mainly use others, or do others mainly use it? |
+| Package groups | Join two packages of one component if one of them imports the other. | Which packages have no import connection in this component? |
 | Cycle | For an edge from A to B, look for a return path from B to A. | Which sites keep this dependency circular? |
 
 For a selected or new edge, reuse the inspection path search on component IDs.
@@ -48,6 +52,23 @@ A component cycle can contain edges between different packages in each component
 For example, three files in A that import B add one outgoing neighbor to A.
 Removal of two sites leaves that count unchanged.
 A reverse edge from B to A creates a cycle even if both counts stay small.
+
+### Direction and limits
+
+| Measure | Effect of direction | Limit |
+| --- | --- | --- |
+| Neighbor counts | Each direction has its own count. | A count does not show the number of imports. |
+| Outgoing ratio | A neighbor in both directions adds one to each count. A reversed edge changes the ratio. | One neighbor and ten neighbors can give the same ratio, so the report also gives the counts. |
+| Package groups | An import joins its two packages in both directions. A reversed import keeps the groups. | A connection through a different component or test support does not join packages. |
+
+A source has the ratio 1 and a sink has the ratio 0.
+A component without neighbors has no ratio, because the denominator is zero.
+
+A component with one package has one group. A component without packages has no group.
+Repeated import sites change no measure.
+
+Separate groups do not prove separate purposes, and one group does not prove a common purpose.
+No measure is a quality grade.
 
 ### Change over time
 
@@ -61,21 +82,31 @@ Use the same workspace and dependency selection procedure.
 Reject incompatible results with a diagnostic and status 1.
 
 Compare package pairs and owner assignments before component edges.
-Report new and removed edges, changed neighbors and a cycle witness for each new edge that has a return path.
+Report new and removed edges, changed neighbors, changed package groups and a cycle witness for each new edge that has a return path.
 List added, removed and reassigned packages separately.
 
 If a shared package changes owner, show both assignments and withhold the numerical trend for affected components.
+
+Show the ratio of each revision without a trend, because the difference of two ratios hides the changed counts.
 Treat changed component IDs as removal and addition.
 An absent component has no measurement.
 
 ## Alternatives and consequences
 
 The [instability ratio](https://www.ndepend.com/docs/code-metrics#Instability) divides outgoing coupling by total coupling.
-It hides the difference between one neighbor and ten and has no value for an isolated component.
-Keep the counts and names instead.
+The outgoing ratio uses this formula with components as the unit.
 
-Internal import density cannot establish a shared responsibility.
-Leave cohesion to review of the package list.
+It hides the difference between one neighbor and ten, so it always occurs with the counts and names.
+The report does not use the name instability, because the ratio does not measure how often a component changes.
+
+[Relational cohesion](https://www.ndepend.com/docs/code-metrics#RelationalCohesion) compares the number of internal relations with the number of types.
+Such a density needs a recommended range and does not show which packages are separate.
+
+The package groups give the packages and need no range.
+Neither measure can establish a shared responsibility.
+
+The [import groups](0012-architecture-discovery.md#from-imports-to-groups) suggest owners from the importers of each package.
+They can span components, so they do not show the connections in one declared component.
 
 Treat a new cycle or unexplained dependency as a reason to investigate erosion. Set no score or threshold.
 
@@ -86,5 +117,8 @@ A return path answers the review question for a specific observed edge without a
 ## Verification
 
 Compare hand-counted fixtures with duplicate imports, an isolated component and a cycle across owners.
+Compare two components with equal neighbor counts, one with one group and one with two groups.
+Check the ratio of a source, a sink, a component with both directions and an isolated component.
+
 Change ownership alone, then change one import.
 Check stable results, incompatible targets, incomplete inputs and a malformed base report.

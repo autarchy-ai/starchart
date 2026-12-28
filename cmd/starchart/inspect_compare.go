@@ -73,8 +73,8 @@ func renderComparisonChanges(w io.Writer, r code.ComponentComparison) error {
 		}
 	}
 	for _, c := range r.Components {
-		if err := inspectionLine(w, "component %s base=%s current=%s trend=%s ownershipChanged=%s incomingAdded=%s incomingRemoved=%s outgoingAdded=%s outgoingRemoved=%s\n",
-			c.ID, c.Base, c.Current, c.Trend, c.OwnershipChanged, c.Incoming.Added, c.Incoming.Removed, c.Outgoing.Added, c.Outgoing.Removed); err != nil {
+		if err := inspectionLine(w, "component %s base=%s current=%s trend=%s ownershipChanged=%s incomingAdded=%s incomingRemoved=%s outgoingAdded=%s outgoingRemoved=%s groupsAdded=%s groupsRemoved=%s\n",
+			c.ID, c.Base, c.Current, c.Trend, c.OwnershipChanged, c.Incoming.Added, c.Incoming.Removed, c.Outgoing.Added, c.Outgoing.Removed, c.Groups.Added, c.Groups.Removed); err != nil {
 			return err
 		}
 	}

@@ -75,10 +75,14 @@ func TestComponentBaseVersion(t *testing.T) {
 	r := sampleReport()
 	r.Version = "1"
 	checkBaseError(t, "version 1", encodeReport(t, r), ErrBaseVersion)
+	// This is the complete output of a version 2 report.
+	checkBaseError(t, "version 2", []byte(`{"query":"components","version":"2","scope":{"module":"example.com/m","goVersion":"go1.27.5","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},`+
+		`"gaps":[],"testSupport":[],"component":null,"assignments":[{"package":"example.com/m/a","component":"a"}],`+
+		`"components":[{"id":"a","incoming":0,"outgoing":0,"incomingFrom":[],"outgoingTo":[]}],"edges":[],"internal":[]}`+"\n"), ErrBaseVersion)
 	r = sampleReport()
 	r.Query = "component-comparison"
 	checkBaseError(t, "other query", encodeReport(t, r), ErrBaseVersion)
-	checkBaseError(t, "path report", encodeReport(t, InspectionPath{Version: "2", Gaps: []string{}, Steps: []InspectionStep{}}), ErrBaseVersion)
+	checkBaseError(t, "path report", encodeReport(t, InspectionPath{Version: "3", Gaps: []string{}, Steps: []InspectionStep{}}), ErrBaseVersion)
 	checkBaseError(t, "null", []byte("null\n"), ErrBaseVersion)
 }
 
@@ -124,8 +128,20 @@ func TestComponentBaseMalformed(t *testing.T) {
 		checkBaseError(t, name, []byte(text), ErrBaseMalformed)
 	}
 	for name, change := range map[string]func(*ComponentInspection){
-		"false count":        func(r *ComponentInspection) { r.Components[0].Incoming++ },
-		"false neighbor":     func(r *ComponentInspection) { r.Components[0].OutgoingTo = []string{"c"} },
+		"false count":       func(r *ComponentInspection) { r.Components[0].Incoming++ },
+		"false neighbor":    func(r *ComponentInspection) { r.Components[0].OutgoingTo = []string{"c"} },
+		"false ratio":       func(r *ComponentInspection) { r.Components[0].OutgoingRatio = new(0.25) },
+		"null ratio":        func(r *ComponentInspection) { r.Components[0].OutgoingRatio = nil },
+		"ratio of no edges": func(r *ComponentInspection) { r.Components[3].OutgoingRatio = new(0.0) },
+		"split group": func(r *ComponentInspection) {
+			r.Components[0].Groups = [][]string{{testModule + "a"}, {testModule + "a/x"}}
+		},
+		"package order": func(r *ComponentInspection) { slices.Reverse(r.Components[0].Groups[0]) },
+		"group order": func(r *ComponentInspection) {
+			*r = completeReport(map[string]string{"a": "a", "b": "a"}, nil)
+			slices.Reverse(r.Components[0].Groups)
+		},
+		"null groups":        func(r *ComponentInspection) { r.Components[3].Groups = nil },
 		"absent component":   func(r *ComponentInspection) { r.Components = r.Components[1:] },
 		"repeated component": func(r *ComponentInspection) { r.Components = append(r.Components, r.Components[3]) },
 		"component order":    func(r *ComponentInspection) { slices.Reverse(r.Components) },
@@ -213,7 +229,7 @@ func FuzzParseComponentBase(f *testing.F) {
 	f.Add(valid)
 	f.Add(encodeReport(f, completeReport(nil, []string{"idle"})))
 	f.Add(valid[:len(valid)/2])
-	f.Add([]byte(`{"query":"components","version":"2"}`))
+	f.Add([]byte(`{"query":"components","version":"3"}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		r, err := parseComponentBase(data)
 		if err != nil {
