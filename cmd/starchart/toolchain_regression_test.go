@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,13 +12,50 @@ import (
 	"github.com/google/go-cmp/cmp"
 )
 
-// These tests must also compile on the base revision, so they use only the command and local helpers.
+// These tests must also compile on the base revision without the other test files, so this file has all their helpers.
+
+const toolchainModel = `version: 1
+module: example.com/m
+system: {id: m, name: M, description: A system.}
+people: []
+external_systems: []
+relationships: []
+containers: [{id: app, name: App, technology: Go, description: The application.}]
+layers: [{id: core, directory: core, description: The core, uses: [], external: []}]
+components: []
+test_modules: []
+rules: []
+`
+
+func writeToolchainFile(t *testing.T, dir, name, content string) {
+	t.Helper()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = root.Close() }()
+	if err := errors.Join(root.MkdirAll(filepath.Dir(name), 0o700), root.WriteFile(name, []byte(content), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+}
 
 // toolchainFixture has a package that imports standard library code with Go 1.27 syntax.
 func toolchainFixture(t *testing.T) string {
 	t.Helper()
-	dir := observedFixture(t)
-	writeFile(t, filepath.Join(dir, "a", "a.go"), "package a\nimport (_ \"math/rand/v2\"; _ \"os\"; _ \"example.com/m/low/b\")\n")
+	for key, value := range map[string]string{
+		"GOWORK": "off", "GOPROXY": "off", "GOTOOLCHAIN": "local", "GOFLAGS": "", "GOENV": "off", "CGO_ENABLED": "0",
+	} {
+		t.Setenv(key, value)
+	}
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"go.mod":                             "module example.com/m\n\ngo 1.27.0\n",
+		"core/core.go":                       "package core\nimport (_ \"math/rand/v2\"; _ \"os\")\n",
+		"architecture/model.yaml":            toolchainModel,
+		"architecture/designs/0001-start.md": "---\ndesign: 1\nissue: 1\ntitle: Start\n---\n",
+	} {
+		writeToolchainFile(t, dir, name, content)
+	}
 	return dir
 }
 
@@ -57,7 +95,7 @@ func runToolchain(t *testing.T, dir string, args []string) (status int, stdout, 
 	t.Setenv("PATH", os.Getenv("PATH"))
 	t.Setenv("GOROOT", os.Getenv("GOROOT"))
 	var out, errOut bytes.Buffer
-	status = run(t.Context(), args, os.DirFS(dir), dir, testEnv(""), &out, &errOut)
+	status = run(t.Context(), args, os.DirFS(dir), dir, environment{}, &out, &errOut)
 	return status, out.String(), errOut.String()
 }
 
@@ -98,7 +136,7 @@ func TestRegressionOlderGoCommandTypeError(t *testing.T) {
 	if status, _, stderr := runToolchain(t, dir, args); status != 0 {
 		t.Fatalf("valid module = %d %q", status, stderr)
 	}
-	writeFile(t, filepath.Join(dir, "low", "c", "c.go"), "package c\nvar _ int = \"private-marker\"\n")
+	writeToolchainFile(t, dir, "core/core.go", "package core\nvar _ int = \"private-marker\"\n")
 	status, stdout, stderr := runToolchain(t, dir, args)
 	if status != 1 || stdout != "" || stderr != "starchart inspect: check the Go build and its dependencies\n" {
 		t.Errorf("type error = %d %q %q", status, stdout, stderr)
@@ -120,12 +158,8 @@ func TestRegressionUnavailableToolchain(t *testing.T) {
 		"language":       {"1.27.0", "go1.99", "", "off"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			dir := observedFixture(t)
-			if err := os.Mkdir(filepath.Join(dir, "architecture", "designs"), 0o700); err != nil {
-				t.Fatal(err)
-			}
-			writeFile(t, filepath.Join(dir, "architecture", "designs", "0001-start.md"), fixtureRecord)
-			writeFile(t, filepath.Join(dir, "go.mod"), "module example.com/m\n\ngo "+setting.version+"\n")
+			dir := toolchainFixture(t)
+			writeToolchainFile(t, dir, "go.mod", "module example.com/m\n\ngo "+setting.version+"\n")
 			t.Setenv("GOTOOLCHAIN", setting.toolchain)
 			t.Setenv("GOFLAGS", setting.flags)
 			t.Setenv("GOPROXY", setting.proxy)
