@@ -214,15 +214,19 @@ func TestComponentReturnPath(t *testing.T) {
 func TestExplainComponentEdge(t *testing.T) {
 	dir, m := componentFixture(t), componentModel()
 	_, _, edges := wantComponents()
-	r, err := ExplainComponentEdge(t.Context(), dir, m, "a", "b")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantDiff(t, "edge", ExplainedEdge{Edge: edges[0], ReturnPath: []ComponentEdge{edges[2]}}, ExplainedEdge{Edge: r.Edge, ReturnPath: r.ReturnPath})
-	wantDiff(t, "header", []string{"component-edge", "1"}, []string{r.Query, r.Version})
-	// Host settings leave gaps, and this query permits them.
-	wantDiff(t, "gaps", []string{"goarch", "goos"}, r.Gaps)
-	r, err = ExplainComponentEdge(t.Context(), dir, m, "a", "c")
+	eachTarget(t, func(t *testing.T, scope InspectionScope, gaps []string) {
+		t.Helper()
+		r, err := ExplainComponentEdge(t.Context(), dir, m, "a", "b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantDiff(t, "edge", ExplainedEdge{Edge: edges[0], ReturnPath: []ComponentEdge{edges[2]}}, ExplainedEdge{Edge: r.Edge, ReturnPath: r.ReturnPath})
+		wantDiff(t, "header", []string{"component-edge", "1"}, []string{r.Query, r.Version})
+		wantDiff(t, "scope", scope, r.Scope)
+		// Absent target settings leave gaps, and this query permits them.
+		wantDiff(t, "gaps", gaps, r.Gaps)
+	})
+	r, err := ExplainComponentEdge(t.Context(), dir, m, "a", "c")
 	if err != nil || r.ReturnPath == nil || len(r.ReturnPath) != 0 {
 		t.Errorf("edge without a cycle = %+v, %v", r, err)
 	}

@@ -26,6 +26,14 @@ CI runs them for each pull request.
 
 The race detector and mutation testing run in CI only for the pull request from `dev` to `main`. Their targets are `make race` and `make mutation`.
 
+The tests must pass without and with target settings in your environment.
+To run the shuffled tests in the two environments on Linux amd64, use these commands:
+
+```sh
+env -u GOOS -u GOARCH -u CGO_ENABLED mise exec -- go test -count=1 -shuffle=on ./...
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 mise exec -- go test -count=1 -shuffle=on ./...
+```
+
 `make hygiene` runs the file hygiene, workflow and secret hooks on every file.
 Run `make help` for the individual checks.
 
