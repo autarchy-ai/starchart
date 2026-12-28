@@ -257,6 +257,7 @@ It removes exact duplicates.
 | Unknown layer or component | Existing scope finding with the rule ID and unknown ID |
 | Structural change without a new record | Existing `design-record` finding |
 | Active module error | `starchart: check go.mod in the current directory` |
+| Selected Go toolchain not available | `starchart: the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause` |
 | Active load error | `starchart: check the Go build and its dependencies` |
 | Missing or conflicting evidence | `starchart: incomplete package inventory` |
 

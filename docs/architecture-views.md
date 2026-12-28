@@ -162,6 +162,7 @@ It validates the model before inspection.
 The inspection diagnostic is one of these messages.
 
 - `check go.mod in the current directory`
+- `the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause`
 - `check the Go build and its dependencies`
 - `incomplete package inventory`
 - `source package not in module inventory`

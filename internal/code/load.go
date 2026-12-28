@@ -339,6 +339,9 @@ func load(config *packages.Config, patterns ...string) ([]*packages.Package, err
 	if ctxErr := contextError(config.Context); ctxErr != nil {
 		return nil, ctxErr
 	}
+	if err != nil && toolchainFailure(err) {
+		return nil, ErrToolchain
+	}
 	if err == nil {
 		err = packageErrors(roots)
 	}

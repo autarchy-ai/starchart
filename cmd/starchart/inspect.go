@@ -371,7 +371,7 @@ func inspectionDiagnostic(err error) string {
 		return known.Error()
 	}
 	for _, known := range []error{
-		code.ErrInspectionRoot, code.ErrInspectionIncomplete, code.ErrInspectionNoMatch, code.ErrInspectionAmbiguous,
+		code.ErrInspectionRoot, code.ErrToolchain, code.ErrInspectionIncomplete, code.ErrInspectionNoMatch, code.ErrInspectionAmbiguous,
 		code.ErrInspectionInterface, code.ErrInspectionSource, code.ErrInspectionTarget,
 		code.ErrComponentsEmpty, code.ErrComponentUnknown, code.ErrComponentModule, code.ErrComponentNoOwner, code.ErrComponentEdge,
 		code.ErrPackageImport, code.ErrImportScope, code.ErrImportReport, code.ErrAPIConfiguration, code.ErrAPIEmpty, errInspectModel, errTrialModel,

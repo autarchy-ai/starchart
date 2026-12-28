@@ -175,6 +175,7 @@ The following errors give status 1.
 | Condition | Message |
 | --- | --- |
 | Root or module declaration error | `check go.mod in the current directory` |
+| Selected Go toolchain not available | `the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause` |
 | Go load or package error | `check the Go build and its dependencies` |
 | Missing or conflicting evidence, including duplicate identities | `incomplete package inventory` |
 | No selected source in the module | `source package not in module inventory` |
@@ -243,6 +244,45 @@ This query supplies no types or inventory roots.
 An error in this optional query leaves the affected owners unknown.
 Cancellation always stops inspection.
 
+### Toolchain selection
+
+A Go command can select a different toolchain from `GOTOOLCHAIN`, `go.mod` or `go.work`.
+Inspection reads the syntax of the standard library, so the package loader must use the language version of that toolchain.
+
+`go/packages` asks the Go command for this version with `GO111MODULE=off`.
+Toolchain selection needs modules, so an older Go command then gives its own version.
+The [Go issue](https://go.dev/issue/68495) for this behavior is open.
+
+Before an inspection load, `selectGo` queries the directory of package `runtime`.
+A query with an empty `GOROOT` gives the installation of the selected Go command.
+`selectGo` puts the `bin` directory of that installation first in `PATH`.
+
+The loader then starts the selected Go command directly.
+`go/packages` has no option for the Go command, so `PATH` of the Starchart process must change.
+
+If the caller sets `GOROOT`, a second query gives the standard library that this Go command uses.
+`selectGo` sets `GOROOT` to that installation.
+
+An older Go command replaces `GOROOT` when it selects a toolchain, but the selected command obeys the value.
+Thus the standard library is the same before and after the selection.
+
+The Go command refuses to save `GOROOT`, but a user can write it in the settings file.
+`selectGo` cannot find the selected Go command then, so it changes nothing.
+An older Go command can then still fail with the general load diagnostic.
+
+The change applies to the Starchart process and its child processes.
+All other build settings stay the same, for example `GOFLAGS`, `GOOS`, `GOTOOLCHAIN` and `GOWORK`.
+
+The overlay check comes first, so an overlay in the caller settings does not reach the Go command.
+If a query fails, the load stops.
+The loader still rejects each type error, also an error in the standard library.
+
+The first load of the ordinary check does not read the syntax of dependencies, so it does not need `selectGo`.
+Method rules, path rules and API configurations use inspection loads, so the ordinary check uses `selectGo` for them.
+
+If the Go command cannot get the toolchain, each load of the ordinary check or of inspection stops with `ErrToolchain`.
+The error is a fixed message, because the output of the Go command can contain paths and environment values.
+
 ## Scope and gaps
 
 The report gives the module declaration and the test selection.
@@ -270,7 +310,7 @@ The loader resolves `GOFLAGS` in the same order as the Go command to reject sour
 The third source needs one query for the directory of package `runtime`.
 This query always uses the Go driver, because another driver cannot answer for the Go command.
 
-The loader makes this query only when the first two sources have no value.
+For the flags, the loader makes this query only when the first two sources have no value.
 If the query fails, the load stops.
 
 Only the component queries, snapshots and the import report use these flags for a scope setting.
@@ -1067,6 +1107,8 @@ The command gives no isolation from those actions.
 | Workspace names can corrupt the report | JSON escaping protects both formats, and invalid UTF-8 stops inspection | Names with quotes and control characters preserve record boundaries |
 | Workspace links and line directives can give false sites | Physical paths and unadjusted positions protect site identity | Outside source links stop the report, and a line directive leaves the byte column unchanged |
 | Build settings can mix incompatible files | One typed load supplies the inventory | Opposite targets give separate file sets, and repeated loads give identical bytes for fixed inputs |
+| An older Go command gives a false language version | The loader starts the selected Go command directly and keeps its standard library | An older command and a direct command give equal reports. A type error in the module still stops the load. |
+| A toolchain error can disclose paths and environment values | One fixed message replaces the output of the Go command | An unavailable toolchain and a private `GOPROXY` value leave no marker on either stream |
 | Build tools can read secrets or send private data | Untrusted builds need an isolated job without credentials and with restricted network access | An offline job with local dependencies needs no reservation token |
 | Build tools can exhaust memory or time | The job limits resources, and the loader uses the interrupt context | Cancellation stops output |
 | An output error can leave incomplete data | Consumers check status before use | Failed and short writes give status 1 |
