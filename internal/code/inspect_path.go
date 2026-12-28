@@ -84,10 +84,13 @@ func (g *inspectionPathGraph) path(ctx context.Context, report Inspection, from,
 	return InspectionPath{Version: "2", Scope: report.Scope, Gaps: report.Gaps, From: g.endpoints[from], To: target, Found: found, Steps: steps}, nil
 }
 
-type inspectionPredecessor struct {
-	from InspectionSelector
-	step InspectionStep
+// predecessor is the last step of a shortest path to a node.
+type predecessor[N comparable, S any] struct {
+	from N
+	step S
 }
+
+type inspectionPredecessor = predecessor[InspectionSelector, InspectionStep]
 
 func shortestInspectionPath(ctx context.Context, edges map[InspectionSelector][]InspectionStep, from, to InspectionSelector) ([]InspectionStep, bool, error) {
 	found := false
@@ -104,14 +107,19 @@ func shortestInspectionPath(ctx context.Context, edges map[InspectionSelector][]
 	return reconstructInspectionPath(ctx, previous, from, to)
 }
 
-// searchInspectionPaths visits the packages that from can reach in
-// breadth-first order, until stop accepts one. It returns the last step of
-// one shortest path to each package, and the packages in the order that the
-// search reached them, with from first. The order of the steps that next
-// gives decides between paths of equal length.
+// searchInspectionPaths applies searchPaths to the packages of an import graph.
 func searchInspectionPaths(ctx context.Context, from InspectionSelector, next func(InspectionSelector) []InspectionStep, stop func(InspectionSelector) bool) (map[InspectionSelector]inspectionPredecessor, []InspectionSelector, error) {
-	queue := []InspectionSelector{from}
-	previous := map[InspectionSelector]inspectionPredecessor{from: {}}
+	return searchPaths(ctx, from, next, func(s InspectionStep) InspectionSelector { return s.To.Selector() }, stop)
+}
+
+// searchPaths visits the nodes that from can reach in breadth-first order,
+// until stop accepts one. It returns the last step of one shortest path to
+// each node, and the nodes in the order that the search reached them, with
+// from first. The order of the steps that next gives decides between paths of
+// equal length. The target function gives the node that a step leads to.
+func searchPaths[N comparable, S any](ctx context.Context, from N, next func(N) []S, target func(S) N, stop func(N) bool) (map[N]predecessor[N, S], []N, error) {
+	queue := []N{from}
+	previous := map[N]predecessor[N, S]{from: {}}
 	for head := 0; head < len(queue); head++ {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
@@ -124,11 +132,11 @@ func searchInspectionPaths(ctx context.Context, from InspectionSelector, next fu
 			if err := ctx.Err(); err != nil {
 				return nil, nil, err
 			}
-			to := step.To.Selector()
+			to := target(step)
 			if _, seen := previous[to]; seen {
 				continue
 			}
-			previous[to] = inspectionPredecessor{from: current, step: step}
+			previous[to] = predecessor[N, S]{from: current, step: step}
 			queue = append(queue, to)
 		}
 	}
@@ -138,8 +146,8 @@ func searchInspectionPaths(ctx context.Context, from InspectionSelector, next fu
 	return previous, queue, nil
 }
 
-func reconstructInspectionPath(ctx context.Context, previous map[InspectionSelector]inspectionPredecessor, from, to InspectionSelector) ([]InspectionStep, bool, error) {
-	steps := []InspectionStep{}
+func reconstructInspectionPath[N comparable, S any](ctx context.Context, previous map[N]predecessor[N, S], from, to N) ([]S, bool, error) {
+	steps := []S{}
 	for current := to; current != from; {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err

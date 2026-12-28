@@ -81,13 +81,16 @@ package "example.com/m/z" "z" "production" null
 -- inventory.json --
 {"version":"1","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"packages":[{"path":"example.com/m","name":"m","variant":"production","forTest":null,"files":[{"path":"p.go","imports":[{"path":"example.com/m/z","kind":"main","module":"example.com/m","replacement":"none","line":2,"column":10}]}]},{"path":"example.com/m/z","name":"z","variant":"production","forTest":null,"files":[{"path":"z/z.go","imports":[]}]}]}
 -- help.txt --
-usage: starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 Inspect one Go build in the current module.
 With no query, show packages and direct imports.
-  -tests               Include separate test variants for inventory, -symbol, -path, -suggest or -report.
+  -tests               Include separate test variants for inventory, -symbol, -callers, -callees, -path, -suggest or -report.
   -json                Write JSON. Each report has its own version.
   -symbol selector     Show a declaration and its uses in this module.
                        With -impact, propose a change to one exported function, method or type.
+  -callers selector    Show the direct calls that lead to a function or method.
+  -callees selector    Show the direct calls that start at a function or method.
+  -to selector         With -callers or -callees, show one shortest path of direct calls.
   -type selector       Check the value and pointer against -interface.
   -interface selector  Select the interface for -type.
   -path                Show one shortest import path and its source sites.
@@ -127,7 +130,9 @@ Write each snapshot with starchart inspect -snapshot REVISION in its checkout.
 Write the changed names with git diff --name-only -z --no-renames BASE HEAD.
 Use complete, different commit IDs. An impact report does not permit you to omit tests.
 An impact report does not compare function bodies or type definitions, and it does not show compatibility.
-Use import/path.Name or, for -symbol only, import/path.Receiver.Method.
+Use import/path.Name or, except for -type and -interface, import/path.Receiver.Method.
+Use only one of -callers and -callees. The caller of a path must be in the module.
+An unresolved line is not a direct call. Its runtime target is unknown.
 Omit the pointer star. Use -type and -interface together without -tests.
 Use -path alone with two package selectors after all flags.
 Use a package path for production, also with -tests.

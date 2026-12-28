@@ -74,7 +74,10 @@ func finishInspection(r *Inspection) error {
 	return nil
 }
 
-func compareNullable[T cmp.Ordered](a, b *T) int {
+func compareNullable[T cmp.Ordered](a, b *T) int { return compareOptional(a, b, cmp.Compare[T]) }
+
+// compareOptional puts a missing value first.
+func compareOptional[T any](a, b *T, compare func(T, T) int) int {
 	if a == nil {
 		if b == nil {
 			return 0
@@ -84,7 +87,7 @@ func compareNullable[T cmp.Ordered](a, b *T) int {
 	if b == nil {
 		return 1
 	}
-	return cmp.Compare(*a, *b)
+	return compare(*a, *b)
 }
 
 func compareInspectionImports(a, b InspectionImport) int {

@@ -7,6 +7,7 @@ var (
 	ErrInspectionNoMatch   = errors.New("no matching declaration in the active build")
 	ErrInspectionAmbiguous = errors.New("ambiguous declaration")
 	ErrInspectionInterface = errors.New("interface selector names no interface")
+	ErrInspectionFunction  = errors.New("a call query needs functions or methods, and an interface method cannot be the caller")
 )
 
 // InspectionIdentity distinguishes package variants in one build.
@@ -62,6 +63,33 @@ type SymbolInspection struct {
 	Scope   InspectionScope          `json:"scope"`
 	Gaps    []string                 `json:"gaps"`
 	Results []InspectionSymbolResult `json:"results"`
+}
+
+// InspectionCall is a use of a function or method, or a call of a function value.
+// Callee is nil when the source names no package declaration.
+type InspectionCall struct {
+	InspectionReference
+
+	Callee *InspectionDeclaration `json:"callee"`
+}
+
+// InspectionCallResult has the direct calls of one selected declaration and the
+// uses that can hide a call. To and Found are nil without a second selector.
+type InspectionCallResult struct {
+	Declaration InspectionDeclaration  `json:"declaration"`
+	To          *InspectionDeclaration `json:"to"`
+	Found       *bool                  `json:"found"`
+	Calls       []InspectionCall       `json:"calls"`
+	Unresolved  []InspectionCall       `json:"unresolved"`
+}
+
+// CallInspection is the version 1 call query report.
+type CallInspection struct {
+	Version string                 `json:"version"`
+	Query   string                 `json:"query"`
+	Scope   InspectionScope        `json:"scope"`
+	Gaps    []string               `json:"gaps"`
+	Results []InspectionCallResult `json:"results"`
 }
 
 // ImplementsInspection compares value and pointer satisfaction independently.

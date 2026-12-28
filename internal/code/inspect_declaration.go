@@ -311,7 +311,7 @@ func (u *declarationUses) scan(ctx context.Context) error {
 	})
 	seen := map[string]bool{}
 	for _, entry := range entries {
-		scanner := newReferenceScanner(u.build, entry, u.lists)
+		scanner := newReferenceScanner(u.build, entry, u.recorder)
 		for _, name := range entry.pkg.GoFiles {
 			if seen[name] {
 				continue
@@ -330,6 +330,19 @@ func variantOrder(p InspectionPackage) int {
 		return 0
 	}
 	return 1
+}
+
+// recorder adds a use to each list of an object.
+func (u *declarationUses) recorder(obj types.Object) func(InspectionReference) {
+	lists := u.lists(obj)
+	if len(lists) == 0 {
+		return nil
+	}
+	return func(ref InspectionReference) {
+		for _, list := range lists {
+			*list = append(*list, ref)
+		}
+	}
 }
 
 // lists gives the declaration of an object and, for a method of any interface, its shape.

@@ -6,6 +6,7 @@ Date: 2026-12-19. Proposal for [issue #116](https://github.com/OpenRAE/go-archch
 
 - A developer selects a method and follows its uses to source. Two receivers with the same method name must give separate results.
 - A coding agent checks a proposed API change. It needs to distinguish a direct call from a stored function value or an interface call.
+- A reviewer follows a proposed change through its callers or callees. Each step needs its source site, and an interface call must stay unresolved.
 - A supervising agent asks how one package reaches another. It needs an import site for each step and rejects paths across incompatible builds.
 - CI saves facts for a revision without a model. A failed load must stop the job. A successful search with no matches must state its scope.
 
@@ -44,10 +45,15 @@ Exclude synthetic test mains and mark source positions outside the module as una
 
 ### Queries and limits
 
-The command returns the inventory or filters it by declaration, type pair or directed package pair.
+The command returns the inventory or filters it by declaration, type pair, call direction or directed package pair.
 
 For a package pair, return one shortest import path with sorted neighbors and a site per step.
 Stop at external packages. A path through two components requires connected package edges.
+
+For a function or method, follow direct calls to its callers or callees.
+For a pair, return one shortest call path in one compatible build.
+
+List interface calls, function values and method values as unresolved, apart from the direct calls.
 
 Use one result for text and versioned JSON on standard output.
 Include module, Go version, target, build tags, cgo setting, test scope and coverage gaps.
@@ -67,6 +73,9 @@ A separate index needs a producer and a freshness check for each build.
 The current loader already has the required facts.
 
 A whole-program [call graph](https://pkg.go.dev/golang.org/x/tools/go/callgraph) adds assumptions about entry points and dynamic dispatch.
+Its static form omits the unresolved calls and needs a second representation of the program.
+The typed syntax of the load already gives the direct calls with their sites.
+
 Record direct calls only. Leave reflection, function values and possible runtime targets unresolved.
 
 Keep the data in memory for one invocation.

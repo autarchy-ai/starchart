@@ -146,6 +146,31 @@ Read each reference's `use` and `from` fields.
 Use the [query reference](model.md#declaration-and-type-queries) to interpret calls, values, unknown targets and gaps.
 It also defines selector errors and report disclosure.
 
+### Follow direct calls
+
+Use `-callers` to find the functions that lead to a declaration.
+Use `-callees` to find the functions that it calls.
+
+```sh
+starchart inspect -callers example.com/app/store.File.Save
+starchart inspect -tests -callers example.com/app/store.File.Save
+starchart inspect -callees example.com/app.Handle
+```
+
+Add `-to` to show one shortest path. These two commands show the same steps.
+
+```sh
+starchart inspect -callees example.com/app.Handle -to example.com/app/store.File.Save
+starchart inspect -callers example.com/app/store.File.Save -to example.com/app.Handle
+```
+
+Each `call` line gives the source site, the caller in `from` and the callee.
+Read the `unresolved` lines before you conclude that a caller does not exist.
+They show interface calls and function values, which can lead to more callers.
+
+To continue from an interface call, select the callers of a method that implements the interface.
+See the [call query reference](model.md#call-queries) for the limits and the report format.
+
 ### Check a type against an interface
 
 Select both names in the same production build.

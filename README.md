@@ -44,6 +44,7 @@ starchart inspect
 starchart inspect -tests -json
 starchart inspect -suggest
 starchart inspect -path example.com/m example.com/m/helper
+starchart inspect -callers example.com/m/helper.Store
 ```
 
 Inspection shows the files and direct imports of one active Go build.
@@ -51,6 +52,8 @@ The optional test variants stay separate.
 
 Use `-path FROM TO` to show one shortest directed import path with a source site for each step.
 The search stops at packages outside the module inventory.
+
+Use `-callers` or `-callees` to [follow direct calls](docs/check-module.md#follow-direct-calls) between functions and methods.
 
 Use [ownership candidates](docs/check-module.md#select-package-owners) to start a model or find packages without owners.
 

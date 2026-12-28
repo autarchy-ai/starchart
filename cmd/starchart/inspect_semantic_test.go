@@ -32,6 +32,17 @@ func TestInspectQueryFlags(t *testing.T) {
 		{[]string{"-type=a/b.T"}, false}, {[]string{"-interface=a/b.I"}, false},
 		{[]string{"-symbol=a/b.F", "-type=a/b.T", "-interface=a/b.I"}, false},
 		{[]string{"-type=a/b.T", "-interface=a/b.I", "-tests"}, false},
+		{[]string{"-callers", "a/b.F"}, true}, {[]string{"-callees=a/b.T.M", "-tests", "-json"}, true},
+		{[]string{"-callers=a/b.F", "-to", "a/b.T.M"}, true}, {[]string{"-to=a/b.T.M", "-callees=a/b.F"}, true},
+		{[]string{"-callers=a/b.F", "-callees=a/b.F"}, false}, {[]string{"-to=a/b.F"}, false},
+		{[]string{"-callers="}, false}, {[]string{"-callees=a/b.F", "-to="}, false},
+		{[]string{"-callers=a/b.F", "-symbol=a/b.F"}, false}, {[]string{"-symbol=a/b.F", "-to=a/b.F"}, false},
+		{[]string{"-callees=a/b.F", "-type=a/b.T", "-interface=a/b.I"}, false},
+		{[]string{"-path", "-callers=a/b.F", "a/b", "a/c"}, false}, {[]string{"-path", "-to=a/b.F", "a/b", "a/c"}, false},
+		{[]string{"-callers=a/b.F", "-components"}, false}, {[]string{"-callees=a/b.F", "-suggest"}, false},
+		{[]string{"-callees=a/b.F", "-model=m.yaml"}, false}, {[]string{"-callees=a/b.F", "operand"}, false},
+		{[]string{"-callers=../private-marker.X"}, false}, {[]string{"-callees=-overlay=x"}, false},
+		{[]string{"-callees=a/b.F", "-to=/a/b.F"}, false}, {[]string{"-callees=a/b.G[int]"}, false},
 		{[]string{"-symbol=../private-marker.X"}, false}, {[]string{"-symbol=a/b.F", "operand"}, false},
 	} {
 		opts, err := parseInspect(tc.args)
@@ -92,6 +103,40 @@ func TestSemanticReport(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCallsReport(t *testing.T) {
+	name := "F\"\n\x01"
+	d := code.InspectionDeclaration{Package: code.InspectionIdentity{Path: "example.com/m", Variant: "production"}, Kind: "func", Name: name}
+	ref := code.InspectionReference{Package: d.Package, Site: code.InspectionSite{File: "p.go", Line: 2, Column: 6}, Use: "call", From: code.InspectionFrom{Kind: "package"}}
+	hidden := ref
+	hidden.Use = "dynamic-call"
+	call, unresolved := code.InspectionCall{InspectionReference: ref, Callee: &d}, code.InspectionCall{InspectionReference: hidden}
+	r := code.CallInspection{Version: "1", Query: "callees", Scope: code.InspectionScope{Module: "example.com/m"}, Gaps: []string{"site"}, Results: []code.InspectionCallResult{
+		{Declaration: d, Calls: []code.InspectionCall{call}, Unresolved: []code.InspectionCall{unresolved}},
+		{Declaration: d, To: &d, Found: new(false), Calls: []code.InspectionCall{}, Unresolved: []code.InspectionCall{}},
+	}}
+	const (
+		pkg  = `{"path":"example.com/m","variant":"production","forTest":null}`
+		site = `{"file":"p.go","line":2,"column":6}`
+		from = `{"kind":"package","receiver":null,"name":null,"line":null,"column":null}`
+		decl = `{"package":` + pkg + `,"kind":"func","receiver":null,"name":"F\"\n\u0001","site":null}`
+	)
+	record := func(use, callee string) string {
+		return `{"package":` + pkg + `,"site":` + site + `,"use":"` + use + `","from":` + from + `,"callee":` + callee + `}`
+	}
+	checkSemanticRendering(t, func(w io.Writer) error { return renderCallInspection(w, r, true) },
+		`{"version":"1","query":"callees","scope":{"module":"example.com/m","goVersion":null,"goos":null,"goarch":null,"tags":null,"cgo":null,"tests":false},"gaps":["site"],"results":[`+
+			`{"declaration":`+decl+`,"to":null,"found":null,"calls":[`+record("call", decl)+`],"unresolved":[`+record("dynamic-call", "null")+`]},`+
+			`{"declaration":`+decl+`,"to":`+decl+`,"found":false,"calls":[],"unresolved":[]}]}`+"\n", true)
+	declaration := "declaration " + pkg + ` "func" null "F\"\n\u0001" null` + "\n"
+	checkSemanticRendering(t, func(w io.Writer) error { return renderCallInspection(w, r, false) },
+		"query \"callees\" version=\"1\"\nscope \"example.com/m\" go=null goos=null goarch=null tags=null cgo=null tests=false\ngaps [\"site\"]\n"+
+			declaration+
+			"  call "+pkg+" "+site+` "call" from=`+from+" callee="+decl+"\n"+
+			"  unresolved "+pkg+" "+site+` "dynamic-call" from=`+from+" callee=null\n"+
+			declaration+"  to "+decl+" found=false\n", false)
+	checkSemanticWrites(t, func(w io.Writer) error { return renderCallInspection(w, r, false) })
 }
 
 func TestSemanticWrites(t *testing.T) {
