@@ -3,6 +3,7 @@ package code
 import (
 	"context"
 	"errors"
+	"os"
 	"runtime"
 	"slices"
 	"testing"
@@ -40,6 +41,29 @@ func componentFixture(t *testing.T) string {
 		"c/c.go":       "package c\n",
 		"d/d.go":       "package d\n",
 		"testkit/t.go": "package testkit\nimport _ \"example.com/m/d\"\n",
+	})
+}
+
+// eachTarget runs check without and with GOOS and GOARCH, for any values that the caller gives them.
+// It gives check the exact target scope and gaps of componentFixture.
+func eachTarget(t *testing.T, check func(t *testing.T, scope InspectionScope, gaps []string)) {
+	t.Helper()
+	scope := InspectionScope{Module: "example.com/m", GoVersion: new(runtime.Version()), Tags: []string{}, Cgo: new(false)}
+	t.Run("target absent", func(t *testing.T) {
+		for _, key := range []string{"GOOS", "GOARCH"} {
+			// Setenv restores the value of the caller after the test.
+			t.Setenv(key, "")
+			if err := os.Unsetenv(key); err != nil {
+				t.Fatal(err)
+			}
+		}
+		check(t, scope, []string{"goarch", "goos"})
+	})
+	t.Run("target present", func(t *testing.T) {
+		t.Setenv("GOOS", "linux")
+		t.Setenv("GOARCH", "amd64")
+		scope.GOOS, scope.GOARCH = new("linux"), new("amd64")
+		check(t, scope, []string{})
 	})
 }
 
