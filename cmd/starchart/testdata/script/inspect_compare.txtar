@@ -139,7 +139,7 @@ starchart inspect: component dependency not found
 -- filtered.txt --
 starchart inspect: base report is incomplete: component filter
 -- version.txt --
-starchart inspect: base report is incompatible: not component report version 2
+starchart inspect: base report is incompatible: not component report version 3
 -- absent.txt --
 starchart inspect: cannot read base report
 -- malformed.txt --
@@ -151,20 +151,20 @@ starchart inspect: current report is incomplete: unknown goarch
 -- tags.txt --
 starchart inspect: base report is incompatible: different tags
 -- same.txt --
-query "component-comparison" version="1"
+query "component-comparison" version="2"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport []
 -- ownership.txt --
-query "component-comparison" version="1"
+query "component-comparison" version="2"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport []
 package reassigned "example.com/m/internal/shared" from="api" to="store"
-component "api" base={"incoming":0,"outgoing":1} current={"incoming":0,"outgoing":1} trend=null ownershipChanged=true incomingAdded=[] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=[]
-component "store" base={"incoming":1,"outgoing":0} current={"incoming":1,"outgoing":0} trend=null ownershipChanged=true incomingAdded=[] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=[]
+component "api" base={"incoming":0,"outgoing":1,"groups":2,"outgoingRatio":1} current={"incoming":0,"outgoing":1,"groups":2,"outgoingRatio":1} trend=null ownershipChanged=true incomingAdded=[] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=[] groupsAdded=[["example.com/m/internal/api"]] groupsRemoved=[["example.com/m/internal/api","example.com/m/internal/shared"]]
+component "store" base={"incoming":1,"outgoing":0,"groups":1,"outgoingRatio":0} current={"incoming":1,"outgoing":0,"groups":2,"outgoingRatio":0} trend=null ownershipChanged=true incomingAdded=[] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=[] groupsAdded=[["example.com/m/internal/shared"]] groupsRemoved=[]
 -- cycle-report.txt --
-query "component-comparison" version="1"
+query "component-comparison" version="2"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport []
@@ -177,8 +177,8 @@ returnPath found=true
 return "api" "store"
   import "example.com/m/internal/api" "example.com/m/internal/store"
     site "internal/api/api.go":5:4
-component "api" base={"incoming":0,"outgoing":1} current={"incoming":1,"outgoing":1} trend={"incoming":1,"outgoing":0} ownershipChanged=false incomingAdded=["store"] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=[]
-component "store" base={"incoming":1,"outgoing":0} current={"incoming":1,"outgoing":1} trend={"incoming":0,"outgoing":1} ownershipChanged=false incomingAdded=[] incomingRemoved=[] outgoingAdded=["api"] outgoingRemoved=[]
+component "api" base={"incoming":0,"outgoing":1,"groups":2,"outgoingRatio":1} current={"incoming":1,"outgoing":1,"groups":2,"outgoingRatio":0.5} trend={"incoming":1,"outgoing":0} ownershipChanged=false incomingAdded=["store"] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=[] groupsAdded=[] groupsRemoved=[]
+component "store" base={"incoming":1,"outgoing":0,"groups":1,"outgoingRatio":0} current={"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5} trend={"incoming":0,"outgoing":1} ownershipChanged=false incomingAdded=[] incomingRemoved=[] outgoingAdded=["api"] outgoingRemoved=[] groupsAdded=[] groupsRemoved=[]
 -- edge.txt --
 query "component-edge" version="1"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
@@ -192,4 +192,4 @@ return "api" "store"
   import "example.com/m/internal/api" "example.com/m/internal/store"
     site "internal/api/api.go":5:4
 -- cycle.json --
-{"query":"component-comparison","version":"1","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":[],"packages":{"added":[],"removed":[],"reassigned":[]},"imports":{"added":[{"from":"example.com/m/internal/store","to":"example.com/m/internal/api/types","sites":[{"file":"internal/store/store.go","line":3,"column":10}]}],"removed":[]},"edges":{"added":[{"edge":{"from":"store","to":"api","imports":[{"from":"example.com/m/internal/store","to":"example.com/m/internal/api/types","sites":[{"file":"internal/store/store.go","line":3,"column":10}]}]},"returnPath":[{"from":"api","to":"store","imports":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/store","sites":[{"file":"internal/api/api.go","line":5,"column":4}]}]}]}],"removed":[]},"components":[{"id":"api","base":{"incoming":0,"outgoing":1},"current":{"incoming":1,"outgoing":1},"trend":{"incoming":1,"outgoing":0},"ownershipChanged":false,"incoming":{"added":["store"],"removed":[]},"outgoing":{"added":[],"removed":[]}},{"id":"store","base":{"incoming":1,"outgoing":0},"current":{"incoming":1,"outgoing":1},"trend":{"incoming":0,"outgoing":1},"ownershipChanged":false,"incoming":{"added":[],"removed":[]},"outgoing":{"added":["api"],"removed":[]}}]}
+{"query":"component-comparison","version":"2","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":[],"packages":{"added":[],"removed":[],"reassigned":[]},"imports":{"added":[{"from":"example.com/m/internal/store","to":"example.com/m/internal/api/types","sites":[{"file":"internal/store/store.go","line":3,"column":10}]}],"removed":[]},"edges":{"added":[{"edge":{"from":"store","to":"api","imports":[{"from":"example.com/m/internal/store","to":"example.com/m/internal/api/types","sites":[{"file":"internal/store/store.go","line":3,"column":10}]}]},"returnPath":[{"from":"api","to":"store","imports":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/store","sites":[{"file":"internal/api/api.go","line":5,"column":4}]}]}]}],"removed":[]},"components":[{"id":"api","base":{"incoming":0,"outgoing":1,"groups":2,"outgoingRatio":1},"current":{"incoming":1,"outgoing":1,"groups":2,"outgoingRatio":0.5},"trend":{"incoming":1,"outgoing":0},"ownershipChanged":false,"incoming":{"added":["store"],"removed":[]},"outgoing":{"added":[],"removed":[]},"groups":{"added":[],"removed":[]}},{"id":"store","base":{"incoming":1,"outgoing":0,"groups":1,"outgoingRatio":0},"current":{"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5},"trend":{"incoming":0,"outgoing":1},"ownershipChanged":false,"incoming":{"added":[],"removed":[]},"outgoing":{"added":["api"],"removed":[]},"groups":{"added":[],"removed":[]}}]}

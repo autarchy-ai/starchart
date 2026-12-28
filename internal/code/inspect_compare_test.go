@@ -33,6 +33,8 @@ func testEdge(from, to string, imports ...ComponentImport) ComponentEdge {
 	return ComponentEdge{From: from, To: to, Imports: imports}
 }
 
+func noGroups() GroupChanges { return GroupChanges{Added: [][]string{}, Removed: [][]string{}} }
+
 func noNeighbors() NeighborChanges { return NeighborChanges{Added: []string{}, Removed: []string{}} }
 
 func TestCompareComponents(t *testing.T) {
@@ -42,7 +44,7 @@ func TestCompareComponents(t *testing.T) {
 	current := completeReport(owners, []string{"idle"}, "a>b", "b>c", "b>a", "a>b")
 	got := compareReports(t, base, current)
 	want := ComponentComparison{
-		Query: "component-comparison", Version: "1", Scope: current.Scope, Gaps: []string{}, TestSupport: current.TestSupport,
+		Query: "component-comparison", Version: "2", Scope: current.Scope, Gaps: []string{}, TestSupport: current.TestSupport,
 		Packages: PackageChanges{Added: []ComponentAssignment{}, Removed: []ComponentAssignment{}, Reassigned: []ComponentReassignment{}},
 		Imports:  ImportChanges{Added: []ComponentImport{testImport("b", "a", 3)}, Removed: []ComponentImport{testImport("a", "c", 3)}},
 		Edges: EdgeChanges{
@@ -56,15 +58,15 @@ func TestCompareComponents(t *testing.T) {
 		},
 		Components: []ComponentChange{
 			{
-				ID: "a", Base: &ComponentCount{0, 2}, Current: &ComponentCount{1, 1}, Trend: &ComponentCount{1, -1},
+				ID: "a", Base: &ComponentMeasures{0, 2, 1, new(1.0)}, Current: &ComponentMeasures{1, 1, 1, new(0.5)}, Trend: &ComponentCount{1, -1}, Groups: noGroups(),
 				Incoming: NeighborChanges{[]string{"b"}, []string{}}, Outgoing: NeighborChanges{[]string{}, []string{"c"}},
 			},
 			{
-				ID: "b", Base: &ComponentCount{1, 1}, Current: &ComponentCount{1, 2}, Trend: &ComponentCount{0, 1},
+				ID: "b", Base: &ComponentMeasures{1, 1, 1, new(0.5)}, Current: &ComponentMeasures{1, 2, 1, new(2.0 / 3)}, Trend: &ComponentCount{0, 1}, Groups: noGroups(),
 				Incoming: noNeighbors(), Outgoing: NeighborChanges{[]string{"a"}, []string{}},
 			},
 			{
-				ID: "c", Base: &ComponentCount{2, 0}, Current: &ComponentCount{1, 0}, Trend: &ComponentCount{-1, 0},
+				ID: "c", Base: &ComponentMeasures{2, 0, 1, new(0.0)}, Current: &ComponentMeasures{1, 0, 1, new(0.0)}, Trend: &ComponentCount{-1, 0}, Groups: noGroups(),
 				Incoming: NeighborChanges{[]string{}, []string{"a"}}, Outgoing: noNeighbors(),
 			},
 		},
@@ -101,6 +103,47 @@ func TestCompareOwnershipOnly(t *testing.T) {
 		edges = append(edges, e.Edge.From+">"+e.Edge.To)
 	}
 	wantDiff(t, "new edges", []string{"a>b", "b>d", "c>b"}, edges)
+	wantDiff(t, "groups", map[string]GroupChanges{
+		"a": {Added: [][]string{{testModule + "a", testModule + "a/x"}}, Removed: [][]string{{testModule + "a", testModule + "a/x", testModule + "shared"}}},
+		"b": {Added: [][]string{{testModule + "shared"}}, Removed: [][]string{}},
+		"c": noGroups(), "d": noGroups(),
+	}, groupChanges(got))
+}
+
+func groupChanges(r ComponentComparison) map[string]GroupChanges {
+	changes := map[string]GroupChanges{}
+	for _, row := range r.Components {
+		changes[row.ID] = row.Groups
+	}
+	return changes
+}
+
+func TestCompareGroups(t *testing.T) {
+	owners := map[string]string{"a": "a", "b": "a", "c": "a", "z": "z"}
+	a, b, c := testModule+"a", testModule+"b", testModule+"c"
+	report := func(imports ...string) ComponentInspection {
+		return completeReport(owners, nil, append(imports, "a>z")...)
+	}
+	// The import joins two groups and changes no neighbor.
+	got := compareReports(t, report("a>b"), report("a>b", "b>c"))
+	wantDiff(t, "joined groups", []ComponentChange{{
+		ID: "a", Base: &ComponentMeasures{0, 1, 2, new(1.0)}, Current: &ComponentMeasures{0, 1, 1, new(1.0)}, Trend: &ComponentCount{},
+		Incoming: noNeighbors(), Outgoing: noNeighbors(),
+		Groups: GroupChanges{Added: [][]string{{a, b, c}}, Removed: [][]string{{a, b}, {c}}},
+	}}, got.Components)
+	wantDiff(t, "import", []ComponentImport{testImport("b", "c", 2)}, got.Imports.Added)
+
+	// A different member changes the groups, but not their number.
+	got = compareReports(t, report("a>b"), report("b>c"))
+	wantDiff(t, "moved member", map[string]GroupChanges{
+		"a": {Added: [][]string{{a}, {b, c}}, Removed: [][]string{{a, b}, {c}}},
+	}, groupChanges(got))
+
+	// A reversed import changes the imports, but not the groups.
+	got = compareReports(t, report("a>b"), report("b>a"))
+	if len(got.Components) != 0 || len(got.Imports.Added) != 1 || len(got.Imports.Removed) != 1 {
+		t.Errorf("reversed import = %+v", got)
+	}
 }
 
 func TestCompareOwnershipAndImport(t *testing.T) {
@@ -126,16 +169,16 @@ func TestCompareComponentIDs(t *testing.T) {
 		Reassigned: []ComponentReassignment{{testModule + "b", "old", "new"}},
 	}, got.Packages)
 	wantDiff(t, "components", []ComponentChange{
-		{ID: "a", Base: &ComponentCount{0, 1}, Current: &ComponentCount{0, 1}, OwnershipChanged: true, Incoming: noNeighbors(), Outgoing: NeighborChanges{[]string{"new"}, []string{"old"}}},
-		{ID: "new", Current: &ComponentCount{1, 0}, OwnershipChanged: true, Incoming: NeighborChanges{[]string{"a"}, []string{}}, Outgoing: noNeighbors()},
-		{ID: "old", Base: &ComponentCount{1, 0}, OwnershipChanged: true, Incoming: NeighborChanges{[]string{}, []string{"a"}}, Outgoing: noNeighbors()},
+		{ID: "a", Base: &ComponentMeasures{0, 1, 2, new(1.0)}, Current: &ComponentMeasures{0, 1, 2, new(1.0)}, OwnershipChanged: true, Incoming: noNeighbors(), Outgoing: NeighborChanges{[]string{"new"}, []string{"old"}}, Groups: GroupChanges{[][]string{{testModule + "fresh"}}, [][]string{{testModule + "gone"}}}},
+		{ID: "new", Current: &ComponentMeasures{1, 0, 1, new(0.0)}, OwnershipChanged: true, Incoming: NeighborChanges{[]string{"a"}, []string{}}, Outgoing: noNeighbors(), Groups: GroupChanges{[][]string{{testModule + "b"}}, [][]string{}}},
+		{ID: "old", Base: &ComponentMeasures{1, 0, 1, new(0.0)}, OwnershipChanged: true, Incoming: NeighborChanges{[]string{}, []string{"a"}}, Outgoing: noNeighbors(), Groups: GroupChanges{[][]string{}, [][]string{{testModule + "b"}}}},
 	}, got.Components)
 
 	// Added and removed packages do not withhold a trend, but an absent component has none.
 	got = compareReports(t, completeReport(map[string]string{"a": "a"}, nil), completeReport(map[string]string{"a": "a", "b": "b"}, nil, "a>b"))
 	wantDiff(t, "added package", []ComponentChange{
-		{ID: "a", Base: &ComponentCount{}, Current: &ComponentCount{0, 1}, Trend: &ComponentCount{0, 1}, Incoming: noNeighbors(), Outgoing: NeighborChanges{[]string{"b"}, []string{}}},
-		{ID: "b", Current: &ComponentCount{1, 0}, Incoming: NeighborChanges{[]string{"a"}, []string{}}, Outgoing: noNeighbors()},
+		{ID: "a", Base: &ComponentMeasures{Groups: 1}, Current: &ComponentMeasures{0, 1, 1, new(1.0)}, Trend: &ComponentCount{0, 1}, Incoming: noNeighbors(), Outgoing: NeighborChanges{[]string{"b"}, []string{}}, Groups: noGroups()},
+		{ID: "b", Current: &ComponentMeasures{1, 0, 1, new(0.0)}, Incoming: NeighborChanges{[]string{"a"}, []string{}}, Outgoing: noNeighbors(), Groups: GroupChanges{[][]string{{testModule + "b"}}, [][]string{}}},
 	}, got.Components)
 }
 
@@ -171,15 +214,19 @@ func TestComponentReturnPath(t *testing.T) {
 func TestExplainComponentEdge(t *testing.T) {
 	dir, m := componentFixture(t), componentModel()
 	_, _, edges := wantComponents()
-	r, err := ExplainComponentEdge(t.Context(), dir, m, "a", "b")
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantDiff(t, "edge", ExplainedEdge{Edge: edges[0], ReturnPath: []ComponentEdge{edges[2]}}, ExplainedEdge{Edge: r.Edge, ReturnPath: r.ReturnPath})
-	wantDiff(t, "header", []string{"component-edge", "1"}, []string{r.Query, r.Version})
-	// Host settings leave gaps, and this query permits them.
-	wantDiff(t, "gaps", []string{"goarch", "goos"}, r.Gaps)
-	r, err = ExplainComponentEdge(t.Context(), dir, m, "a", "c")
+	eachTarget(t, func(t *testing.T, scope InspectionScope, gaps []string) {
+		t.Helper()
+		r, err := ExplainComponentEdge(t.Context(), dir, m, "a", "b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantDiff(t, "edge", ExplainedEdge{Edge: edges[0], ReturnPath: []ComponentEdge{edges[2]}}, ExplainedEdge{Edge: r.Edge, ReturnPath: r.ReturnPath})
+		wantDiff(t, "header", []string{"component-edge", "1"}, []string{r.Query, r.Version})
+		wantDiff(t, "scope", scope, r.Scope)
+		// Absent target settings leave gaps, and this query permits them.
+		wantDiff(t, "gaps", gaps, r.Gaps)
+	})
+	r, err := ExplainComponentEdge(t.Context(), dir, m, "a", "c")
 	if err != nil || r.ReturnPath == nil || len(r.ReturnPath) != 0 {
 		t.Errorf("edge without a cycle = %+v, %v", r, err)
 	}

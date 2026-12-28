@@ -86,7 +86,7 @@ func TestComparisonOutput(t *testing.T) {
 	}}
 	explained := code.ExplainedEdge{Edge: edge, ReturnPath: []code.ComponentEdge{edge}}
 	comparison := code.ComponentComparison{
-		Query: "component-comparison", Version: "1",
+		Query: "component-comparison", Version: "2",
 		Packages: code.PackageChanges{
 			Added:      []code.ComponentAssignment{{Package: "p", Component: "a"}},
 			Removed:    []code.ComponentAssignment{{Package: "q", Component: "a"}},
@@ -94,9 +94,13 @@ func TestComparisonOutput(t *testing.T) {
 		},
 		Imports:    code.ImportChanges{Added: edge.Imports, Removed: edge.Imports},
 		Edges:      code.EdgeChanges{Added: []code.ExplainedEdge{explained}, Removed: []code.ComponentEdge{edge}},
-		Components: []code.ComponentChange{{ID: "a", Base: &code.ComponentCount{Incoming: 1}}},
+		Components: []code.ComponentChange{{ID: "a", Base: &code.ComponentMeasures{Incoming: 1}, Groups: code.GroupChanges{Added: [][]string{{"a\"\n\x1b.go"}}, Removed: [][]string{{"a\"\n\x1b.go"}}}}},
 	}
 	explanation := code.ComponentExplanation{Query: "component-edge", Version: "1", Edge: edge, ReturnPath: explained.ReturnPath}
+	var text bytes.Buffer
+	if err := renderComparison(&text, comparison, false); err != nil || !strings.Contains(text.String(), ` groupsAdded=[["a\"\n\u001b.go"]] groupsRemoved=[["a\"\n\u001b.go"]]`) {
+		t.Errorf("groups = %q, %v", text.String(), err)
+	}
 	for name, render := range map[string]func(io.Writer, bool) error{
 		"comparison":  func(w io.Writer, format bool) error { return renderComparison(w, comparison, format) },
 		"explanation": func(w io.Writer, format bool) error { return renderExplanation(w, explanation, format) },

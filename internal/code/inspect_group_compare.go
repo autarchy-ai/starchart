@@ -195,33 +195,23 @@ func buildBoundaryCycle(ga *groupAnalysis, basis string, compEdges []ComponentEd
 	}, nil
 }
 
+// groupCyclicEdges gives the edges of each set of connected boundaries.
 func groupCyclicEdges(edges []ComponentEdge) [][]ComponentEdge {
-	adj := map[string][]string{}
+	nodes, pairs := map[string]bool{}, make([]componentPair, 0, len(edges))
 	for _, e := range edges {
-		adj[e.From] = append(adj[e.From], e.To)
-		adj[e.To] = append(adj[e.To], e.From)
+		nodes[e.From], nodes[e.To] = true, true
+		pairs = append(pairs, edgePair(e))
 	}
-	compOf := map[string]int{}
-	nextID := 0
-	for _, node := range slices.Sorted(maps.Keys(adj)) {
-		if _, seen := compOf[node]; seen {
-			continue
+	sets := connectedSets(sortedKeys(nodes), pairs)
+	setOf := make(map[string]int, len(nodes))
+	for i, set := range sets {
+		for _, node := range set {
+			setOf[node] = i
 		}
-		queue := []string{node}
-		compOf[node] = nextID
-		for i := 0; i < len(queue); i++ {
-			for _, nb := range adj[queue[i]] {
-				if _, seen := compOf[nb]; !seen {
-					compOf[nb] = nextID
-					queue = append(queue, nb)
-				}
-			}
-		}
-		nextID++
 	}
-	grouped := make([][]ComponentEdge, nextID)
+	grouped := make([][]ComponentEdge, len(sets))
 	for _, e := range edges {
-		id := compOf[e.From]
+		id := setOf[e.From]
 		grouped[id] = append(grouped[id], e)
 	}
 	return grouped

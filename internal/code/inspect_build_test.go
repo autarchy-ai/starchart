@@ -87,24 +87,27 @@ func buildSettings(ctx context.Context, t *testing.T, dir string, query inspecti
 func TestBuildSettings(t *testing.T) {
 	dir := componentFixture(t)
 	t.Setenv("GOFLAGS", "-tags=b,a")
-	s, err := buildSettings(t.Context(), t, dir, load)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if s.GoVersion == nil || *s.GoVersion != runtime.Version() || !cmp.Equal(s.Tags, []string{"a", "b"}) {
-		t.Errorf("settings = %+v", s)
-	}
+	eachTarget(t, func(t *testing.T, scope InspectionScope, gaps []string) {
+		t.Helper()
+		r, err := Inspect(t.Context(), dir, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scope.Tags = []string{"a", "b"}
+		wantDiff(t, "scope", scope, r.Scope)
+		wantDiff(t, "gaps", gaps, r.Gaps)
+	})
 
 	// Failed evidence leaves both settings unknown.
 	failed := func(*packages.Config, ...string) ([]*packages.Package, error) {
 		return nil, errors.New("private-marker")
 	}
-	if s, err = buildSettings(t.Context(), t, dir, failed); err != nil || s.GoVersion != nil || s.Tags != nil {
+	if s, err := buildSettings(t.Context(), t, dir, failed); err != nil || s.GoVersion != nil || s.Tags != nil {
 		t.Errorf("failed evidence = %+v, %v", s, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	canceled := func(*packages.Config, ...string) ([]*packages.Package, error) { cancel(); return nil, nil }
-	if _, err = buildSettings(ctx, t, dir, canceled); !errors.Is(err, context.Canceled) {
+	if _, err := buildSettings(ctx, t, dir, canceled); !errors.Is(err, context.Canceled) {
 		t.Errorf("canceled query = %v", err)
 	}
 }

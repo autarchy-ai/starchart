@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 
 	"github.com/autarchy-ai/starchart/internal/model"
 )
@@ -12,7 +13,7 @@ import (
 // ErrComponentEdge reports a selected dependency that the build does not have.
 var ErrComponentEdge = errors.New("component dependency not found")
 
-// ComponentComparison is the version 1 report of the changes between two component reports.
+// ComponentComparison is the version 2 report of the changes between two component reports.
 type ComponentComparison struct {
 	Query       string            `json:"query"`
 	Version     string            `json:"version"`
@@ -58,19 +59,28 @@ type ExplainedEdge struct {
 	ReturnPath []ComponentEdge `json:"returnPath"`
 }
 
-// ComponentChange compares one component. A nil count means an absent component.
-// A nil trend means that the counts do not permit a comparison.
+// ComponentChange compares one component. Nil measures mean an absent component.
+// A nil trend means that the neighbor counts do not permit a comparison.
 type ComponentChange struct {
-	ID               string          `json:"id"`
-	Base             *ComponentCount `json:"base"`
-	Current          *ComponentCount `json:"current"`
-	Trend            *ComponentCount `json:"trend"`
-	OwnershipChanged bool            `json:"ownershipChanged"`
-	Incoming         NeighborChanges `json:"incoming"`
-	Outgoing         NeighborChanges `json:"outgoing"`
+	ID               string             `json:"id"`
+	Base             *ComponentMeasures `json:"base"`
+	Current          *ComponentMeasures `json:"current"`
+	Trend            *ComponentCount    `json:"trend"`
+	OwnershipChanged bool               `json:"ownershipChanged"`
+	Incoming         NeighborChanges    `json:"incoming"`
+	Outgoing         NeighborChanges    `json:"outgoing"`
+	Groups           GroupChanges       `json:"groups"`
 }
 
-// ComponentCount has the number of neighbors, or its difference, in both directions.
+// ComponentMeasures has the measures of one component in one report.
+type ComponentMeasures struct {
+	Incoming      int      `json:"incoming"`
+	Outgoing      int      `json:"outgoing"`
+	Groups        int      `json:"groups"`
+	OutgoingRatio *float64 `json:"outgoingRatio"`
+}
+
+// ComponentCount has the difference of the number of neighbors in both directions.
 type ComponentCount struct {
 	Incoming int `json:"incoming"`
 	Outgoing int `json:"outgoing"`
@@ -80,6 +90,13 @@ type ComponentCount struct {
 type NeighborChanges struct {
 	Added   []string `json:"added"`
 	Removed []string `json:"removed"`
+}
+
+// GroupChanges lists the connected package groups that a component gained and lost.
+// A group with different packages is one removed group and one added group.
+type GroupChanges struct {
+	Added   [][]string `json:"added"`
+	Removed [][]string `json:"removed"`
 }
 
 // ComponentExplanation is the version 1 report of one component dependency.
@@ -144,7 +161,7 @@ func compareComponentReports(ctx context.Context, base, current ComponentInspect
 	}
 	baseImports, currentImports := componentImports(base), componentImports(current)
 	r := ComponentComparison{
-		Query: "component-comparison", Version: "1", Scope: current.Scope, Gaps: current.Gaps, TestSupport: current.TestSupport,
+		Query: "component-comparison", Version: "2", Scope: current.Scope, Gaps: current.Gaps, TestSupport: current.TestSupport,
 		Packages: comparePackages(base.Assignments, current.Assignments),
 		Imports: ImportChanges{
 			Added:   missing(currentImports, baseImports, importPair),
@@ -225,7 +242,7 @@ func packageOwners(assignments []ComponentAssignment) map[string]string {
 	return owners
 }
 
-// affectedOwners gives the components whose counts can change without a code change.
+// affectedOwners gives the components whose measures can change without a code change.
 func affectedOwners(reassigned []ComponentReassignment, reports ...ComponentInspection) map[string]bool {
 	affected, moved := map[string]bool{}, map[string]bool{}
 	for _, r := range reassigned {
@@ -254,7 +271,7 @@ func compareCouplings(base, current []ComponentCoupling, affected map[string]boo
 		if row.OwnershipChanged {
 			row.Trend = nil
 		}
-		if row.Trend == nil || row.Incoming.changed() || row.Outgoing.changed() {
+		if row.Trend == nil || row.Incoming.changed() || row.Outgoing.changed() || row.Groups.changed() {
 			rows = append(rows, row)
 		}
 	}
@@ -274,19 +291,32 @@ func compareCoupling(base, current *ComponentCoupling) ComponentChange {
 	var row ComponentChange
 	if base != nil {
 		before = *base
-		row.Base = &ComponentCount{before.Incoming, before.Outgoing}
+		row.Base = before.measures()
 	}
 	if current != nil {
 		after = *current
-		row.Current = &ComponentCount{after.Incoming, after.Outgoing}
+		row.Current = after.measures()
 	}
 	if base != nil && current != nil {
 		row.Trend = &ComponentCount{after.Incoming - before.Incoming, after.Outgoing - before.Outgoing}
 	}
 	row.Incoming = compareNeighbors(before.IncomingFrom, after.IncomingFrom)
 	row.Outgoing = compareNeighbors(before.OutgoingTo, after.OutgoingTo)
+	row.Groups = compareGroups(before.Groups, after.Groups)
 	return row
 }
+
+func (c *ComponentCoupling) measures() *ComponentMeasures {
+	return &ComponentMeasures{Incoming: c.Incoming, Outgoing: c.Outgoing, Groups: len(c.Groups), OutgoingRatio: c.OutgoingRatio}
+}
+
+// compareGroups compares the members of the groups. No package path contains a newline.
+func compareGroups(base, current [][]string) GroupChanges {
+	members := func(group []string) string { return strings.Join(group, "\n") }
+	return GroupChanges{Added: missing(current, base, members), Removed: missing(base, current, members)}
+}
+
+func (g GroupChanges) changed() bool { return len(g.Added)+len(g.Removed) > 0 }
 
 func compareNeighbors(base, current []string) NeighborChanges {
 	id := func(s string) string { return s }

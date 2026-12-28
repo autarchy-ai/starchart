@@ -5,6 +5,8 @@ The model describes one Go module. The default model is `architecture/model.yaml
 The `version` field selects the JSON schema that defines the format: [version 1](../schema/model.schema.json) or [version 2](../schema/model-v2.schema.json).
 
 Version 2 has all the version 1 fields and two more prohibitions for rules.
+It also has more [source selectors, exceptions and permitted packages](#rule-sources) for rules.
+
 It can also declare the builds that have [declared Go interfaces](#exported-apis).
 It also accepts more [Go paths and symbols](#go-paths-and-symbols) and the layer directory `.` for the package at the module root.
 
@@ -26,7 +28,7 @@ For steps to create a model, see the [task guide](check-module.md#set-up-the-mod
 | `components` | Package owners. Each has an `id`, a `description`, a list of `containers`, and a list of `packages`. The optional `depends_on` and `modules` lists permit dependencies on other components and external modules. |
 | `test_modules` | External modules that test files can import. |
 | `test_support` | Optional list of test support package patterns. Examples include shared fakes and conformance suites. |
-| `rules` | Rules for imports, symbols, import paths, and methods. Each rule has an `id`, a `description`, a `scope`, and a `fix` message. The `scope` selects `layers` and has a `test_files` flag. Each rule has one or more [prohibitions](#prohibitions). The optional `except_components` list excludes components from the rule. |
+| `rules` | Rules for imports, symbols, import paths, and methods. Each rule has an `id`, a `description`, a `scope`, and a `fix` message. The `scope` selects the [sources](#rule-sources) and has a `test_files` flag. Each rule has one or more [prohibitions](#prohibitions). The optional `except_components` list excludes components from the rule. |
 | `api_configurations` | Optional list of Go builds, only in version 2. Each has an `id`, a `goos`, a `goarch`, and an optional `tags` list. See [Exported APIs](#exported-apis). |
 
 ## Prohibitions
@@ -61,6 +63,72 @@ The package can be in this module, in a dependency or in the standard library.
 
 The `receiver` is the name of the type, without a pointer star or type arguments.
 The `method` is an exported name.
+
+### Rule sources
+
+A `scope` selects packages with one or more lists. Version 1 has only `layers`, and that list is mandatory.
+In version 2, one of the three lists is sufficient.
+
+| Field | Version | Packages |
+| --- | --- | --- |
+| `scope.layers` | 1 and 2 | Packages of these layers. |
+| `scope.components` | 2 | Packages of these components. |
+| `scope.packages` | 2 | Packages of the module that match these patterns. |
+| `except_components` | 1 and 2 | The rule does not apply to these components. |
+| `except_packages` | 2 | The rule does not apply to packages that match these patterns. |
+| `except_test_components` | 2 | The rule does not apply to the test files and test support packages of these components. |
+
+The checker combines the lists as follows:
+
+- **Any:** a package must match only one entry of a list.
+- **All:** a package must match each list that the scope contains.
+- **Exclusion:** one matching exception excludes the package from the rule.
+
+For example, this scope selects the packages of the `service` layer below `example.org/m/service/orders`.
+
+```yaml
+scope:
+  layers: [service]
+  packages: [example.org/m/service/orders/...]
+  test_files: true
+```
+
+An external test package has the path of the package under test.
+A package without a layer gives a `layer` finding, and no rule applies to it.
+
+### Permitted packages
+
+In version 2, `permit_packages` lists patterns that `forbid_imports` and `forbid_reachable` of the same rule do not include.
+A forbidden path cannot go through a permitted package, unless that package is the source.
+
+```yaml
+- id: storage-boundary
+  description: The order and billing services use only the public storage API.
+  scope:
+    components: [orders, billing]
+    test_files: false
+  forbid_imports: [example.org/m/storage/...]
+  forbid_reachable: [example.org/m/storage/...]
+  permit_packages: [example.org/m/storage/api]
+  forbid_methods:
+    - package: example.org/m/storage/api
+      receiver: Client
+      method: Purge
+  fix: Use a permitted operation of the public storage API.
+```
+
+A permission has no effect on `uses`, `depends_on`, `external`, `forbid_symbols`, `forbid_methods` or a different rule.
+
+A rule permits each symbol and method that it does not name.
+A public function can return a type of a private package. To prohibit a method of that type, name it in `forbid_methods`.
+
+### Several rules
+
+The checker applies each rule independently, and the code must obey all rules that apply to it.
+Each broken rule gives its own finding with its ID, its evidence and its fix.
+The order of the rules has no effect.
+
+An exception or a permission changes only its own rule.
 
 ## Matching
 
@@ -101,10 +169,19 @@ It checks the rules below when the model meets the schema.
 - A component in an isolated layer cannot depend on another component in the same layer.
 - If a component depends on a component in a different layer, its layer must list that layer in `uses`.
 - A forbidden symbol must name a builtin function or use `importpath.Name` with an exported `Name`.
-- A `forbid_reachable` pattern must name paths in the module. Only a final `/...` can contain `...`.
+- The patterns of `forbid_reachable`, `scope.packages` and `except_packages` must name paths in the module. Only a final `/...` can contain `...`.
+- A `permit_packages` pattern must have a valid Go path. Only a final `/...` can contain `...`.
+- A permission cannot include all of a prohibited pattern of its rule.
+- A permission must have an effect. It must have a package in common with `forbid_imports`, or name a path in the module when the rule has `forbid_reachable`.
+- A rule with `except_test_components` must have `test_files: true`.
+- In version 2, each scope entry must have a package in common with the other lists of the scope.
+- In version 2, a rule cannot exclude all packages of a scope entry. Its exceptions can cause this condition. With `test_files: false`, an entry that contains only test support packages also causes it.
 - A forbidden method must have a valid import path without `...`, a Go type name and an exported method name.
 
 ## Code checks
+
+The model checks compare patterns and do not read the code.
+Thus a valid pattern in a rule can match no package, and this condition gives no finding.
 
 A model finding stops the check before the checker loads packages.
 A design record finding does not. The checker reports record and code findings together.
@@ -122,7 +199,7 @@ The checker loads the module's packages and test files with `golang.org/x/tools/
 - Test files can import packages of other components without a component dependency, also in an isolated layer. The layer check still applies.
 - Only test files and test support packages can import test support packages.
 - Each `depends_on` entry and each `external` entry must have a [use in the code](#unused-dependencies).
-- A rule applies to the layers in its `scope` unless `except_components` excludes the component. For test files and test support packages, `test_files` must also be `true`.
+- A rule applies to the [sources](#rule-sources) that its `scope` selects and its exceptions do not exclude. For test files and test support packages, `test_files` must also be `true`.
 
 Import and symbol findings use file paths relative to the module root and physical line numbers.
 Go `//line` directives do not change these locations.
@@ -332,7 +409,7 @@ With `-base-model` and `-base-designs`, the checker reports a structural change 
 A new slug for an existing design number is not a new record.
 
 The structural comparison ignores formatting, the order of lists, names, descriptions, technologies, reasons, and fix messages.
-It includes the model version and the ID, scope, exceptions and prohibitions of each rule.
+It includes the model version and the ID, scope, exceptions, permitted packages and prohibitions of each rule.
 It also includes each API configuration, but not the interface files.
 
 An omitted optional list is the same as an empty list.
@@ -416,7 +493,7 @@ It does not combine files from other targets as the ordinary checker does.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-tests` | `false` | Include separate test variants. |
-| `-json` | `false` | Write compact JSON. Path reports, ownership reports, component reports, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
+| `-json` | `false` | Write compact JSON. Component reports have version `"3"`. Path reports, ownership reports, component comparisons, component trials, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
 | `-symbol` | Empty | Select a declaration and its uses in this module. With `-impact`, propose a change to one exported function, method or type. |
 | `-callers` | Empty | Show the direct calls that lead to a [function or method](#call-queries). |
 | `-callees` | Empty | Show the direct calls that start at a function or method. |
@@ -424,7 +501,7 @@ It does not combine files from other targets as the ordinary checker does.
 | `-type` | Empty | Select the type for an interface check. Requires `-interface`. |
 | `-interface` | Empty | Select the interface for `-type`. |
 | `-path` | `false` | Show one shortest directed import path with a source site for each step. Requires two selectors. |
-| `-components` | `false` | Count the direct component dependencies of the production build. |
+| `-components` | `false` | Count the direct component dependencies of the production build. Show the outgoing ratio and the connected package groups of each component. |
 | `-component` | Empty | Show one component and its edges. Requires `-components` and a component ID from the model. |
 | `-base` | Empty | Show the changes since the component report in this file. Requires `-components`. With `-impact`, read the base snapshot from this file. |
 | `-edge` | Empty | Show one component dependency and its return path. Requires `-components` and `FROM:TO`. With a trial, select the cycle. |
@@ -952,6 +1029,23 @@ Repeated imports do not change a count.
 
 An isolated component, or a component without packages in this build, has two zero counts.
 
+The outgoing ratio is the outgoing count divided by the sum of the two counts.
+The value is from `0` to `1`. It is `null` if the sum is zero.
+
+The groups are the connected packages of one component.
+An import between two packages of the component puts them in the same group.
+
+A package without such an import is a group with one package.
+A component without packages in this build has no groups.
+
+| Measure | Effect of direction | Limit |
+| --- | --- | --- |
+| Counts | Each direction has its own count. | A count does not show the number of imports. |
+| Outgoing ratio | A neighbor in both directions adds one to each count. A reversed edge changes the ratio. | One neighbor and ten neighbors can give the same ratio. Read it with the counts. |
+| Groups | A reversed import keeps the groups. | A connection through a different component or a test support package does not join packages. |
+
+The ratio and the groups do not show a common purpose or give a quality grade.
+
 `-component` selects one component after the calculation.
 The report keeps its row, each edge with that component at either end, and all assignments.
 
@@ -960,15 +1054,18 @@ Empty collections are arrays.
 
 | Report element | Fields |
 | --- | --- |
-| Report | `query` (`"components"`), `version` (`"2"`), `scope`, `gaps`, `testSupport`, `component`, `assignments`, `components`, `edges`, `internal`. |
+| Report | `query` (`"components"`), `version` (`"3"`), `scope`, `gaps`, `testSupport`, `component`, `assignments`, `components`, `edges`, `internal`. |
 | Assignment | `package`, `component`. |
-| Component | `id`, `incoming`, `outgoing`, `incomingFrom`, `outgoingTo`. |
+| Component | `id`, `incoming`, `outgoing`, `outgoingRatio`, `incomingFrom`, `outgoingTo`, `groups`. |
 | Edge, internal item | `from`, `to`, `imports`. |
 | Package import | `from`, `to`, `sites`. |
 | Site | `file`, `line`, `column`. |
 
 `internal` gives the imports between packages of one component.
-These imports do not change a count, and text omits them.
+These imports do not change a count or the ratio. They are the edges of the groups.
+
+`groups` is a list of groups. Each group is a list of package paths.
+Packages are in path order, and groups are in the order of their first packages.
 
 `scope` and `gaps` have the same meaning as in the [inventory](#inspection).
 
@@ -994,7 +1091,7 @@ The [load, cancellation and write errors](#import-path-reports) also apply.
 If the model breaks a rule, the command prints the same findings as `starchart`.
 
 The report shows package names, file names and ownership, so control access to it.
-The [inspection design](../architecture/inspection.md#component-report-version-2) defines the complete contract.
+The [inspection design](../architecture/inspection.md#component-report-version-3) defines the complete contract.
 
 ### Component comparison
 
@@ -1010,13 +1107,15 @@ JSON fields are mandatory and have the order below.
 
 | Report element | Fields |
 | --- | --- |
-| Report | `query` (`"component-comparison"`), `version` (`"1"`), `scope`, `gaps`, `testSupport`, `packages`, `imports`, `edges`, `components`. |
+| Report | `query` (`"component-comparison"`), `version` (`"2"`), `scope`, `gaps`, `testSupport`, `packages`, `imports`, `edges`, `components`. |
 | Packages | `added`, `removed` with `package` and `component`. `reassigned` with `package`, `from` and `to`. |
 | Imports | `added`, `removed` with package imports. |
 | Edges | `added` with `edge` and `returnPath`. `removed` with edges. |
-| Component | `id`, `base`, `current`, `trend`, `ownershipChanged`, `incoming`, `outgoing`. |
-| Base, current, trend | `incoming`, `outgoing`. |
+| Component | `id`, `base`, `current`, `trend`, `ownershipChanged`, `incoming`, `outgoing`, `groups`. |
+| Base, current | `incoming`, `outgoing`, `groups` with the number of groups, `outgoingRatio`. |
+| Trend | `incoming`, `outgoing`. |
 | Incoming, outgoing | `added`, `removed` with component IDs. |
+| Groups | `added`, `removed` with groups. |
 
 `imports` compares package pairs without their owners.
 A moved import line, or one more import of the same package, is not a change.
@@ -1025,9 +1124,13 @@ A moved import line, or one more import of the same package, is not a change.
 Between equal paths, the first sequence of component IDs applies.
 An empty list means that the edge closes no cycle.
 
-`components` has only components with a changed neighbor, an ownership change or an absent side.
-`trend` is the difference of the counts.
-It is `null` if a component is absent from one report, or if a changed package owner affects its counts.
+`components` has only components with a changed neighbor, a changed group, an ownership change or an absent side.
+A group with different packages is one removed group and one added group.
+
+`trend` is the difference of the neighbor counts. The ratio and the groups have no trend.
+It is `null` if a component is absent from one report, or if a changed package owner affects its measures.
+
+If owners and imports change together, the report does not assign a changed group to one of the two causes.
 
 `-edge FROM:TO` gives the report `component-edge` with version `"1"`.
 Its fields are `query`, `version`, `scope`, `gaps`, `testSupport`, `edge` and `returnPath`.
@@ -1039,7 +1142,7 @@ Each of these conditions gives status `1` and no report, in addition to the cond
 | Base file that the command cannot read or does not permit | `cannot read base report` |
 | Base file larger than 8 MiB | `base report exceeds 8 MiB` |
 | Changed, damaged or inconsistent base report | `base report is malformed; write it again with starchart inspect -components -json` |
-| Other report or version | `base report is incompatible: not component report version 2` |
+| Other report or version | `base report is incompatible: not component report version 3` |
 | Base report with a filter | `base report is incomplete: component filter` |
 | Unknown setting in the base report | `base report is incomplete: unknown` and the field name |
 | Unknown setting in the current build | `current report is incomplete: unknown` and the field name |
@@ -1067,7 +1170,7 @@ It must have the `version`, `module` and `test_support` of the current model.
 
 It must give each production package a component. This rule excludes test support packages.
 
-The JSON report has the fields of a [component comparison](#component-comparison), with the `query` value `"component-trial"` and version `"1"`.
+The JSON report has the fields of a [component comparison](#component-comparison), with the `query` value `"component-trial"` and version `"2"`.
 `base` is the first view and `current` is the second view.
 These fields follow in the order below.
 
@@ -1095,8 +1198,10 @@ Both lists include the fields that only an unevaluated check uses.
 An added permission or a removed restriction makes the policy wider.
 A removed permission or an added restriction makes it narrower.
 
-When only one model has a rule, `restrictions` also gives its `rules.except_components` entries.
-These entries name the components that the rule does not restrict.
+When only one model has a rule, `restrictions` also gives its exceptions and its permitted packages.
+These entries name the parts that the rule does not restrict.
+
+If only one of the two models has a list in the scope of a rule, the other model gives the value `*` for that list.
 
 The [trial design](../architecture/component-trial.md#permissions-and-restrictions) gives the fields of each list.
 

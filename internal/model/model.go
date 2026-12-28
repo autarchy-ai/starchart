@@ -113,7 +113,8 @@ type Component struct {
 }
 
 // A Rule forbids imports, symbols, import paths and methods in a scope of the
-// code. Only version 2 has the import path and method prohibitions.
+// code. Version 1 has only the import and symbol prohibitions, the layers of
+// the scope and the excepted components.
 type Rule struct {
 	ID          string `yaml:"id"`
 	Description string `yaml:"description"`
@@ -129,10 +130,19 @@ type Rule struct {
 	// ForbidMethods are the methods that no file in scope can use in the
 	// active build.
 	ForbidMethods []Method `yaml:"forbid_methods"`
+	// PermitPackages are the import patterns that ForbidImports and
+	// ForbidReachable of this rule do not include. A forbidden path cannot go
+	// through them.
+	PermitPackages []string `yaml:"permit_packages"`
 	// Fix states how to correct a finding of the rule.
 	Fix string `yaml:"fix"`
 	// ExceptComponents are the components that the rule does not apply to.
 	ExceptComponents []string `yaml:"except_components"`
+	// ExceptPackages are the package patterns that the rule does not apply to.
+	ExceptPackages []string `yaml:"except_packages"`
+	// ExceptTestComponents are the components whose test files and test
+	// support packages the rule does not apply to.
+	ExceptTestComponents []string `yaml:"except_test_components"`
 }
 
 // A Method identifies one exported method by the named type that declares it.
@@ -148,10 +158,15 @@ type Method struct {
 // String returns the method as "importpath.Receiver.Name".
 func (m Method) String() string { return m.Package + "." + m.Receiver + "." + m.Name }
 
-// A Scope selects the code that a rule applies to.
+// A Scope selects the code that a rule applies to. A package must match one
+// entry of each list that is not empty.
 type Scope struct {
 	// Layers are the layers whose packages the rule applies to.
 	Layers []string `yaml:"layers"`
+	// Components are the components whose packages the rule applies to.
+	Components []string `yaml:"components"`
+	// Packages are the package patterns that the rule applies to.
+	Packages []string `yaml:"packages"`
 	// TestFiles makes the rule apply to test files and test support packages.
 	TestFiles bool `yaml:"test_files"`
 }

@@ -92,7 +92,7 @@ func TestTrialRemainingPair(t *testing.T) {
 	r := runTrial(t, trialBuild("p/client>p/store", "p/client>p/store", "p/jobs>p/store", "p/store>p/types"), apiAndStore(), omit("client", "store"))
 	client := ComponentImport{From: testModule + "p/client", To: testModule + "p/store", Sites: componentSites("p/client.go", [2]int{1, 8}, [2]int{2, 8})}
 	jobs, back := testImport("p/jobs", "p/store", 3), testEdge("store", "api", testImport("p/store", "p/types", 4))
-	wantDiff(t, "header", []string{"component-trial", "1"}, []string{r.Query, r.Version})
+	wantDiff(t, "header", []string{"component-trial", "2"}, []string{r.Query, r.Version})
 	wantDiff(t, "assumption", TrialAssumption{Omitted: &client}, r.Assumption)
 	wantDiff(t, "imports", ImportChanges{Added: []ComponentImport{}, Removed: []ComponentImport{client}}, r.Imports)
 	wantDiff(t, "edges", EdgeChanges{Added: []ExplainedEdge{}, Removed: []ComponentEdge{}}, r.Edges)
@@ -222,6 +222,39 @@ func TestTrialRuleChange(t *testing.T) {
 	wantDiff(t, "new exception", PolicyChanges{Added: []PolicyEntry{{"rules.except_components", "no-store", "api"}}, Removed: []PolicyEntry{}}, r.Permissions)
 }
 
+// TestTrialRuleSelectors checks that a new selector list shows as a narrower
+// restriction, and that a list in one model only has the value "*" in the other.
+func TestTrialRuleSelectors(t *testing.T) {
+	narrow := ruleModel()
+	narrow.Rules[0].Scope = model.Scope{Components: []string{"api"}, Packages: []string{testModule + "p/..."}, TestFiles: true}
+	want := PolicyChanges{
+		Added: []PolicyEntry{
+			{"rules.scope.components", "no-store", "api"}, {"rules.scope.layers", "no-store", "*"}, {"rules.scope.packages", "no-store", testModule + "p/..."},
+		},
+		Removed: []PolicyEntry{
+			{"rules.scope.components", "no-store", "*"}, {"rules.scope.layers", "no-store", "core"}, {"rules.scope.packages", "no-store", "*"},
+		},
+	}
+	wantDiff(t, "selectors", want, policyChanges(restrictions(ruleModel(), narrow), restrictions(narrow, ruleModel())))
+	wantDiff(t, "reverse", PolicyChanges{Added: want.Removed, Removed: want.Added}, policyChanges(restrictions(narrow, ruleModel()), restrictions(ruleModel(), narrow)))
+	other := apiAndStore()
+	for _, e := range restrictions(narrow, other) {
+		if e.Value == "*" {
+			t.Errorf("a rule in one model has the entry %+v", e)
+		}
+	}
+	excepted := narrow.Rules[0]
+	excepted.ExceptPackages, excepted.ExceptTestComponents, excepted.PermitPackages = []string{"x"}, []string{"api"}, []string{"ok"}
+	narrow.Rules = []model.Rule{excepted}
+	fields := map[string]bool{}
+	for _, e := range restrictions(narrow, other) {
+		fields[e.Field] = true
+	}
+	if !fields["rules.except_packages"] || !fields["rules.except_test_components"] || !fields["rules.permit_packages"] || len(permissions(narrow, other)) != len(permissions(other, other)) {
+		t.Errorf("a rule in one model has the restrictions %v, want its exceptions there and not in the permissions", fields)
+	}
+}
+
 func TestTrialPolicyFields(t *testing.T) {
 	m := &model.Model{
 		Layers:      []model.Layer{{ID: "l", Directory: "d", Uses: []string{"u2", "u1"}, External: []model.External{{Path: "e", Reason: "Text."}}, Isolated: true}},
@@ -229,6 +262,7 @@ func TestTrialPolicyFields(t *testing.T) {
 		TestModules: []string{"tm"},
 		Rules: []model.Rule{{
 			ID: "r", Description: "Text.", Scope: model.Scope{Layers: []string{"l"}, TestFiles: true}, ExceptComponents: []string{"c"},
+			ExceptPackages: []string{"x"}, ExceptTestComponents: []string{"t"}, PermitPackages: []string{"ok"},
 			ForbidImports: []string{"i"}, ForbidSymbols: []string{"s"}, ForbidReachable: []string{"a"},
 			ForbidMethods: []model.Method{{Package: "p", Receiver: "R", Name: "M"}},
 		}},
@@ -236,7 +270,8 @@ func TestTrialPolicyFields(t *testing.T) {
 	wantDiff(t, "permissions", []PolicyEntry{
 		{"components.depends_on", "c", "o"}, {"components.modules", "c", "mod"},
 		{"layers.directory", "l", "d"}, {"layers.external", "l", "e"}, {"layers.uses", "l", "u1"}, {"layers.uses", "l", "u2"},
-		{"rules.except_components", "r", "c"}, {"test_modules", "", "tm"},
+		{"rules.except_components", "r", "c"}, {"rules.except_packages", "r", "x"}, {"rules.except_test_components", "r", "t"},
+		{"rules.permit_packages", "r", "ok"}, {"test_modules", "", "tm"},
 	}, permissions(m, m))
 	wantDiff(t, "restrictions", []PolicyEntry{
 		{"layers.isolated", "l", "true"}, {"rules.forbid_imports", "r", "i"}, {"rules.forbid_methods", "r", "p.R.M"},
@@ -254,8 +289,12 @@ func TestTrialInternalAndSupportPairs(t *testing.T) {
 	build := trialBuild("p/client>p/types", "p/client>p/kit")
 	r := runTrial(t, build, apiAndStore(), Trial{OmitFrom: testModule + "p/client", OmitTo: testModule + "p/types"})
 	wantDiff(t, "internal import", []ComponentImport{testImport("p/client", "p/types", 1)}, r.Imports.Removed)
+	client, types := testModule+"p/client", testModule+"p/types"
+	wantDiff(t, "split group", map[string]GroupChanges{
+		"api": {Added: [][]string{{client}, {types}}, Removed: [][]string{{client, types}}},
+	}, groupChanges(r.ComponentComparison))
 	r = runTrial(t, build, apiAndStore(), Trial{OmitFrom: testModule + "p/client", OmitTo: testModule + "p/kit"})
-	if len(r.Imports.Removed) != 0 || len(r.Findings.Removed) != 1 || r.Findings.Removed[0].Rule != finding.TestSupport {
+	if len(r.Components) != 0 || len(r.Imports.Removed) != 0 || len(r.Findings.Removed) != 1 || r.Findings.Removed[0].Rule != finding.TestSupport {
 		t.Errorf("test support import = %+v, %+v", r.Imports, r.Findings)
 	}
 }

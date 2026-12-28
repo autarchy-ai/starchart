@@ -31,6 +31,7 @@
 // The inspect command reports packages and direct imports of one Go build.
 // The -components query reads the architecture model. It counts the direct
 // neighbors of each component in the production build and gives the import sites.
+// It also gives the outgoing ratio and the connected package groups of each component.
 // Use -component with a component ID to show one component and its edges.
 // Use -base with a component report to show the changes since that report. Use
 // -edge to show one component dependency and its shortest return path. Use -omit

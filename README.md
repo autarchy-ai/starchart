@@ -74,8 +74,10 @@ See [Try a change before an edit](docs/check-module.md#try-a-change-before-an-ed
 To find the packages, tests and declaration uses that a change can affect, write a snapshot of each revision and use `starchart inspect -impact`.
 See [Trace a package change](docs/check-module.md#trace-a-package-change).
 
-The path report, the component report, the snapshot and the impact report use JSON version `"2"`.
+The component report uses JSON version `"3"`.
+The path report, the ownership report, the component comparison, the component trial, the snapshot and the impact report use JSON version `"2"`.
 All other inspection JSON uses version `"1"`.
+
 All reports include explicit gaps for unknown data.
 
 To supply import evidence to a system check, [make a Go import report](docs/check-system.md#make-a-go-import-report).

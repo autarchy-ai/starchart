@@ -6,7 +6,7 @@ The [model](model.yaml) gives the component boundaries.
 
 [Semantic evidence](semantic-evidence.md) specifies the declaration, type and call queries that use the same build.
 
-The [component report](#component-report-version-2) uses the inventory for the measurements in [decision 0013](../docs/decisions/0013-structural-metrics.md).
+The [component report](#component-report-version-3) uses the inventory for the measurements in [decision 0013](../docs/decisions/0013-structural-metrics.md).
 [Component comparison](component-comparison.md) specifies the base report and the edge query.
 
 [Component trial](component-trial.md) specifies the trial of an import removal or a second model.
@@ -43,6 +43,7 @@ With no query, show packages and direct imports.
   -interface selector  Select the interface for -type.
   -path                Show one shortest import path and its source sites.
   -components          Show incoming and outgoing component dependencies for the production build.
+                       Show the outgoing ratio and the connected package groups of each component.
   -component ID        With -components, show one component and its incoming and outgoing edges.
   -base FILE           With -components, show the changes since the component report in FILE.
                        With -impact, read the base snapshot from FILE.
@@ -65,6 +66,7 @@ With no query, show packages and direct imports.
   -bind JSON           With -report, give the revision of one selected module. Repeat for each module.
   -api ID              Print the actual Go interfaces for one API configuration of the model.
 Use -components without -tests or another query. It reads architecture/model.yaml.
+The ratio and the groups do not show a common purpose or give a quality grade.
 Use only one of -component, -base and -edge.
 Use only one of -omit and -model, without -component or -base. A trial changes no file.
 Give the package with the import first in -omit. Use two package paths of this module.
@@ -1002,7 +1004,7 @@ All string comparisons use ascending UTF-8 byte order.
 Each import stays with its source variant, file, site and target module.
 No observation gives a permission or a test exception.
 
-## Component report version 2
+## Component report version 3
 
 ### Selection and model input
 
@@ -1056,12 +1058,20 @@ A dependency without a declaration still contributes to the measurement.
 6. For each owner pair in `edges`, add the target ID to the source outgoing list.
    Add the source ID to the target incoming list.
    Each count is the length of its list.
-7. Apply the exact ID selection after all checks and counts.
+7. For each component, divide the outgoing count by the sum of the two counts.
+   A zero sum gives a null ratio.
+8. Join the two packages of each pair in `internal`, without regard to its direction.
+   Each set of connected packages is one group of its component.
+   A package without such a pair is a group with one package.
+9. Apply the exact ID selection after all checks and counts.
    Keep the selected row and each `edges` or `internal` item with that ID at either end.
    Keep all assignments, test support patterns, scope fields and inventory gaps.
 
 The package index avoids a pattern search for each import.
 Go maps and sorted slices suffice for the groups.
+
+The search for connected packages is the search that also joins the edges of a [boundary cycle](#cycles).
+Its time increases with the number of packages and pairs.
 
 Storage increases with the number of components, packages, pairs and sites.
 No component matrix or second build is necessary.
@@ -1077,12 +1087,12 @@ Empty result lists are `[]`.
 Only an absent filter gives a null `component` at the report level.
 
 ```text
-Report     = {query: "components", version: "2", scope: Scope, gaps: [string],
+Report     = {query: "components", version: "3", scope: Scope, gaps: [string],
               testSupport: [string], component: string?, assignments: [Assignment],
               components: [Component], edges: [Edge], internal: [Edge]}
 Assignment = {package: string, component: string}
-Component  = {id: string, incoming: integer, outgoing: integer,
-              incomingFrom: [string], outgoingTo: [string]}
+Component  = {id: string, incoming: integer, outgoing: integer, outgoingRatio: number?,
+              incomingFrom: [string], outgoingTo: [string], groups: [[string]]}
 Edge       = {from: string, to: string, imports: [Pair]}
 Pair       = {from: string, to: string, sites: [Site]}
 Site       = {file: string, line: integer, column: integer}
@@ -1090,18 +1100,30 @@ Site       = {file: string, line: integer, column: integer}
 
 `testSupport` gives the model patterns.
 `tests` is false.
-An isolated component has two zero counts and two empty lists.
+An isolated component has two zero counts, two empty neighbor lists and a null ratio.
+
+`outgoingRatio` is the nearest 64-bit floating-point value, from 0 to 1.
+A null value means that the ratio is undefined.
+A neighbor in both directions occurs in both counts, so it adds two to the denominator.
+
+`groups` gives the package paths of each group. Each package of the component occurs in one group.
+A component without packages in this build has an empty list.
+
+Both packages of an `internal` pair are in the same group, so `internal` gives the edges and sites of each group.
 
 Edge endpoints are component IDs.
 Pair endpoints are package paths.
 Both use the import direction.
 
 An `internal` item has the same component at both ends.
-It gives the imports between packages of that component and adds nothing to the counts.
+It gives the imports between packages of that component and adds nothing to the neighbor counts.
 Comparison needs these imports to separate a new import from an ownership change.
 
-Text omits `internal`.
+Version 2 had no `outgoingRatio` and no `groups`, and its text omitted `internal`.
 Version 1 had no `internal` list and no evidence for the two build settings.
+
+The report has no size limit. `groups` adds each package path one more time.
+The [base report](component-comparison.md#read) of a comparison keeps its limit of 8 MiB.
 
 Both formats use ascending UTF-8 byte order for strings and numeric order for integers.
 
@@ -1109,21 +1131,29 @@ Sort patterns and neighbor IDs by value, assignments by package and components b
 Sort edges and package pairs by `from`, then `to`.
 Sort sites by file, line and column with `compareSemanticSite`.
 
+Sort the packages of a group by path and the groups of a component by their first package.
+No two groups have the same first package, because each package is in one group.
+
 ```text
-query "components" version="2"
+query "components" version="3"
 scope <module> go=<goVersion> goos=<goos> goarch=<goarch> tags=<tags> cgo=<cgo> tests=false
 gaps <gaps>
 testSupport <testSupport>
 componentFilter <component>
 assignment <package> <component>
-component <id> incoming=<incoming> outgoing=<outgoing> incomingFrom=<incomingFrom> outgoingTo=<outgoingTo>
+component <id> incoming=<incoming> outgoing=<outgoing> outgoingRatio=<outgoingRatio> incomingFrom=<incomingFrom> outgoingTo=<outgoingTo>
+group <id> <packages>
 edge <from> <to>
+  import <from> <to>
+    site <file>:<line>:<column>
+internal <from> <to>
   import <from> <to>
     site <file>:<line>:<column>
 ```
 
 The first five lines always occur.
 Each item in the remaining lists adds one line at the level shown.
+The `group` lines of a component follow its `component` line.
 
 The command uses `renderSemanticHeader` and `inspectionLine` for text.
 Each variable field is a compact JSON value.
@@ -1197,7 +1227,8 @@ flowchart LR
 | Arguments select other files | The report has one fixed model path. Only a [trial](component-trial.md#data-flow-and-protection) reads a second model, below the module root. | A path outside the module root is a usage error |
 | A model gives false ownership | Full validation and module equality | Overlap, foreign modules and missing owners stop output |
 | A filter hides incomplete evidence | All assignments and imports precede selection | An unknown import outside the selection stops output |
-| Repeated sites change counts | One edge per ordered owner pair | Duplicate sites leave both counts unchanged |
+| Repeated sites change a measure | One edge per ordered owner pair and one pair per two packages | Duplicate sites leave the counts, the ratio and the groups unchanged |
+| Test code joins separate groups | Test files and test support packages give no pair | A test support package that imports two groups leaves them separate |
 | Names add terminal lines | JSON fields and safe findings | Quotes and newlines preserve the output layout |
 | Interrupted work gives false results | Context checks and checked writes | Cancellation and short writes give status 1 |
 
