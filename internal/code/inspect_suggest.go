@@ -9,7 +9,7 @@ import (
 	"github.com/autarchy-ai/starchart/internal/model"
 )
 
-// OwnershipInspection is the version 1 ownership report of one active Go build.
+// OwnershipInspection is the version 2 ownership report of one active Go build.
 type OwnershipInspection struct {
 	Query         string                `json:"query"`
 	Version       string                `json:"version"`
@@ -20,6 +20,10 @@ type OwnershipInspection struct {
 	OwnershipGaps []OwnershipGap        `json:"ownershipGaps"`
 	Candidates    []OwnershipCandidate  `json:"candidates"`
 	Unresolved    []UnresolvedPackage   `json:"unresolved"`
+	Groups        []PackageGroup        `json:"groups"`
+	Connections   []ComponentEdge       `json:"connections"`
+	Differences   []BoundaryDifference  `json:"differences"`
+	Cycles        []BoundaryCycle       `json:"cycles"`
 	Packages      []InspectionPackage   `json:"packages"`
 }
 
@@ -95,9 +99,12 @@ func suggestOwners(ctx context.Context, inventory Inspection, m *model.Model) (O
 		owned:  ownedPackages(inventory.Packages),
 		groups: make(map[string]*OwnershipCandidate),
 		report: OwnershipInspection{
-			Query: "suggest", Version: "1", Scope: inventory.Scope, Gaps: inventory.Gaps, Model: m != nil,
+			Query: "suggest", Version: "2", Scope: inventory.Scope, Gaps: inventory.Gaps, Model: m != nil,
 			Assignments: []OwnershipAssignment{}, OwnershipGaps: []OwnershipGap{},
-			Candidates: []OwnershipCandidate{}, Unresolved: []UnresolvedPackage{}, Packages: inventory.Packages,
+			Candidates: []OwnershipCandidate{}, Unresolved: []UnresolvedPackage{},
+			Groups: []PackageGroup{}, Connections: []ComponentEdge{},
+			Differences: []BoundaryDifference{}, Cycles: []BoundaryCycle{},
+			Packages: inventory.Packages,
 		},
 	}
 	for _, pkg := range s.owned {
@@ -112,6 +119,14 @@ func suggestOwners(ctx context.Context, inventory Inspection, m *model.Model) (O
 		s.report.Candidates = append(s.report.Candidates, *group)
 	}
 	slices.SortFunc(s.report.Candidates, func(a, b OwnershipCandidate) int { return cmp.Compare(a.Directory, b.Directory) })
+	groups, connections, differences, cycles, err := buildImportGroups(ctx, inventory, m)
+	if err != nil {
+		return OwnershipInspection{}, err
+	}
+	s.report.Groups = groups
+	s.report.Connections = connections
+	s.report.Differences = differences
+	s.report.Cycles = cycles
 	return s.report, nil
 }
 
@@ -173,11 +188,16 @@ func (s *ownerSuggester) add(pkg string) error {
 
 // newLayer applies the directory rule to a package outside all declared layers.
 func (s *ownerSuggester) newLayer(rel string) OwnershipCandidate {
+	return directoryCandidate(s.mod, rel, s.owned)
+}
+
+// directoryCandidate applies the directory rule using the given sorted package list.
+func directoryCandidate(mod, rel string, owned []string) OwnershipCandidate {
 	first, rest, _ := strings.Cut(rel, "/")
 	if first != "cmd" && first != "internal" {
 		return OwnershipCandidate{Directory: first, Reason: "first-directory"}
 	}
-	if _, parent := slices.BinarySearch(s.owned, s.mod+"/"+first); parent {
+	if _, parent := slices.BinarySearch(owned, mod+"/"+first); parent {
 		return OwnershipCandidate{Directory: first, Reason: "parent-package"}
 	}
 	second, _, _ := strings.Cut(rest, "/")
@@ -205,15 +225,19 @@ func (s *ownerSuggester) suggest(pkg string, candidate OwnershipCandidate) error
 }
 
 func (s *ownerSuggester) conflict(pkg string, candidate OwnershipCandidate) (string, error) {
+	return candidateConflict(s.model, pkg, candidate)
+}
+
+func candidateConflict(m *model.Model, pkg string, candidate OwnershipCandidate) (string, error) {
 	if valid, err := model.ValidLayerDirectory(candidate.Directory); err != nil || !valid {
 		return "invalid-directory", err
 	}
-	if s.model != nil && candidate.Layer == nil && slices.ContainsFunc(s.model.Layers, func(l model.Layer) bool { return model.Within(l.Directory, candidate.Directory) }) {
+	if m != nil && candidate.Layer == nil && slices.ContainsFunc(m.Layers, func(l model.Layer) bool { return model.Within(l.Directory, candidate.Directory) }) {
 		return "layer-overlap", nil
 	}
 	version := 1
-	if s.model != nil {
-		version = s.model.Version
+	if m != nil {
+		version = m.Version
 	}
 	if valid, err := model.ValidComponentPackage(version, pkg); err != nil || !valid {
 		return "invalid-package", err

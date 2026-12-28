@@ -82,5 +82,78 @@ func renderOwnershipInspection(w io.Writer, r code.OwnershipInspection, jsonOutp
 			return err
 		}
 	}
+	if err := renderOwnershipGroups(w, r); err != nil {
+		return err
+	}
 	return renderInspectionPackages(w, r.Packages)
+}
+
+func renderOwnershipGroups(w io.Writer, r code.OwnershipInspection) error {
+	for _, g := range r.Groups {
+		if err := renderPackageGroup(w, g); err != nil {
+			return err
+		}
+	}
+	for _, e := range r.Connections {
+		if err := renderComponentEdge(w, "connection", e); err != nil {
+			return err
+		}
+	}
+	for _, d := range r.Differences {
+		if err := renderBoundaryDifference(w, d); err != nil {
+			return err
+		}
+	}
+	for _, c := range r.Cycles {
+		if err := renderBoundaryCycle(w, c); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renderPackageGroup(w io.Writer, g code.PackageGroup) error {
+	if err := inspectionLine(w, "group %s owners=%s usedBy=%s uses=%s limits=%s\n", g.ID, g.Owners, g.UsedBy, g.Uses, g.Limits); err != nil {
+		return err
+	}
+	for _, m := range g.Packages {
+		if err := inspectionLine(w, "  member %s %s %s %s\n", m.Path, m.Directory, m.Component, m.Reason); err != nil {
+			return err
+		}
+	}
+	for _, imp := range g.Imports {
+		if err := renderComponentImport(w, "  import", imp); err != nil {
+			return err
+		}
+	}
+	for _, alt := range g.Alternatives {
+		if err := inspectionLine(w, "  alternative join=%s cycle=%s limits=%s\n", alt.Join, alt.Cycle, alt.Limits); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renderBoundaryDifference(w io.Writer, d code.BoundaryDifference) error {
+	if err := inspectionLine(w, "difference %s %s %s %s\n", d.Basis, d.Kind, d.ID, d.Parts); err != nil {
+		return err
+	}
+	for _, imp := range d.Imports {
+		if err := renderComponentImport(w, "  import", imp); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renderBoundaryCycle(w io.Writer, c code.BoundaryCycle) error {
+	if err := inspectionLine(w, "cycle %s join=%s joinLimits=%s divide=%s\n", c.Basis, c.Join, c.JoinLimits, c.Divide); err != nil {
+		return err
+	}
+	for _, e := range c.Connections {
+		if err := renderComponentEdge(w, "cycle-connection", e); err != nil {
+			return err
+		}
+	}
+	return nil
 }

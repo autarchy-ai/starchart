@@ -46,7 +46,7 @@ With no query, show packages and direct imports.
   -edge FROM:TO        With -components, show one dependency and its shortest return path.
                        With -omit or -model, show this cycle before and after the trial.
   -omit PATH:PATH      With -components, try the build without one package import.
-  -suggest             Show candidate layers and component owners.
+  -suggest             Show candidate layers, component owners and package groups from imports.
   -model path          With -suggest, compare the packages with a local model.
                        With -snapshot, add the package owners of a local model.
                        With -components, try this model on the same build.
@@ -580,7 +580,7 @@ to <path> <variant> <forTest> <kind> found=<found>
   step <path> <variant> <forTest> <kind> at <file>:<line>:<column>
 ```
 
-## Ownership report version 1
+## Ownership report version 2
 
 [Decision 0012](../docs/decisions/0012-architecture-discovery.md) gives the purpose of `-suggest`.
 The [Go module layout guide](https://go.dev/doc/modules/layout) gives examples of command and internal directories.
@@ -601,7 +601,7 @@ With a model, it compares `m.Module` with `modulePath(dir)` before the Go load.
 It also checks the module in the result of `Inspect` before it groups packages.
 
 The inventory supplies all source evidence.
-The query needs no second source load, directory scan or import graph.
+The query needs no second source load and no directory scan.
 
 The following additional errors give status 1 and no report.
 
@@ -614,7 +614,7 @@ A module declaration error keeps the root diagnostic.
 The command checks arguments before the model and the model before the build.
 The common cancellation, load, inventory and output errors apply.
 
-### Package groups
+### Directory candidates
 
 Use only the packages of the active module.
 A nested module or workspace peer can supply import evidence only.
@@ -682,7 +682,7 @@ The schema package checks the two values with the compiled model subschemas.
 The model package supplies these checks to the code package.
 This dependency keeps the schema in one place.
 
-The code package needs only a set of keys and groups by directory.
+The directory candidates need only a set of keys and groups by directory.
 The checker and the query use the same owner lookup.
 
 | Packages relative to the module | Result without a model |
@@ -700,20 +700,157 @@ A declared layer always takes precedence.
 Unobserved declarations stay in the model and can prevent overlap.
 They add no packages to the inventory.
 
+### Import groups
+
+The import groups use the production imports between packages of the module.
+The directories and the declared owners do not change the groups.
+
+A test variant supplies no import to a group.
+The groups are thus the same with and without `-tests`.
+A package without a production variant is in no group.
+
+With a model, omit each test support package and its imports, as in the [component report](#measurement).
+
+Give each package one reason. Apply the first applicable row.
+
+| Package | Group | Reason |
+| --- | --- | --- |
+| Root package | New group | `root-package` |
+| Package with the name `main` | New group | `main-package` |
+| No importer | New group | `no-importer` |
+| Importers in two or more groups | New group | `several-importer-groups` |
+| All importers in the group of a root or `main` package | New group | `program-importer` |
+| All importers in one other group | That group | `one-importer-group` |
+
+The first package of a new group is its head. The path of the head is the ID of the group.
+
+A `main` package assembles the program, and the root package cannot belong to a layer.
+Neither package thus takes other packages into its group.
+
+An import from a different group always enters at the head, and the head reaches each package of its group.
+Thus a cycle between groups needs a cycle between packages, which Go prohibits.
+Each connection between groups therefore has one direction.
+
+The rule has no threshold, no score and no random choice.
+One visit to each package finds its group from the groups of its importers.
+A cycle in the inventory stops the report with `incomplete package inventory`.
+
+An `unknown` import kind or a main-module import without a source site also stops the report, because the target or site is necessary.
+
+### Connections and alternatives
+
+`componentMeasurement` groups the import sites of the [component report](#measurement).
+The query gives it the group of each package instead of the component.
+
+It returns the imports within each group and the connections between groups, with all source sites.
+A connection from group A to group B shows that A uses B. This is the observed layer direction.
+
+A head with the reason `several-importer-groups` or `program-importer` can also join a group that imports it.
+The report gives one alternative for each such group.
+A head with a declared component has no alternative, because its owner stays the same.
+
+An alternative can cause a cycle if the joined group also reaches the head through a different group.
+`cycle` gives the group IDs of one shortest path of this type, or an empty list.
+`searchInspectionPaths` finds this path without the direct connection.
+
+`limits` gives the [model limits](#limits-of-the-model) that apply to the combined packages of the two groups.
+
+### Comparison
+
+The report compares the groups with two other sets of boundaries.
+The `directory` basis for groups, differences, cycles and limits uses production packages only, so `-tests` does not change them.
+
+| `basis` | Boundary of a package |
+| --- | --- |
+| `directory` | The directory of its declared layer, or the directory rule on production packages. The root package has `.`. |
+| `component` | The declared component. Packages without an owner are not in this comparison. |
+
+Each difference has one `kind`.
+
+| `kind` | Condition | `id` | `parts` |
+| --- | --- | --- | --- |
+| `group-spans` | One group has packages in two or more boundaries | Group | Boundaries |
+| `boundary-splits` | One boundary has packages of two or more groups | Boundary | Groups |
+
+`imports` gives the evidence: each import between two parts in the item `id`, with its sites.
+An empty list shows that no direct import connects the parts.
+The reason of each package then explains its group.
+
+### Cycles
+
+Directories and components can have cycles, because one boundary can contain unrelated packages.
+For the `directory` basis, use the boundaries of the comparison.
+For the `component` basis, each package without an owner needs a proposed boundary.
+
+| Declared components in its group | Boundary of a package without an owner |
+| --- | --- |
+| None, or two or more | Its group |
+| One | That component |
+
+The root package has the boundary `.` in the two bases.
+
+`explainEdges` finds the connections that have a return path.
+Connected results make one cycle item. The report gives two alternatives for each item.
+
+- `join` lists the boundaries that can become one boundary. `joinLimits` gives the [model limits](#limits-of-the-model) that apply to all packages in those boundaries.
+- `divide` lists the groups of the packages in these connections. These groups have no cycle.
+
+A removed import can also break the cycle. `connections` gives the sites.
+
+### Limits of the model
+
+A component must be in one layer, a layer has one directory, and the model permits no cycles.
+`limits` lists each condition that prevents a direct declaration of the group as one component.
+
+| Limit | Condition |
+| --- | --- |
+| `no-common-layer` | No single valid, non-overlapping layer can contain all packages of the group |
+| `isolated-layer` | The group connects to another group in the same declared isolated layer |
+| `several-components` | The packages have two or more declared components |
+| `root-package`, `invalid-directory`, `layer-overlap`, `invalid-package` | A package of the group fails the production candidate check with this reason |
+
+An item in `cycles` is also a proposal that the model cannot express.
+An empty `limits` list gives no permission.
+
+### Declared owners
+
+`assignments` and the directory candidates keep their version 1 rules.
+A group shows the declared component of each package and never changes it.
+
+For packages without an owner, `owners` gives the possible component:
+
+- With no owner, the group is a candidate for a new component.
+- With one owner, these packages are candidates for that component.
+- With two or more owners, the maintainer selects one of them or a new component.
+
 ### Report fields
 
-The command gives status 0 for a complete report, including empty groups and unresolved packages.
+The command gives status 0 for a complete report, including empty lists and unresolved packages.
 JSON uses the following field order.
 
 ```text
-Report = {query: "suggest", version: "1", scope: Scope, gaps: [string], model: bool,
+Report = {query: "suggest", version: "2", scope: Scope, gaps: [string], model: bool,
           assignments: [Assignment], ownershipGaps: [Gap], candidates: [Candidate],
-          unresolved: [Item], packages: [Package]}
+          unresolved: [Item], groups: [Group], connections: [Edge],
+          differences: [Difference], cycles: [Cycle], packages: [Package]}
 Assignment = {path: string, layer: string, component: string}
 Gap = {path: string, layer: string?, reason: string}
 Candidate = {directory: string, layer: string?, packages: [string], reason: string}
 Item = {path: string, directory: string?, reason: string}
+Group = {id: string, packages: [Member], owners: [string], usedBy: [string], uses: [string],
+         imports: [Pair], limits: [string], alternatives: [Alternative]}
+Member = {path: string, directory: string, component: string?, reason: string}
+Alternative = {join: string, cycle: [string], limits: [string]}
+Difference = {basis: string, kind: string, id: string, parts: [string], imports: [Pair]}
+Cycle = {basis: string, join: [string], joinLimits: [string], divide: [string], connections: [Edge]}
 ```
+
+`Edge` and `Pair` are the types of the [component report](#output).
+In `connections`, the endpoints of an `Edge` are group IDs. In a cycle, they are boundaries.
+
+In a group, `imports` gives the internal connections. `usedBy` and `uses` select its external connections.
+
+Version 1 had no `groups`, `connections`, `differences` or `cycles`.
 
 All fields are mandatory.
 A question mark permits null.
@@ -724,14 +861,14 @@ Without a model, `assignments` and `ownershipGaps` are empty.
 The `scope`, `gaps` and final `packages` fields retain the full version 1 inventory.
 
 Only inventory gaps go in `gaps`.
-A candidate gives one `components[].packages` list.
+A directory candidate gives one `components[].packages` list.
 Only a null layer calls for a new `layers[].directory`.
 
 Text starts with these lines in order.
 Each list gives one line per entry.
 
 ```text
-query "suggest" version="1"
+query "suggest" version="2"
 scope <module> go=<goVersion> goos=<goos> goarch=<goarch> tags=<tags> cgo=<cgo> tests=<tests>
 gaps <gaps>
 model <model>
@@ -739,13 +876,36 @@ assignment <path> <layer> <component>
 ownership-gap <path> <layer> <reason>
 candidate <directory> <layer> <packages> <reason>
 unresolved <path> <directory> <reason>
+group <id> owners=<owners> usedBy=<usedBy> uses=<uses> limits=<limits>
+  member <path> <directory> <component> <reason>
+  import <from> <to>
+    site <file>:<line>:<column>
+  alternative join=<join> cycle=<cycle> limits=<limits>
+connection <from> <to>
+  import <from> <to>
+    site <file>:<line>:<column>
+difference <basis> <kind> <id> <parts>
+  import <from> <to>
+    site <file>:<line>:<column>
+cycle <basis> join=<join> joinLimits=<joinLimits> divide=<divide>
+cycle-connection <from> <to>
+  import <from> <to>
+    site <file>:<line>:<column>
 ```
+
+The `cycle-connection` lines follow their `cycle` line.
+Text contains each value of the JSON report.
 
 The version 1 package, file and import lines follow the last group of lines.
 Both formats use the inventory encoding, line endings and order for evidence.
 
 Sort candidates by directory and their package lists by full path.
 Sort assignments, ownership gaps and unresolved items separately by full path.
+
+Sort groups by ID, members by path and alternatives by `join`.
+Sort differences by `basis`, `kind` and `id`, and cycles by `basis` and `join`.
+Sort each list of strings by value, except `cycle`, which follows the path.
+
 All string comparisons use ascending UTF-8 byte order.
 
 Each import stays with its source variant, file, site and target module.
@@ -1008,10 +1168,13 @@ flowchart LR
         Facts[(Inventory in memory)]
         Model[Model validation]
         Owners[Ownership query in internal/code]
+        Groups[Import groups in internal/code]
         CLI -->|Explicit local file| Model
         Model -->|Validated model or error| CLI
         CLI -->|Optional model and context| Owners
         Facts -->|Packages and build evidence| Owners
+        Owners -->|Production imports, directories and owners| Groups
+        Groups -->|Groups, connections, differences and cycles| Owners
         Owners -->|Ownership report or error category| CLI
         Edges[(Source import graph in memory)]
         Search[Package path search]
@@ -1059,7 +1222,10 @@ The command gives no isolation from those actions.
 | --- | --- | --- |
 | A model path can select a foreign file | Root file system and regular file check | A traversal or link fails. A local file succeeds. |
 | A false declaration can replace an owner | Schema, semantic and module checks before grouping | Invalid and foreign models fail. A valid subtree keeps its owner. |
-| Import evidence can appear to give permission | Separate candidate and inventory fields | The ordinary check rejects an import after adoption without grants. |
+| Import evidence can appear to give permission | Separate candidate, connection and inventory fields | The ordinary check rejects an import after adoption without grants. |
+| Import evidence can replace a declared owner | A group shows owners but does not assign them | A group with two owners leaves both assignments unchanged |
+| A test import can change a group | Only production variants supply imports to groups | A test import between two groups leaves the groups unchanged |
+| Incomplete evidence can give a false group | An unknown import kind or a failed load stops the report | Each case gives status 1 and no report |
 | Caller arguments can disclose data in errors | Fixed diagnostics exclude arguments and raw errors | Invalid options and load errors with marker text leave no marker on either stream |
 | Selectors can change a Go query | Only the search receives the identities | A flag or pattern in a selector gives status 2 |
 | A shared path can connect different test copies | Each source import supplies its target object | A test copy cannot use an import from a different copy |

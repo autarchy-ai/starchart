@@ -106,17 +106,23 @@ starchart inspect -suggest -model architecture/model.yaml -tests -json
 2. Keep the existing assignments.
 3. Examine each ownership gap and unresolved package.
    A root package cannot belong to a layer.
-4. Select the groups that agree with the intended architecture.
-   For a new layer, use the candidate directory.
+4. Compare the directory candidates with the import `groups` and `connections`.
+   Each group lists its packages, reasons, internal imports, external connections, `limits` and `alternatives`.
+   Test imports do not change the import groups.
+5. Read `differences` to see where import groups span directories or owners, or where one directory or owner splits across groups.
+   Read `alternatives` for shared packages and `cycles` for directory or component cycles.
+   Check `limits` for proposals that the model cannot express directly, such as `no-common-layer` or `isolated-layer`.
+6. Select the boundaries that agree with the intended architecture.
+   For a new layer, use a valid layer directory.
    For an existing layer, keep its directory.
-5. Use the exact package paths for each new component.
+7. Use the exact package paths for each new component.
    Use the [tutorial](tutorial.md#create-the-module) for IDs, descriptions, system context and containers.
-6. Check each import at its source site.
+8. Check each import at its source site.
    Decide which layer uses, external entries with reasons, component dependencies and module permissions are necessary.
    Check test exceptions separately.
-7. Follow the [design record procedure](#reserve-a-design-number) for a structural change.
-8. [Run the ordinary check](#run-the-check).
-   It can find additional files on other targets.
+9. Follow the [design record procedure](#reserve-a-design-number) for a structural change.
+10. [Run the ordinary check](#run-the-check).
+    It can find additional files on other targets.
 
 Inspection writes no model and gives no permissions.
 
