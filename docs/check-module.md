@@ -48,6 +48,10 @@ starchart inspect -tests -json
 
 Go selects files with the current workspace, target, build flags and cgo settings.
 
+The installed command uses the Go toolchain that the module selects, also with an older `go` command.
+If Starchart reports that this toolchain is not available, run `go list ./...` in the module directory to see the cause.
+Then install the toolchain, or permit the `go` command to select and download it.
+
 Both commands reject source overlays in the effective `GOFLAGS`, including settings saved with `go env -w` and defaults of the Go installation.
 Inspection also rejects conflicting active module declarations for the same physical root.
 Inspection and ordinary checks reject source links that resolve outside the module.

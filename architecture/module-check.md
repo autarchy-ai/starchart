@@ -74,6 +74,8 @@ The Go command resolves dependencies from `go.mod`, `go.sum`, an active `go.work
 Settings such as `GOPROXY`, `GOSUMDB`, `GOTOOLCHAIN`, `GOWORK` and `GOFLAGS` control this work.
 The checker keeps these settings, but it rejects a source overlay in `GOFLAGS`.
 
+If the Go command cannot get the [toolchain that the module selects](inspection.md#toolchain-selection), the check stops with a fixed message.
+
 For the ordinary load, `GOPACKAGESDRIVER` or a `gopackagesdriver` program in `PATH` can replace the Go command.
 
 The caller must trust that program. Set `GOPACKAGESDRIVER=off` to prevent its use.

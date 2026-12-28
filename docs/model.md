@@ -147,6 +147,13 @@ If all files of a package are excluded, the checker still checks the other packa
 It reports the excluded files as `unread-path` findings.
 Syntax, type and import errors still stop the load.
 
+The `go` command selects a toolchain from `GOTOOLCHAIN`, `go.mod` or `go.work`.
+If that toolchain is not available, the check stops with status `1` and this message:
+
+```text
+starchart: the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause
+```
+
 ### Unused dependencies
 
 An `unused-dependency` finding names the component or the layer, and the entry that the code does not use.
@@ -806,6 +813,7 @@ A failed diagnostic or help write gives status `1`.
 | --- | --- |
 | Invalid arguments | `invalid arguments` |
 | Root or module declaration error | `check go.mod in the current directory` |
+| Selected Go toolchain not available | `the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause` |
 | Go load or package error | `check the Go build and its dependencies` |
 | Missing or conflicting evidence | `incomplete package inventory` |
 | Missing or ineligible source | `source package not in module inventory` |

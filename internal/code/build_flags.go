@@ -11,7 +11,10 @@ import (
 	"golang.org/x/tools/go/packages"
 )
 
-const goFlags = "GOFLAGS"
+const (
+	goFlags = "GOFLAGS"
+	goRoot  = "GOROOT"
+)
 
 // checkBuildFlags rejects source views that the package loader cannot reproduce.
 // It inspects the GOFLAGS that the go command uses in the directory.
@@ -66,6 +69,61 @@ func goInstallation(config *packages.Config, query inspectionLoader) (string, er
 		return "", errors.New("cannot find the Go installation")
 	}
 	return filepath.Join(roots[0].Dir, "..", ".."), nil
+}
+
+// ErrToolchain reports that the go command cannot get the toolchain that the module selects.
+// It does not show the output of the go command, because that can contain paths and environment values.
+var ErrToolchain = errors.New(`the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause`)
+
+// toolchainFailure reports whether the go command failed to select a toolchain.
+// The go command gives no error code, so only its messages identify this failure.
+func toolchainFailure(err error) bool {
+	message := err.Error()
+	return slices.ContainsFunc([]string{
+		"go: download go", `go: cannot find "go`, "go: golang.org/toolchain@", "go: invalid toolchain: ", "go: invalid GOTOOLCHAIN ", " (running go ",
+	}, func(text string) bool { return strings.Contains(message, text) })
+}
+
+// selectGo makes the package loader start the go command that the module in dir selects.
+// The loader asks for the language version with modules off. An older go command then gives
+// its own version, not the version of the selected toolchain. See https://go.dev/issue/68495.
+//
+// The loader has no option for the go command, so selectGo changes PATH of the process.
+// The selected command obeys GOROOT, but an older command replaces it. Thus selectGo sets a
+// GOROOT of the caller to the standard library that the go command uses before this change.
+//
+// The go command does not save GOROOT, but a user can add it to the settings file. No query can
+// then find the selected command, so selectGo changes nothing.
+func selectGo(ctx context.Context, dir string) error {
+	env := os.Environ()
+	root, _ := envLookup(env, goRoot)
+	if caller, _, err := callerGoSetting(env, goRoot); err != nil || caller != root {
+		return err
+	}
+	command, err := goInstallation(&packages.Config{Context: ctx, Dir: dir, Env: append(slices.Clone(env), goRoot+"=")}, load)
+	if err != nil {
+		return err
+	}
+	if root != "" {
+		library, err := goInstallation(&packages.Config{Context: ctx, Dir: dir, Env: env}, load)
+		if err != nil {
+			return err
+		}
+		if err := os.Setenv(goRoot, library); err != nil {
+			return errors.New("cannot select the Go installation")
+		}
+	}
+	path, bin := os.Getenv("PATH"), filepath.Join(command, "bin")
+	if dirs := filepath.SplitList(path); len(dirs) > 0 && dirs[0] == bin {
+		return nil
+	}
+	if path != "" { // An empty element selects the current directory.
+		bin += string(os.PathListSeparator) + path
+	}
+	if err := os.Setenv("PATH", bin); err != nil {
+		return errors.New("cannot select the Go installation")
+	}
+	return nil
 }
 
 // effectiveGoSetting follows the go command: the go.env file of the installation supplies the last value.
