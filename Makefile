@@ -72,12 +72,15 @@ lint: $(GOLANGCI) $(RAESVET)
 
 # The dependency gate: module verification, known vulnerabilities and the license scan, which
 # fails on restricted, forbidden and unknown licenses. The tools module never ships.
+# With an older go command first in PATH, govulncheck rejects the selected standard library.
+# Thus the go command that go.mod selects goes first. See https://go.dev/issue/68495.
+# That command obeys GOROOT, so GOROOT names the same installation.
 security: $(GOVULNCHECK)
 	$(GO) mod verify
 	$(GO) mod download
 	$(MISE) exec -- trivy fs --scanners license --severity UNKNOWN,HIGH,CRITICAL --exit-code 1 --quiet \
 		--skip-dirs tools --skip-dirs .venv --skip-dirs .cache --skip-files uv.lock .
-	$(GOVULNCHECK) ./...
+	root="$$($(GO) env GOROOT)" && GOROOT="$$root" PATH="$$root/bin:$$PATH" $(GOVULNCHECK) ./...
 
 # The tests, with shuffled order and at least 90% coverage for each package.
 test: $(COVERAGE)
