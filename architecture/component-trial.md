@@ -145,25 +145,38 @@ Each entry has the name of the model field, the ID of its layer, component or ru
 | `components.modules` | Component | Module path |
 | `test_modules` | Empty | Module path |
 | `rules.except_components`, for a rule in both models | Rule | Component ID |
+| `rules.except_test_components`, for a rule in both models | Rule | Component ID |
+| `rules.except_packages`, for a rule in both models | Rule | Pattern |
+| `rules.permit_packages`, for a rule in both models | Rule | Pattern |
 
 | Restriction `field` | `id` | `value` |
 | --- | --- | --- |
 | `layers.isolated` | Layer | `true` |
-| `rules.scope.layers` | Rule | Layer ID |
+| `rules.scope.layers` | Rule | Layer ID or `*` |
+| `rules.scope.components` | Rule | Component ID or `*` |
+| `rules.scope.packages` | Rule | Pattern or `*` |
 | `rules.scope.test_files` | Rule | `true` |
 | `rules.forbid_imports` | Rule | Pattern |
 | `rules.forbid_symbols` | Rule | Symbol |
 | `rules.forbid_reachable` | Rule | Pattern |
 | `rules.forbid_methods` | Rule | Method |
 | `rules.except_components`, for a rule in one model | Rule | Component ID |
+| `rules.except_test_components`, for a rule in one model | Rule | Component ID |
+| `rules.except_packages`, for a rule in one model | Rule | Pattern |
+| `rules.permit_packages`, for a rule in one model | Rule | Pattern |
 
 A `false` value restricts nothing, so it has no entry.
+
+A scope without a selector list applies to each value of that selector.
+If only one of the two models has the list for a rule, the other model gives the value `*`.
+Thus a new list in a scope shows as a removed `*` restriction and the restrictions that replace it.
+
 A layer directory permits packages in that directory and below it, except `.`, which permits only the root package.
 A directory change can thus move packages to other permissions.
 
 An exception permits nothing without its rule.
-When only one model has a rule ID, all entries of that rule are restrictions, with its exceptions.
-Read these entries as one unit: the exceptions name the components that the rule does not restrict.
+When only one model has a rule ID, all entries of that rule are restrictions, with its exceptions and permitted packages.
+Read these entries as one unit: the exceptions and the permitted packages are the parts that the rule does not restrict.
 
 The lists also include fields that only an unevaluated check uses.
 A wider policy thus stays visible when a finding disappears.

@@ -166,6 +166,11 @@ func TestCheckChangeVersionTwoRules(t *testing.T) {
 		}), 1},
 		"scope":     {modelOf(2, func(r *model.Rule) { r.Scope.TestFiles = true }), 1},
 		"exception": {modelOf(2, func(r *model.Rule) { r.ExceptComponents = []string{"app"} }), 1},
+		"component": {modelOf(2, func(r *model.Rule) { r.Scope.Components = []string{"app"} }), 1},
+		"package":   {modelOf(2, func(r *model.Rule) { r.Scope.Packages = []string{"example.com/m/app"} }), 1},
+		"excluded":  {modelOf(2, func(r *model.Rule) { r.ExceptPackages = []string{"example.com/m/app"} }), 1},
+		"tests":     {modelOf(2, func(r *model.Rule) { r.ExceptTestComponents = []string{"app"} }), 1},
+		"permitted": {modelOf(2, func(r *model.Rule) { r.PermitPackages = []string{"example.com/m/store/api"} }), 1},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := CheckChange(base, tc.head, []string{"0001-a.md"}, []string{"0001-a.md"}, "model.yaml")

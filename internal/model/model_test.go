@@ -302,3 +302,27 @@ func TestParseVersionTwo(t *testing.T) {
 		t.Errorf("Validate() = %v, want no findings", got)
 	}
 }
+
+// selectorYAML returns versionTwoYAML with each selector, exception and permission.
+func selectorYAML() string {
+	return strings.Replace(versionTwoYAML(), "    except_components: [cart]\n", `    except_components: [cart]
+    except_packages: [example.com/shop/internal/core/old/...]
+    except_test_components: [cart]
+    permit_packages: [example.com/shop/internal/adapter/api]
+`, 1)
+}
+
+func TestParseRuleSelectors(t *testing.T) {
+	data := strings.Replace(selectorYAML(), "      layers: [core, adapter]\n", "      components: [cart]\n      packages: [example.com/shop/internal/core/...]\n", 1)
+	r := mustParse(t, data).Rules[0]
+	want := Rule{
+		Scope:                Scope{Components: []string{"cart"}, Packages: []string{"example.com/shop/internal/core/..."}, TestFiles: r.Scope.TestFiles},
+		ExceptPackages:       []string{"example.com/shop/internal/core/old/..."},
+		ExceptTestComponents: []string{"cart"},
+		PermitPackages:       []string{"example.com/shop/internal/adapter/api"},
+	}
+	got := Rule{Scope: r.Scope, ExceptPackages: r.ExceptPackages, ExceptTestComponents: r.ExceptTestComponents, PermitPackages: r.PermitPackages}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("selectors (-want +got):\n%s", diff)
+	}
+}

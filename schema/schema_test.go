@@ -155,6 +155,25 @@ func TestValidateVersionTwoRules(t *testing.T) {
 		"method part unknown": {func(r map[string]any) {
 			r[methods] = []any{map[string]any{"package": "a.b/c", "receiver": "T", "method": "M", "pointer": true}}
 		}, "/rules/0/forbid_methods/0"},
+		"components only": {func(r map[string]any) {
+			r["scope"] = map[string]any{"components": []any{"cart"}, "test_files": true}
+			r["except_packages"], r["except_test_components"], r["permit_packages"] = []any{"a.b/c/..."}, []any{"cart"}, []any{"a.b/c"}
+		}, ""},
+		"packages only": {func(r map[string]any) {
+			r["scope"] = map[string]any{"packages": []any{"a.b/c/..."}, "test_files": false}
+		}, ""},
+		"no selector":        {func(r map[string]any) { r["scope"] = map[string]any{"test_files": false} }, "/rules/0/scope"},
+		"no components":      {func(r map[string]any) { scopeOf(r)["components"] = []any{} }, "/rules/0/scope/components"},
+		"component twice":    {func(r map[string]any) { scopeOf(r)["components"] = []any{"a", "a"} }, "/rules/0/scope/components"},
+		"component name":     {func(r map[string]any) { scopeOf(r)["components"] = []any{"A"} }, "/rules/0/scope/components/0"},
+		"no packages":        {func(r map[string]any) { scopeOf(r)["packages"] = []any{} }, "/rules/0/scope/packages"},
+		"package twice":      {func(r map[string]any) { scopeOf(r)["packages"] = []any{"a.b", "a.b"} }, "/rules/0/scope/packages"},
+		"package space":      {func(r map[string]any) { scopeOf(r)["packages"] = []any{"a b"} }, "/rules/0/scope/packages/0"},
+		"nested expression":  {func(r map[string]any) { scopeOf(r)["any"] = []any{map[string]any{"layers": []any{"core"}}} }, "/rules/0/scope"},
+		"no except_packages": {func(r map[string]any) { r["except_packages"] = []any{} }, "/rules/0/except_packages"},
+		"no test exceptions": {func(r map[string]any) { r["except_test_components"] = []any{} }, "/rules/0/except_test_components"},
+		"no permissions":     {func(r map[string]any) { r["permit_packages"] = []any{} }, "/rules/0/permit_packages"},
+		"permission type":    {func(r map[string]any) { r["permit_packages"] = []any{true} }, "/rules/0/permit_packages/0"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			doc, rule := versionTwoDocument()
@@ -175,9 +194,28 @@ func TestValidateVersionTwoRules(t *testing.T) {
 	}
 }
 
+func scopeOf(rule map[string]any) map[string]any {
+	scope, _ := rule["scope"].(map[string]any)
+	return scope
+}
+
+func TestValidateVersionOneRejectsVersionTwoSelectors(t *testing.T) {
+	for _, field := range []string{"components", "packages"} {
+		doc := validDocument()
+		rules, _ := doc["rules"].([]any)
+		rule, _ := rules[0].(map[string]any)
+		scopeOf(rule)[field] = []any{"core"}
+		violations, err := Validate(doc)
+		if err != nil || len(violations) != 1 || violations[0].Location != "/rules/0/scope" || !strings.Contains(violations[0].Message, field) {
+			t.Errorf("Validate() of version 1 with %s = %v, %v, want one violation that names the field", field, violations, err)
+		}
+	}
+}
+
 func TestValidateVersionOneRejectsVersionTwoFields(t *testing.T) {
-	for _, field := range []string{"forbid_reachable", "forbid_methods"} {
+	for _, field := range []string{"forbid_reachable", "forbid_methods", "except_packages", "except_test_components", "permit_packages"} {
 		doc, rule := versionTwoDocument()
+		rule["except_packages"], rule["except_test_components"], rule["permit_packages"] = []any{"a.b/c"}, []any{"cart"}, []any{"a.b/d"}
 		doc["version"] = 1
 		one := map[string]any{"id": rule["id"], "description": rule["description"], "scope": rule["scope"], "fix": rule["fix"], "forbid_symbols": []any{"panic"}, field: rule[field]}
 		doc["rules"] = []any{one}
@@ -261,6 +299,15 @@ func TestModelSchemasDifferOnlyInVersionTwoParts(t *testing.T) {
 	fields := schemaObject(t, rule, "properties")
 	delete(fields, "forbid_reachable")
 	delete(fields, "forbid_methods")
+	delete(fields, "except_packages")
+	delete(fields, "except_test_components")
+	delete(fields, "permit_packages")
+	scope := schemaObject(t, fields, "scope")
+	delete(scope, "anyOf")
+	delete(scope, "description")
+	scope["required"] = []any{"layers", "test_files"}
+	delete(schemaObject(t, scope, "properties"), "components")
+	delete(schemaObject(t, scope, "properties"), "packages")
 	alternatives, ok := rule["anyOf"].([]any)
 	if !ok || len(alternatives) != 4 {
 		t.Fatalf("anyOf = %v, want four alternatives", rule["anyOf"])

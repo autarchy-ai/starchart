@@ -295,6 +295,7 @@ func (v *validator) checkRules() {
 		ids[r.ID] = true
 		v.checkScope(r, layers)
 		v.checkForbids(r)
+		v.checkPermits(r)
 	}
 }
 
@@ -307,20 +308,6 @@ func (v *validator) checkAPIConfigurations() {
 			v.addf("API configuration identifier %q is used more than once", c.ID)
 		}
 		ids[c.ID] = true
-	}
-}
-
-// checkScope checks the layers and the excepted components of a rule.
-func (v *validator) checkScope(r Rule, layers map[string]bool) {
-	for _, id := range r.Scope.Layers {
-		if !layers[id] {
-			v.addf("rule %q names unknown layer %q", r.ID, id)
-		}
-	}
-	for _, id := range r.ExceptComponents {
-		if _, ok := v.component(id); !ok {
-			v.addf("rule %q names unknown component %q", r.ID, id)
-		}
 	}
 }
 
@@ -339,14 +326,7 @@ func (v *validator) checkForbids(r Rule) {
 			v.addf("rule %q has invalid symbol %q", r.ID, s)
 		}
 	}
-	for _, p := range r.ForbidReachable {
-		what := fmt.Sprintf("forbid_reachable pattern %q of rule %q", p, r.ID)
-		if strings.Contains(strings.TrimSuffix(p, "/..."), ellipsis) {
-			v.addf("%s is not an import path in module %q", what, v.model.Module)
-			continue
-		}
-		v.checkPackagePattern(what, p)
-	}
+	v.checkRulePatterns(r, "forbid_reachable", r.ForbidReachable)
 	for _, m := range r.ForbidMethods {
 		v.checkMethod(r, m)
 	}
@@ -403,13 +383,6 @@ func relativeDir(mod, pkg string) (string, bool) {
 	}
 	rel, ok := strings.CutPrefix(pkg, mod+"/")
 	return path.Clean(rel), ok
-}
-
-// overlap reports whether two package patterns can match the same package.
-func overlap(a, b string) bool {
-	baseA, subA := strings.CutSuffix(a, "/...")
-	baseB, subB := strings.CutSuffix(b, "/...")
-	return baseA == baseB || subA && Within(baseB, baseA) || subB && Within(baseA, baseB)
 }
 
 // validSymbol reports whether s is a builtin function, or "importpath.Name"

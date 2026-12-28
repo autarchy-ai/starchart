@@ -85,7 +85,7 @@ func (c *activeChecker) sourceRules(source InspectionSelector) []model.Rule {
 		return nil
 	}
 	owner, _ := componentOwner(c.model, pkg)
-	return c.rules(layer, owner, !c.production(source))
+	return c.rules(pkg, layer, owner, !c.production(source))
 }
 
 func (c *activeChecker) production(p InspectionSelector) bool {
@@ -93,21 +93,22 @@ func (c *activeChecker) production(p InspectionSelector) bool {
 }
 
 // checkReachable reports one shortest path from source to each package that
-// a rule forbids. Rules with and without tests need separate searches.
+// a rule forbids. Each rule needs its own search, because its test scope and
+// its permitted packages limit the paths.
 func (c *activeChecker) checkReachable(ctx context.Context, source InspectionSelector, rules []model.Rule) error {
-	for _, tests := range []bool{false, true} {
-		scoped := slices.DeleteFunc(slices.Clone(rules), func(r model.Rule) bool {
-			return len(r.ForbidReachable) == 0 || r.Scope.TestFiles != tests
-		})
-		if len(scoped) == 0 {
+	for _, r := range rules {
+		if len(r.ForbidReachable) == 0 {
 			continue
 		}
-		previous, reached, err := c.searchModule(ctx, source, tests)
+		previous, reached, err := c.searchModule(ctx, source, r)
 		if err != nil {
 			return err
 		}
 		for _, target := range reached {
-			if err := c.reportPath(ctx, scoped, previous, source, target); err != nil {
+			if !prohibits(r, r.ForbidReachable, target.Path) {
+				continue
+			}
+			if err := c.reportPath(ctx, r, previous, source, target); err != nil {
 				return err
 			}
 		}
@@ -117,9 +118,10 @@ func (c *activeChecker) checkReachable(ctx context.Context, source InspectionSel
 
 // searchModule returns the packages of the module that source reaches through
 // one or more imports. Without tests, only production code imports a package.
-func (c *activeChecker) searchModule(ctx context.Context, source InspectionSelector, tests bool) (map[InspectionSelector]inspectionPredecessor, []InspectionSelector, error) {
+// A path does not go through a package that the rule permits.
+func (c *activeChecker) searchModule(ctx context.Context, source InspectionSelector, r model.Rule) (map[InspectionSelector]inspectionPredecessor, []InspectionSelector, error) {
 	next := func(p InspectionSelector) []InspectionStep {
-		if !tests && !c.production(p) {
+		if !r.Scope.TestFiles && !c.production(p) || p != source && matchesAny(r.PermitPackages, p.Path) {
 			return nil
 		}
 		return c.graph.edges[p]
@@ -131,23 +133,18 @@ func (c *activeChecker) searchModule(ctx context.Context, source InspectionSelec
 	return previous, slices.DeleteFunc(order[1:], func(p InspectionSelector) bool { return !c.graph.sources[p] }), nil
 }
 
-// reportPath adds a finding for each rule that forbids the reached target.
-func (c *activeChecker) reportPath(ctx context.Context, rules []model.Rule, previous map[InspectionSelector]inspectionPredecessor, source, target InspectionSelector) error {
-	for _, r := range rules {
-		if !slices.ContainsFunc(r.ForbidReachable, func(pattern string) bool { return model.MatchPattern(pattern, target.Path) }) {
-			continue
-		}
-		steps, _, err := reconstructInspectionPath(ctx, previous, source, target)
-		if err != nil {
-			return err
-		}
-		var path strings.Builder
-		path.WriteString("path " + source.Path)
-		for _, s := range steps {
-			_, _ = fmt.Fprintf(&path, " -> %s at %s:%d:%d", s.To.Path, s.File, s.Line, s.Column)
-		}
-		c.add(ruleFinding(r, File{Name: steps[0].File}, steps[0].Line, path.String()))
+// reportPath adds a finding for the path from source to the forbidden target.
+func (c *activeChecker) reportPath(ctx context.Context, r model.Rule, previous map[InspectionSelector]inspectionPredecessor, source, target InspectionSelector) error {
+	steps, _, err := reconstructInspectionPath(ctx, previous, source, target)
+	if err != nil {
+		return err
 	}
+	var path strings.Builder
+	path.WriteString("path " + source.Path)
+	for _, s := range steps {
+		_, _ = fmt.Fprintf(&path, " -> %s at %s:%d:%d", s.To.Path, s.File, s.Line, s.Column)
+	}
+	c.add(ruleFinding(r, File{Name: steps[0].File}, steps[0].Line, path.String()))
 	return nil
 }
 

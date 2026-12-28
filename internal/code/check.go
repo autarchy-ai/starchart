@@ -107,13 +107,13 @@ func (c *checker) checkPackage(p Package) {
 	owner, _ := componentOwner(c.model, p.Path)
 	support := isTestSupport(c.model, p.Path)
 	for _, f := range p.Files {
-		c.checkFile(layer, owner, support, f)
+		c.checkFile(p.Path, layer, owner, support, f)
 	}
 }
 
-// checkFile checks the imports and symbols of one file of a package in layer.
-func (c *checker) checkFile(layer model.Layer, owner *model.Component, support bool, f File) {
-	rules := c.rules(layer, owner, f.Test || support)
+// checkFile checks the imports and symbols of one file of pkg in layer.
+func (c *checker) checkFile(pkg string, layer model.Layer, owner *model.Component, support bool, f File) {
+	rules := c.rules(pkg, layer, owner, f.Test || support)
 	for _, imp := range f.Imports {
 		switch {
 		case imp.Module == c.graph.Module:
@@ -122,7 +122,7 @@ func (c *checker) checkFile(layer model.Layer, owner *model.Component, support b
 			c.checkExternal(layer, owner, f, imp)
 		}
 		for _, r := range rules {
-			if slices.ContainsFunc(r.ForbidImports, func(pattern string) bool { return model.MatchPattern(pattern, imp.Path) }) {
+			if prohibits(r, r.ForbidImports, imp.Path) {
 				c.add(ruleFinding(r, f, imp.Line, "import of "+strconv.Quote(imp.Path)))
 			}
 		}
@@ -260,28 +260,52 @@ func (u usedDependencies) add(m *model.Model, p Package) {
 	}
 }
 
-// rules returns the rules that apply to a file of a package in layer. A test
-// file, or any file of a test support package, gets only the rules that
-// apply to tests.
-func (c *checker) rules(layer model.Layer, owner *model.Component, test bool) []model.Rule {
+// rules returns the rules that apply to a file of pkg in layer. A test file,
+// or any file of a test support package, gets only the rules that apply to
+// tests.
+func (c *checker) rules(pkg string, layer model.Layer, owner *model.Component, test bool) []model.Rule {
+	// No component has an empty identifier.
+	var component string
+	if owner != nil {
+		component = owner.ID
+	}
 	var rules []model.Rule
 	for _, r := range c.model.Rules {
-		if !slices.Contains(r.Scope.Layers, layer.ID) || test && !r.Scope.TestFiles {
+		if test && (!r.Scope.TestFiles || slices.Contains(r.ExceptTestComponents, component)) {
 			continue
 		}
-		if owner != nil && slices.Contains(r.ExceptComponents, owner.ID) {
+		if slices.Contains(r.ExceptComponents, component) || matchesAny(r.ExceptPackages, pkg) {
 			continue
 		}
-		rules = append(rules, r)
+		if selects(r.Scope, pkg, layer.ID, component) {
+			rules = append(rules, r)
+		}
 	}
 	return rules
+}
+
+// selects reports whether pkg matches each list of the scope that has an entry.
+func selects(s model.Scope, pkg, layer, component string) bool {
+	return (len(s.Layers) == 0 || slices.Contains(s.Layers, layer)) &&
+		(len(s.Components) == 0 || slices.Contains(s.Components, component)) &&
+		(len(s.Packages) == 0 || matchesAny(s.Packages, pkg))
+}
+
+// prohibits reports whether the patterns of a prohibition of r match pkg and
+// the rule does not permit it.
+func prohibits(r model.Rule, patterns []string, pkg string) bool {
+	return matchesAny(patterns, pkg) && !matchesAny(r.PermitPackages, pkg)
+}
+
+func matchesAny(patterns []string, pkg string) bool {
+	return slices.ContainsFunc(patterns, func(pattern string) bool { return model.MatchPattern(pattern, pkg) })
 }
 
 // componentOwner returns the component whose package patterns match pkg.
 func componentOwner(m *model.Model, pkg string) (*model.Component, bool) {
 	for i := range m.Components {
 		comp := &m.Components[i]
-		if slices.ContainsFunc(comp.Packages, func(pattern string) bool { return model.MatchPattern(pattern, pkg) }) {
+		if matchesAny(comp.Packages, pkg) {
 			return comp, true
 		}
 	}
@@ -290,7 +314,7 @@ func componentOwner(m *model.Model, pkg string) (*model.Component, bool) {
 
 // isTestSupport reports whether pkg exists only for tests.
 func isTestSupport(m *model.Model, pkg string) bool {
-	return slices.ContainsFunc(m.TestSupport, func(pattern string) bool { return model.MatchPattern(pattern, pkg) })
+	return matchesAny(m.TestSupport, pkg)
 }
 
 func ruleFinding(r model.Rule, f File, line int, what string) finding.Finding {
