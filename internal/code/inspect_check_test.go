@@ -193,7 +193,7 @@ func TestObserveVariants(t *testing.T) {
 	if external.Owner == nil || *external.Owner != "b" || len(external.Findings) != 0 || external.Source.ForTest == nil {
 		t.Errorf("external = %+v", external)
 	}
-	if diff := cmp.Diff(map[string][]string{observedModule + "/low/support:2:11": {}, observedModule + "/low/c:2:42": {finding.ComponentDependency}}, importRules(external)); diff != "" {
+	if diff := cmp.Diff(map[string][]string{observedModule + "/low/support:2:11": {}, observedModule + "/low/c:2:42": {}}, importRules(external)); diff != "" {
 		t.Error(diff)
 	}
 	internal := observedPackage(t, o, observedModule+"/low/b", "internal")

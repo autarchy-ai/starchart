@@ -244,7 +244,7 @@ This includes external grants, component permissions, exceptions and custom impo
 The report concerns dependencies.
 The ordinary check also examines symbols, path and method rules, exported APIs, and design records.
 
-Only the ordinary check examines other ports, unread files and patterns without packages.
+Only the ordinary check examines other ports, unread files, patterns without packages and unused dependencies.
 The selected check does not use a filter on rule IDs.
 A custom rule can have the same ID as a built-in rule.
 

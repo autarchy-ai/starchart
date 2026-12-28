@@ -284,7 +284,7 @@ func compareViews(ctx context.Context, before, after *trialView, selected compon
 func unevaluatedChecks() []string {
 	return []string{
 		"compilation", "tests", "runtime behavior", "symbol rules", "import path rules", "method rules", "exported APIs", "test files",
-		"files outside this build", "component patterns without a package", "owners of test support packages", "design records",
+		"files outside this build", "component patterns without a package", "unused dependencies", "owners of test support packages", "design records",
 	}
 }
 

@@ -27,6 +27,8 @@ import "os"
 // Name returns the name of the core.
 func Name() string { return os.Getenv("NAME") }
 -- want.txt --
+architecture/model.yaml: unused-dependency: layer "core" lists "example.com/money" in external, but no package of the layer imports it
+	fix: Remove the entry in a design step, or add the import that it permits.
 internal/core/core.go:6: no-env: use of os.Getenv breaks the rule: The core reads no environment variable.
 	fix: Pass the value in.\nRead it in the command.
-starchart: 1 finding
+starchart: 2 findings
