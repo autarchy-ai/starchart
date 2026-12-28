@@ -102,23 +102,23 @@ func TestCallsBothDirections(t *testing.T) {
 		toSave   = "example.com/m/helper.Store -> example.com/m/store.A.Save call helper/h.go:7:15"
 	)
 	for _, tc := range []struct {
-		name, selector, to string
-		callers            bool
+		name, query, selector, to, wantTo string
+		found                             *bool
 	}{
-		{"callees", ".Handle", "", false},
-		{"callers", "/store.A.Save", "", true},
-		{"path to callee", ".Handle", "example.com/m/store.A.Save", false},
-		{"path from caller", "/store.A.Save", "example.com/m.Handle", true},
+		{"callees", "callees", ".Handle", "", "null", nil},
+		{"callers", "callers", "/store.A.Save", "", "null", nil},
+		{"path to callee", "callees", ".Handle", "example.com/m/store.A.Save", "example.com/m/store.A.Save", new(true)},
+		{"path from caller", "callers", "/store.A.Save", "example.com/m.Handle", "example.com/m.Handle", new(true)},
 	} {
-		r := inspectCalls(t, dir, false, callQuery(t, tc.callers, tc.selector, tc.to))
-		if len(r.Results) != 1 || r.Version != "1" || r.Query != map[bool]string{false: "callees", true: "callers"}[tc.callers] || len(r.Gaps) != 0 {
+		r := inspectCalls(t, dir, false, callQuery(t, tc.query == "callers", tc.selector, tc.to))
+		if len(r.Results) != 1 || r.Version != "1" || r.Query != tc.query || len(r.Gaps) != 0 {
 			t.Fatalf("%s=%+v", tc.name, r)
 		}
 		result := r.Results[0]
 		if declarationText(&result.Declaration) != "example.com/m"+tc.selector || result.Declaration.Site == nil {
 			t.Errorf("%s declaration=%+v", tc.name, result.Declaration)
 		}
-		if tc.to == "" && (result.To != nil || result.Found != nil) || tc.to != "" && (declarationText(result.To) != tc.to || result.Found == nil || !*result.Found) {
+		if declarationText(result.To) != tc.wantTo || !cmp.Equal(result.Found, tc.found) {
 			t.Errorf("%s to=%+v found=%v", tc.name, result.To, result.Found)
 		}
 		checkCalls(t, tc.name, result.Calls, toHelper, toSave)
