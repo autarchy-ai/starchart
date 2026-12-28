@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -127,7 +128,7 @@ func TestObserveSelectedBuild(t *testing.T) {
 	} {
 		t.Setenv("GOOS", goos)
 		o := observe(t, dir, m, ObservationQuery{})
-		if o.Build.GOOS == nil || *o.Build.GOOS != goos || !slices.Contains(o.Gaps, "goVersion") || o.Path != nil {
+		if o.Build.GOOS == nil || *o.Build.GOOS != goos || o.Build.GoVersion == nil || *o.Build.GoVersion != runtime.Version() || o.Path != nil {
 			t.Errorf("%s: build %+v gaps %v path %v", goos, o.Build, o.Gaps, o.Path)
 		}
 		if diff := cmp.Diff(want, importRules(observedPackage(t, o, observedModule+"/a", "production"))); diff != "" {

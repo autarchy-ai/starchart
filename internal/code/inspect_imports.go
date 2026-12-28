@@ -30,9 +30,6 @@ func InspectImports(ctx context.Context, dir string, tests bool, header model.Im
 	if err != nil {
 		return nil, err
 	}
-	if err = addBuildSettings(ctx, dir, &build.report, load); err != nil {
-		return nil, err
-	}
 	scope := build.report.Scope
 	if scope.GOOS == nil || scope.GOARCH == nil || scope.Tags == nil || scope.Cgo == nil {
 		return nil, ErrImportScope

@@ -7,6 +7,7 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"testing"
@@ -373,7 +374,7 @@ func TestInspectPathSelectorCannotChangeLoad(t *testing.T) {
 			if slices.Equal(patterns, []string{"./..."}) {
 				return []*packages.Package{p}, nil
 			}
-			if slices.Equal(patterns, []string{"std"}) {
+			if slices.Equal(patterns, []string{"std"}) || slices.Equal(patterns, []string{"runtime"}) {
 				return nil, errors.New("private marker")
 			}
 			t.Fatalf("selector escaped into query: %v", patterns)
@@ -443,7 +444,10 @@ func TestInspectPathScopeAndGaps(t *testing.T) {
 	if r.Scope.GOOS == nil || *r.Scope.GOOS != "linux" || r.Scope.GOARCH == nil || *r.Scope.GOARCH != "amd64" || r.Scope.Cgo == nil || *r.Scope.Cgo {
 		t.Fatalf("scope = %+v", r.Scope)
 	}
-	if diff := cmp.Diff([]string{"goVersion", "tags"}, r.Gaps); diff != "" {
+	if r.Scope.GoVersion == nil || *r.Scope.GoVersion != runtime.Version() || !cmp.Equal(r.Scope.Tags, []string{}) {
+		t.Fatalf("build settings = %+v", r.Scope)
+	}
+	if diff := cmp.Diff([]string{}, r.Gaps); diff != "" {
 		t.Fatal(diff)
 	}
 }

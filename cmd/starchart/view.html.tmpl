@@ -45,7 +45,7 @@
 {{define "findings"}}{{if .}}<ul>{{range .}}<li>{{template "finding" .}}</li>{{end}}</ul>{{end}}{{end}}
 {{define "observations"}}<section><h2 id="build" tabindex="-1">Observed build</h2>
 <p>All observations and findings are from this one build. The ordinary check remains necessary.</p>
-<ul><li>Module: {{.Build.Module}}</li><li>Go version: {{template "value" .Build.GoVersion}}</li><li>Operating system: {{template "value" .Build.GOOS}}</li><li>Architecture: {{template "value" .Build.GOARCH}}</li><li>Tags: {{template "value" .Build.Tags}}</li><li>Cgo: {{template "value" .Build.Cgo}}</li><li>Tests: {{.Build.Tests}}</li></ul>
+<ul><li>Module: {{.Build.Module}}</li><li>Go version: {{template "value" .Build.GoVersion}}</li><li>Operating system: {{template "value" .Build.GOOS}}</li><li>Architecture: {{template "value" .Build.GOARCH}}</li><li>Tags: {{if eq .Build.Tags nil}}Unavailable{{else}}{{template "strings" .Build.Tags}}{{end}}</li><li>Cgo: {{template "value" .Build.Cgo}}</li><li>Tests: {{.Build.Tests}}</li></ul>
 <h3>Gaps in the evidence</h3><p>The build gives no evidence for these facts.</p>{{template "strings" .Gaps}}<a href="#contents">Contents</a></section>
 <section><h2 id="observed-packages" tabindex="-1">Observed packages</h2><p>Observed identifies an import in this build. Prohibited identifies an import with a finding. The absence of a finding is not a permission.</p>{{range $i, $p := .Packages}}
 <article><h3 id="{{endpointID .Source}}" tabindex="-1">Package {{template "endpoint" .Source}}</h3>

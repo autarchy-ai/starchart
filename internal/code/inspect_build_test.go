@@ -5,7 +5,6 @@ import (
 	"errors"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
@@ -74,36 +73,38 @@ func TestToolchainVersion(t *testing.T) {
 	}
 }
 
-func TestBuildSettings(t *testing.T) {
-	dir := componentFixture(t)
-	t.Setenv("GOFLAGS", "-tags=b,a")
-	r, err := Inspect(t.Context(), dir, false)
+func buildSettings(ctx context.Context, t *testing.T, dir string, query inspectionLoader) (InspectionScope, error) {
+	t.Helper()
+	config, _, err := inspectionConfig(ctx, dir, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	gaps := append([]string{}, r.Gaps...)
-	if err := addBuildSettings(t.Context(), dir, &r, load); err != nil {
+	var s InspectionScope
+	err = addBuildSettings(&config, &s, query)
+	return s, err
+}
+
+func TestBuildSettings(t *testing.T) {
+	dir := componentFixture(t)
+	t.Setenv("GOFLAGS", "-tags=b,a")
+	s, err := buildSettings(t.Context(), t, dir, load)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Scope.GoVersion == nil || *r.Scope.GoVersion != runtime.Version() || !cmp.Equal(r.Scope.Tags, []string{"a", "b"}) {
-		t.Errorf("settings = %+v", r.Scope)
-	}
-	if diff := cmp.Diff([]string{"goarch", "goos"}, r.Gaps); diff != "" {
-		t.Error(diff)
+	if s.GoVersion == nil || *s.GoVersion != runtime.Version() || !cmp.Equal(s.Tags, []string{"a", "b"}) {
+		t.Errorf("settings = %+v", s)
 	}
 
 	// Failed evidence leaves both settings unknown.
-	t.Setenv("GOFLAGS", "-tags=a -race")
-	r.Scope.GoVersion, r.Scope.Tags, r.Gaps = nil, nil, append([]string{}, gaps...)
 	failed := func(*packages.Config, ...string) ([]*packages.Package, error) {
 		return nil, errors.New("private-marker")
 	}
-	if err := addBuildSettings(t.Context(), dir, &r, failed); err != nil || r.Scope.GoVersion != nil || r.Scope.Tags != nil || !cmp.Equal(r.Gaps, gaps) {
-		t.Errorf("failed evidence = %+v, %v", r, err)
+	if s, err = buildSettings(t.Context(), t, dir, failed); err != nil || s.GoVersion != nil || s.Tags != nil {
+		t.Errorf("failed evidence = %+v, %v", s, err)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	canceled := func(*packages.Config, ...string) ([]*packages.Package, error) { cancel(); return nil, nil }
-	if err := addBuildSettings(ctx, dir, &r, canceled); !errors.Is(err, context.Canceled) {
+	if _, err = buildSettings(ctx, t, dir, canceled); !errors.Is(err, context.Canceled) {
 		t.Errorf("canceled query = %v", err)
 	}
 }
@@ -121,15 +122,15 @@ func TestInstallationTags(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := inspectFixture(t, map[string]string{"go.mod": "module example.com/m\n"})
 			installGo(t, tc.defaults)
-			r := Inspection{Gaps: []string{"goVersion", tagsSetting}}
-			if err := addBuildSettings(t.Context(), dir, &r, load); err != nil {
+			got, err := buildSettings(t.Context(), t, dir, load)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if !cmp.Equal(r.Scope.Tags, tc.want) || slices.Contains(r.Gaps, tagsSetting) != (tc.want == nil) {
-				t.Errorf("tags = %#v, gaps = %q; want %#v", r.Scope.Tags, r.Gaps, tc.want)
+			if !cmp.Equal(got.Tags, tc.want) {
+				t.Errorf("tags = %#v, want %#v", got.Tags, tc.want)
 			}
-			if r.Scope.GoVersion == nil || *r.Scope.GoVersion != runtime.Version() {
-				t.Errorf("goVersion = %v, want %s from a linked VERSION file", r.Scope.GoVersion, runtime.Version())
+			if got.GoVersion == nil || *got.GoVersion != runtime.Version() {
+				t.Errorf("goVersion = %v, want %s from a linked VERSION file", got.GoVersion, runtime.Version())
 			}
 		})
 	}

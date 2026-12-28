@@ -72,7 +72,10 @@ Inventory JSON uses version `"1"`, independently of the architecture model versi
 Unknown values are `null`.
 The `gaps` list names the missing evidence.
 
-The loader cannot establish the effective Go version or build tags.
+The scope gives the selected Go toolchain and the effective `-tags` list.
+Compare the scopes to make sure that two reports describe the same build settings.
+
+An unknown setting is null and has a gap.
 Unknown settings do not prove that two builds agree.
 See the [inspection reference](model.md#inspection) for fields and ordering.
 
