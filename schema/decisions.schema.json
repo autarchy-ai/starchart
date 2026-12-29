@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/autarchy-ai/starchart/schema/decisions.schema.json",
+  "title": "Model decisions, version 1",
+  "description": "The decisions that starchart inspect -generate adds to an architecture model. The values that the model also has refer to the version 2 model schema. The checker also applies the rules in docs/model.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "system": {"$ref": "model-v2.schema.json#/properties/system"},
+    "people": {"$ref": "model-v2.schema.json#/properties/people"},
+    "external_systems": {"$ref": "model-v2.schema.json#/properties/external_systems"},
+    "relationships": {"$ref": "model-v2.schema.json#/properties/relationships"},
+    "containers": {
+      "type": "array",
+      "items": {"$ref": "model-v2.schema.json#/properties/containers/items"}
+    },
+    "layers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "directory", "description"],
+        "properties": {
+          "id": {"$ref": "model-v2.schema.json#/$defs/id"},
+          "directory": {"$ref": "model-v2.schema.json#/properties/layers/items/properties/directory"},
+          "description": {"$ref": "model-v2.schema.json#/$defs/text"}
+        }
+      }
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "containers", "description"],
+        "oneOf": [{"required": ["candidate"]}, {"required": ["group"]}],
+        "properties": {
+          "id": {"$ref": "model-v2.schema.json#/$defs/id"},
+          "containers": {"$ref": "model-v2.schema.json#/properties/components/items/properties/containers"},
+          "description": {"$ref": "model-v2.schema.json#/$defs/text"},
+          "candidate": {"type": "string", "minLength": 1, "description": "The directory of an ownership candidate."},
+          "group": {"type": "string", "minLength": 1, "description": "The ID of an import group."}
+        }
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field", "value"],
+        "properties": {
+          "field": {"enum": ["layers.uses", "layers.external", "components.depends_on", "components.modules", "test_modules"]},
+          "id": {"$ref": "model-v2.schema.json#/$defs/id"},
+          "value": {"type": "string", "minLength": 1},
+          "reason": {"$ref": "model-v2.schema.json#/$defs/text", "description": "The reason of an external entry. Only layers.external has it."}
+        }
+      }
+    }
+  }
+}
