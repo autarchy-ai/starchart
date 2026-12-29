@@ -145,7 +145,7 @@ It means that the report does not detect or explain the cases in this table.
 | Promoted method | The report gives only the declaration in the embedded type. |
 | Different name of a type parameter, or of a parameter in a nested function type | `signature`, although the types can be identical |
 | Alias in place of its type | `signature`, although the types can be identical |
-| New or removed interface member | `added` or `removed`. The report does not find the types that implement the interface. |
+| New or removed interface member | `added` or `removed`. The report does not find the types that implement the interface. The [implementation query](semantic-evidence.md#implementation-query) finds them. |
 | Assignment or conversion of a type to an interface | No item. The source does not name the methods that the interface needs. |
 | Call through a function value | Only the use that takes the value is known. The gap `dynamic-use` applies. |
 | Call from a dependency, reflection or assembly code | The gaps `dynamic-use` and `external-consumer` apply. |

@@ -29,7 +29,12 @@ func TestInspectQueryFlags(t *testing.T) {
 		{[]string{"-type=a/b.T", "-interface=", "-interface=a/b.I"}, false},
 		{[]string{"-symbol=a/b.F", "-symbol=a/b.T.M"}, true},
 		{[]string{"-symbol="}, false}, {[]string{"-symbol=a/b.F", "-symbol="}, false},
-		{[]string{"-type=a/b.T"}, false}, {[]string{"-interface=a/b.I"}, false},
+		{[]string{"-type=a/b.T"}, false}, {[]string{"-type=a/b.T", "-tests"}, false},
+		{[]string{"-interface=a/b.I"}, true}, {[]string{"-interface", "a/b.I", "-tests", "-json"}, true},
+		{[]string{"-interface="}, false}, {[]string{"-interface=a/b.G[int]"}, false},
+		{[]string{"-interface=a/b.I", "-symbol=a/b.F"}, false}, {[]string{"-interface=a/b.I", "-callers=a/b.F"}, false},
+		{[]string{"-interface=a/b.I", "-to=a/b.F"}, false}, {[]string{"-interface=a/b.I", "-components"}, false},
+		{[]string{"-interface=a/b.I", "-suggest"}, false}, {[]string{"-interface=a/b.I", "operand"}, false},
 		{[]string{"-symbol=a/b.F", "-type=a/b.T", "-interface=a/b.I"}, false},
 		{[]string{"-type=a/b.T", "-interface=a/b.I", "-tests"}, false},
 		{[]string{"-callers", "a/b.F"}, true}, {[]string{"-callees=a/b.T.M", "-tests", "-json"}, true},
@@ -139,6 +144,41 @@ func TestCallsReport(t *testing.T) {
 	checkSemanticWrites(t, func(w io.Writer) error { return renderCallInspection(w, r, false) })
 }
 
+func TestImplementationsReport(t *testing.T) {
+	name := "T\"\n\x01"
+	d := code.InspectionDeclaration{Package: code.InspectionIdentity{Path: "example.com/m", Variant: "production"}, Kind: "type", Name: name}
+	ref := code.InspectionReference{Package: d.Package, Site: code.InspectionSite{File: "p.go", Line: 2, Column: 6}, Use: "return", From: code.InspectionFrom{Kind: "package"}}
+	r := code.ImplementationsInspection{Version: "1", Query: "implementations", Scope: code.InspectionScope{Module: "example.com/m"}, Gaps: []string{"instances"}, Results: []code.InspectionImplementationResult{{
+		Interface: d,
+		Types: []code.InspectionImplementation{
+			{Declaration: d, TypeArguments: []string{name}, Pointer: true, Methods: []code.InspectionMethod{{Name: "M", Declaration: &d}, {Name: "N"}}, Uses: []code.InspectionReference{ref}},
+			{Declaration: d, TypeArguments: []string{}, Value: true, Pointer: true, Methods: []code.InspectionMethod{}, Uses: []code.InspectionReference{}},
+		},
+		OtherUses: []code.InspectionReference{ref}, Unresolved: []code.InspectionCall{{InspectionReference: ref, Callee: &d}},
+	}}}
+	const (
+		pkg  = `{"path":"example.com/m","variant":"production","forTest":null}`
+		site = `{"file":"p.go","line":2,"column":6}`
+		from = `{"kind":"package","receiver":null,"name":null,"line":null,"column":null}`
+		decl = `{"package":` + pkg + `,"kind":"type","receiver":null,"name":"T\"\n\u0001","site":null}`
+		use  = `{"package":` + pkg + `,"site":` + site + `,"use":"return","from":` + from
+		line = pkg + " " + site + ` "return" from=` + from
+	)
+	checkSemanticRendering(t, func(w io.Writer) error { return renderImplementationsInspection(w, r, true) },
+		`{"version":"1","query":"implementations","scope":{"module":"example.com/m","goVersion":null,"goos":null,"goarch":null,"tags":null,"cgo":null,"tests":false},"gaps":["instances"],"results":[{"interface":`+decl+`,"types":[`+
+			`{"declaration":`+decl+`,"typeArguments":["T\"\n\u0001"],"value":false,"pointer":true,"methods":[{"name":"M","declaration":`+decl+`},{"name":"N","declaration":null}],"uses":[`+use+`}]},`+
+			`{"declaration":`+decl+`,"typeArguments":[],"value":true,"pointer":true,"methods":[],"uses":[]}],`+
+			`"otherUses":[`+use+`}],"unresolved":[`+use+`,"callee":`+decl+`}]}]}`+"\n", true)
+	checkSemanticRendering(t, func(w io.Writer) error { return renderImplementationsInspection(w, r, false) },
+		"query \"implementations\" version=\"1\"\nscope \"example.com/m\" go=null goos=null goarch=null tags=null cgo=null tests=false\ngaps [\"instances\"]\n"+
+			"interface "+decl+"\n"+
+			"  type "+decl+` typeArguments=["T\"\n\u0001"] value=false pointer=true uses=1`+"\n"+
+			`    method "M" `+decl+"\n"+`    method "N" null`+"\n    use "+line+"\n"+
+			"  type "+decl+" typeArguments=[] value=true pointer=true uses=0\n"+
+			"  other "+line+"\n  unresolved "+line+" callee="+decl+"\n", false)
+	checkSemanticWrites(t, func(w io.Writer) error { return renderImplementationsInspection(w, r, false) })
+}
+
 func TestSemanticWrites(t *testing.T) {
 	for _, format := range []bool{false, true} {
 		for _, large := range []bool{false, true} {
@@ -182,6 +222,9 @@ func TestInspectQueryContract(t *testing.T) {
 			{[]string{"-symbol=example.com/m.Generic"}, 0, ""},
 			{[]string{"-type=example.com/m.T", "-interface=example.com/m.I"}, 0, ""},
 			{[]string{"-type=example.com/m.G", "-interface=example.com/m.I"}, 0, ""},
+			{[]string{"-interface=example.com/m.I"}, 0, ""},
+			{[]string{"-interface=example.com/m.T"}, 1, "interface selector names no interface"},
+			{[]string{"-interface=example.com/m.Missing"}, 1, "no matching declaration in the active build"},
 			{[]string{"-symbol=example.com/m.Missing"}, 1, "no matching declaration in the active build"},
 			{[]string{"-symbol=example.com/m.T.M"}, 1, "ambiguous declaration"},
 			{[]string{"-type=example.com/m.F", "-interface=example.com/m.T"}, 1, "no matching declaration in the active build"},

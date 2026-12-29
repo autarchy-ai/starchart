@@ -16,11 +16,11 @@ import (
 	"github.com/autarchy-ai/starchart/internal/model"
 )
 
-const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]"
+const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]"
 const inspectHelp = inspectUsage + "\n" +
 	"Inspect one Go build in the current module.\n" +
 	"With no query, show packages and direct imports.\n" +
-	"  -tests               Include separate test variants for inventory, -symbol, -callers, -callees, -path, -suggest or -report.\n" +
+	"  -tests               Include separate test variants for inventory, -symbol, -callers, -callees, -interface, -path, -suggest or -report.\n" +
 	"  -json                Write JSON. Each report has its own version.\n" +
 	"  -symbol selector     Show a declaration and its uses in this module.\n" +
 	"                       With -impact, propose a change to one exported function, method or type.\n" +
@@ -28,7 +28,8 @@ const inspectHelp = inspectUsage + "\n" +
 	"  -callees selector    Show the direct calls that start at a function or method.\n" +
 	"  -to selector         With -callers or -callees, show one shortest path of direct calls.\n" +
 	"  -type selector       Check the value and pointer against -interface.\n" +
-	"  -interface selector  Select the interface for -type.\n" +
+	"  -interface selector  Show the types that implement an interface, their methods and their known uses.\n" +
+	"                       With -type, check only that type.\n" +
 	"  -path                Show one shortest import path and its source sites.\n" +
 	"  -components          Show incoming and outgoing component dependencies for the production build.\n" +
 	"                       Show the outgoing ratio and the connected package groups of each component.\n" +
@@ -74,7 +75,8 @@ const inspectHelp = inspectUsage + "\n" +
 	"Use import/path.Name or, except for -type and -interface, import/path.Receiver.Method.\n" +
 	"Use only one of -callers and -callees. The caller of a path must be in the module.\n" +
 	"An unresolved line is not a direct call. Its runtime target is unknown.\n" +
-	"Omit the pointer star. Use -type and -interface together without -tests.\n" +
+	"With -interface, an unresolved line identifies no implementation.\n" +
+	"Omit the pointer star. Use -type with -interface and without -tests.\n" +
 	"Use -path alone with two package selectors after all flags.\n" +
 	"Use a package path for production, also with -tests.\n" +
 	"For a test variant, use -tests and PATH:VARIANT:FORTEST.\n" +
@@ -248,15 +250,15 @@ func validFlag(dst *string, check func(string) bool) func(string) error {
 }
 
 func validateInspectQueries(opts inspectOptions) error {
-	hasSymbol, hasType, hasInterface := opts.symbol != (code.Selector{}), opts.typ != (code.Selector{}), opts.iface != (code.Selector{})
+	hasSymbol, hasInterface := opts.symbol != (code.Selector{}), opts.iface != (code.Selector{})
 	queries := 0
 	// With -impact, -symbol selects a declaration in the snapshot.
-	for _, active := range []bool{hasSymbol && !opts.impact, opts.callers != (code.Selector{}), opts.callees != (code.Selector{}), hasType || hasInterface, opts.path, opts.components, opts.suggest, opts.generate != "", opts.snapshot != "", opts.impact, opts.report.unit != "", opts.api != ""} {
+	for _, active := range []bool{hasSymbol && !opts.impact, opts.callers != (code.Selector{}), opts.callees != (code.Selector{}), hasInterface, opts.path, opts.components, opts.suggest, opts.generate != "", opts.snapshot != "", opts.impact, opts.report.unit != "", opts.api != ""} {
 		if active {
 			queries++
 		}
 	}
-	if queries > 1 || hasType != hasInterface || opts.tests && (hasType || opts.components || opts.snapshot != "" || opts.impact) {
+	if queries > 1 || !validTypeCheck(opts) || opts.tests && (opts.components || opts.snapshot != "" || opts.impact) {
 		return errInspectArguments
 	}
 	if !validCallEnd(opts) || !validModelInput(opts) || !validImpactInputs(opts) || (opts.api != "" || opts.generate != "") && (opts.tests || opts.json) {
@@ -269,6 +271,11 @@ func validateInspectQueries(opts inspectOptions) error {
 		return err
 	}
 	return validateComponentQueries(opts)
+}
+
+// validTypeCheck permits a type only with an interface in the production build.
+func validTypeCheck(opts inspectOptions) bool {
+	return opts.typ == (code.Selector{}) || opts.iface != (code.Selector{}) && !opts.tests
 }
 
 // validCallEnd permits the other end of a path only with a call query.

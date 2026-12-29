@@ -450,7 +450,7 @@ See [Check reservation tags](check-module.md#check-reservation-tags) for the ste
 starchart [-model path] [-designs dir] [-base-model path -base-designs path] [-reservations path] [-code=false]
 starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 starchart reserve -repo owner/name -issue N [-designs dir]
-starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 ```
 
 All forms use the module root as the working directory.
@@ -479,7 +479,7 @@ Module checks and `reserve` also accept a leading `./`, a trailing separator and
 
 ## Inspection
 
-`starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]` reads one active build without design records.
+`starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]` reads one active build without design records.
 
 Only `-components`, `-api`, `-suggest -model path`, `-generate FILE -model path` and `-snapshot REVISION -model path` read an architecture model.
 With `-model path`, `-components` reads a second model for a [trial](#component-trial).
@@ -499,7 +499,7 @@ It does not combine files from other targets as the ordinary checker does.
 | `-callees` | Empty | Show the direct calls that start at a function or method. |
 | `-to` | Empty | Show one shortest path of direct calls to this other end. Requires `-callers` or `-callees`. |
 | `-type` | Empty | Select the type for an interface check. Requires `-interface`. |
-| `-interface` | Empty | Select the interface for `-type`. |
+| `-interface` | Empty | Show the types that [implement an interface](#implementation-query), their methods and their known uses. With `-type`, check only that type. |
 | `-path` | `false` | Show one shortest directed import path with a source site for each step. Requires two selectors. |
 | `-components` | `false` | Count the direct component dependencies of the production build. Show the outgoing ratio and the connected package groups of each component. |
 | `-component` | Empty | Show one component and its edges. Requires `-components` and a component ID from the model. |
@@ -782,8 +782,8 @@ Different declarations give an ambiguity error.
 Matching test variants retain separate results, even at the same source site.
 
 String flag values can follow a space or `=`.
-Empty selectors, operands, mixed queries and incomplete comparison pairs give status `2` before loading.
-Use `-type` and `-interface` together with tests disabled.
+Empty selectors, operands, mixed queries and `-type` without `-interface` give status `2` before loading.
+Use `-type` with `-interface` and with tests disabled.
 
 The final value `-tests=false` is permitted.
 
@@ -827,6 +827,8 @@ False is a complete answer.
 Unresolved type parameters or an interface that is not a method set give two null results and the gap `types`.
 An invalid or incomplete type stops the query, even for an empty interface.
 Satisfaction proves no call or runtime target.
+
+To list all implementations, use the [implementation query](#implementation-query).
 
 Original cgo files without typed original syntax add `syntax` and supply no references.
 Declarations available only in compiler-generated inputs have a null site and add `site`.
@@ -907,10 +909,102 @@ Missing required semantic evidence uses `incomplete package inventory`.
 Common load, cancellation and write rules stay the same.
 
 Reports disclose private names, receivers, source sites, uses, enclosing declarations and satisfaction results.
-They exclude source bodies, signatures, constant values, type arguments, absolute host paths and environment values other than the build settings in `scope`.
+They exclude source bodies, signatures, constant values, absolute host paths and environment values other than the build settings in `scope`.
+
+Only the implementation query discloses type arguments, which can contain the fields and tags of a struct type.
 Control access to both formats.
 
 The queries keep no persistent index.
+
+### Implementation query
+
+`-interface` without `-type` lists the types of the module that implement one interface.
+It uses the [selectors, evidence rules and encoding](#declaration-and-type-queries) of the declaration query.
+The interface can also be in a dependency, for example `io.Reader`.
+
+A match and a use are separate evidence.
+
+| Evidence | Meaning |
+| --- | --- |
+| Type with an empty `uses` list | The type implements the interface. No known site requires it. |
+| Type with `uses` | Each site needs this type to satisfy the interface. |
+| `otherUses` | A site needs a type that is not in the list, for example a dependency type, a local type or a type without a name. |
+| `unresolved` | A call or value of an interface method. It does not identify the type that runs. |
+
+The list has each matching package-level type of the module. It has no interfaces, aliases or local types.
+`value` and `pointer` have the same meaning as in the comparison.
+
+A pointer-only implementation has `value=false` and `pointer=true`.
+
+`methods` gives the declaration that supplies each interface method.
+For an embedded type, `receiver` and `site` identify the type that declares the method.
+`declaration` is null if no package declares the receiver.
+
+A generic type that matches for all type arguments has one item with empty `typeArguments`.
+Otherwise, each matching instance in the module source has one item.
+
+| Use | Source sites |
+| --- | --- |
+| `assignment` | Assignment, range clause that assigns to existing variables, variable declaration with a type, element or key of a composite literal, and channel send |
+| `argument` | Argument of a function, method or builtin function |
+| `return` | Operand of a return statement |
+| `conversion` | Explicit conversion |
+| `type-argument` | Explicit or inferred type argument of a generic function or type. The site is the identifier of the function or type. |
+
+A site counts if its destination is the interface, an interface that embeds it, or a type definition from it.
+For a type argument, the destination is the constraint with the type arguments of the instance.
+
+An interface with the same methods but without this relation does not count.
+A different instance of a generic interface does not count.
+
+These cases give no record:
+
+- A source that is an interface or a type parameter
+- Type assertions, type switches, comparisons and the key of a map index expression
+- A destination that is available only through the constraint of a type parameter
+- For a selected instance, a site or call whose interface type contains a type parameter of the enclosing generic declaration
+- Code in dependencies, reflection, assembly or `go:linkname`
+
+These gaps can occur, together with the common gaps:
+
+| Gap | Meaning |
+| --- | --- |
+| `types` | The interface has unresolved type parameters or type elements. The lists are empty and prove nothing. |
+| `instances` | A generic type can match with type arguments that the source does not name. Or, for a selected instance, a site or call in generic code can need the interface for some type arguments. |
+| `syntax` | A file has no typed original syntax and supplies no uses. |
+| `site` | The interface or a listed type has no original source site. |
+
+To select an instance of a generic interface, declare an alias in the module, for example `type IntStore = Store[int]`.
+
+With `-tests`, each variant of the interface gives a separate result.
+A type and an interface match only if one build can contain both package copies.
+
+| Report element | Fields in order |
+| --- | --- |
+| Implementation report | `version` (`"1"`), `query` (`"implementations"`), `scope`, `gaps`, `results` |
+| Implementation result | `interface`, `types`, `otherUses`, `unresolved` |
+| Type | `declaration`, `typeArguments`, `value`, `pointer`, `methods`, `uses` |
+| Method | `name`, `declaration` |
+
+`interface` is a declaration. `uses` and `otherUses` have references.
+`unresolved` has the calls of the [call report](#call-queries).
+
+Results sort by `interface`. Types sort by `declaration`, `typeArguments`, `methods` and `uses`.
+Methods sort by name and then by declaration.
+
+Text starts with the three common lines.
+Each result then uses these lines. `uses` is the number of use lines.
+
+```text
+interface <interface>
+  type <declaration> typeArguments=<typeArguments> value=<value> pointer=<pointer> uses=<count>
+    method <name> <declaration>
+    use <package> <site> <use> from=<from>
+  other <package> <site> <use> from=<from>
+  unresolved <package> <site> <use> from=<from> callee=<callee>
+```
+
+The declaration query errors apply.
 
 ### Call queries
 

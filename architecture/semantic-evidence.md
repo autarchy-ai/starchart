@@ -1,7 +1,7 @@
 # Semantic evidence for one Go build
 
 [Inspection](inspection.md) defines the command help, common diagnostics, build, scope and physical sites.
-This design covers the declaration, type and call queries of [proposal 0011](../docs/decisions/0011-semantic-evidence.md).
+This design covers the declaration, type, implementation and call queries of [proposal 0011](../docs/decisions/0011-semantic-evidence.md).
 The command keeps the exact version 1 inventory when the caller gives no query flag.
 
 ## Query selection
@@ -14,6 +14,7 @@ The last value of each flag applies.
 | --- | --- |
 | `-symbol selector` | One declaration with a result for each matching variant. The caller can set `-tests`. |
 | `-type selector -interface selector` | One comparison. The caller must omit `-symbol` and must not set `-tests` to true. |
+| `-interface selector` | The module types that implement one interface, with their methods and known uses. The caller can set `-tests`. |
 | `-callers selector` | The direct calls that lead to one function or method. The caller can set `-tests`. |
 | `-callees selector` | The direct calls that start at one function or method. The caller can set `-tests`. |
 | `-callers selector -to selector` or `-callees selector -to selector` | One shortest path of direct calls between the two declarations. |
@@ -80,16 +81,22 @@ A valid selection with no uses gives status 0, the scope and an empty reference 
 ## Component and load boundary
 
 The command keeps `code.Inspect(ctx, dir, tests)`.
-It calls `code.InspectSymbol(ctx, dir, tests, selector)`, `code.InspectImplements(ctx, dir, typ, iface)` or `code.InspectCalls(ctx, dir, tests, query)` for a query.
+For a query, it calls one of these functions:
+
+- `code.InspectSymbol(ctx, dir, tests, selector)`
+- `code.InspectImplements(ctx, dir, typ, iface)`
+- `code.InspectImplementations(ctx, dir, tests, iface)`
+- `code.InspectCalls(ctx, dir, tests, query)`
+
 Each function returns its report or an error category.
 
-The code package shares `loadInspection` across inventory, declaration, type, call and path queries.
+The code package shares `loadInspection` across inventory, declaration, type, implementation, call and path queries.
 It keeps the graph, physical root, module identity and build scope until the report is complete.
 This gives both operands and all references the same Go type identities.
 
 Keep the fixed `./...` pattern, environment checks, load mode, root checks and graph traversal.
 Inventory and path queries enable the optional `std` ownership lookup.
-Declaration, type and call queries omit it.
+Declaration, type, implementation and call queries omit it.
 
 The shared loader accepts optional `inspectionEvidence` for the path query.
 No selector supplies a pattern, file name, build flag or environment setting.
@@ -236,7 +243,169 @@ Compute `pointer` separately with `types.Implements(types.NewPointer(T), I)`.
 A false result gives status 0.
 
 Satisfaction proves no call or runtime target.
-The query lists no other implementations.
+The comparison lists no other implementations.
+The [implementation query](#implementation-query) lists them.
+
+## Implementation query
+
+`-interface` without `-type` lists the module types that implement one interface.
+It shows the methods that satisfy the interface and the source sites that require it.
+
+Satisfaction and use are separate evidence.
+
+Without the gaps `instances` and `syntax`, a listed type without a use is a complete answer for the module source of the build.
+The sites without a record are the exception. [Known uses](#known-uses) lists them.
+
+### Interface selection
+
+The selector accepts a named interface or an alias, also from a dependency.
+Each matching variant of the interface gives a separate result.
+
+The [type comparison](#type-comparison) rules decide if the query supports the interface.
+For an interface with unresolved type parameters or with type elements, the result has empty lists.
+The report then has the gap `types`, and the empty lists prove nothing.
+
+An alias of a complete instance, for example `type IntStore = Store[int]`, selects that instance.
+
+### Matching types
+
+Read the package scope of each module package variant.
+Examine each declared type that is not an interface and not an alias.
+An alias declares no new type.
+
+Compute `value` and `pointer` as for the type comparison.
+List the type if one of them is true.
+Thus a pointer-only implementation has `value=false` and `pointer=true`.
+
+Compare only a type and an interface that one build can contain.
+The call query uses the [same rule](#unresolved-calls) for package copies.
+
+The query lists no interface type, because an interface has no implementation of its methods.
+It also lists no local type and no type of a dependency.
+It omits the `_C` names that cgo generates.
+
+A generic type has no method set before instantiation.
+Use `types.Instantiate` with the type parameters of the declaration as arguments.
+
+- If this instance implements the interface, all instances do. The report has one item with empty `typeArguments`.
+- If it does not, the report has one item for each different instance that implements the interface.
+  The instances come from `Info.Instances` and from the types at the use sites in the module source.
+  An instance with a type parameter in an argument is not an item.
+  For an argument that is an interface literal, only the method signatures count, as for Go type identity.
+  `typeArguments` has the text of each argument with full package paths.
+  Identical arguments have one text. It uses the original type of an alias and all methods of an interface literal.
+
+A generic type can match with type arguments that the source does not name.
+This is possible if it has all methods of the interface, and each different signature depends on a type parameter.
+The report then has the gap `instances`.
+
+### Satisfying methods
+
+For each method of the interface, find the method in the method set of the pointer type.
+`types.NewMethodSet` applies the Go rules for embedded fields and promotion.
+
+`declaration` identifies the method origin, its declaring receiver and its site.
+
+For a promoted method, the receiver differs from the listed type.
+For an embedded interface, the declaration has the kind `interface-method`.
+The declaration is null if no package declares the receiver, for example for an embedded alias of an interface literal.
+
+A method that a dependency declares has a null site.
+This null site is sufficient and adds no gap.
+
+### Known uses
+
+A known use is a source site that needs a type to satisfy the selected interface.
+The site has a destination type and a source type.
+
+| Use | Source sites |
+| --- | --- |
+| `assignment` | Assignment, range clause that assigns to existing variables, variable declaration with a type, element or key of a composite literal, and channel send |
+| `argument` | Argument of a function, method or builtin function, also in a variadic call or from a call with more than one result |
+| `return` | Operand of a return statement, also in a function literal |
+| `conversion` | Explicit conversion to the interface |
+| `type-argument` | Explicit or inferred type argument whose constraint requires the interface |
+
+The destination requires the selected interface in these cases:
+
+- The destination type is identical to the interface.
+- The destination is a type definition from an interface that requires it, for example `type Local Saver`.
+- The destination is an interface that embeds an interface that requires it.
+
+A type definition does not keep its source type. Thus the query reads the type declarations of the build.
+
+The query applies the type arguments of an instance to its constraints and to the source type of its definition.
+For example, `Load[int](v)` with the constraint `Store[E]` requires `Store[int]`.
+
+Different instances are different types. Thus `Store[string]` does not require `Store[int]`.
+
+Two interface literals with equal methods are one Go type.
+Inside the type arguments of a generic type, the query cannot separate them by their embedded interfaces.
+
+Equal methods are not sufficient.
+
+For example, `io.ReadWriteCloser` does not embed `io.ReadWriter`, so its sites are not uses of `io.ReadWriter`.
+
+A type parameter is not an interface destination, although its underlying type is an interface.
+The `type-argument` site shows the requirement of its constraint.
+
+Remove one pointer from the source type and match the named type by object identity.
+An instance matches its item by `types.Identical`, or the item for all instances.
+
+| Source type | Record |
+| --- | --- |
+| Listed type or its pointer | `uses` of the type |
+| Other concrete type: a predeclared type, a dependency type, a local type, a type without a name or an instance with a type parameter | `otherUses` of the interface |
+| Interface, type parameter or `nil` | No record. The site names no concrete type. |
+
+The site is the start of the source expression. For a range clause, it is the start of the range operand.
+For a type argument, it is the identifier of the generic function or type.
+
+A call with more than one result supplies all its values at one site.
+
+These sites give no record:
+
+- Type assertions, type switches, comparisons and the cases of an expression switch
+- The key of a map index expression
+- A destination that is available only through the constraint of a type parameter
+- For a selected instance, a site or call whose interface type contains a type parameter of the enclosing generic declaration
+- Code in dependencies, reflection, assembly and `go:linkname`
+
+A site or call adds the gap `instances` when some type arguments of its enclosing declaration make it need the selected instance.
+An example is an assignment to `Store[A]` in a generic function, when the selected interface is `Store[int]`.
+A site for `Store[string]` or `Store[[]A]` adds no gap, because no type argument makes it identical to `Store[int]`.
+
+The query does not examine the constraints of the type parameters or the callers of the declaration.
+
+Original files without typed syntax add the gap `syntax`, as for a declaration query.
+
+### Unresolved uses
+
+`unresolved` has each `dynamic-call` and `value` record of a method of the selected interface.
+This includes a method that the interface embeds, for example `Close` of `io.Closer`.
+For an instance, the receiver instance must also be identical.
+
+It also includes the methods with the same names in an interface that requires the selected interface.
+
+The [use names](#source-and-call-evidence) and `callee` have the same meaning as in a call query.
+
+An interface call does not identify the type that runs.
+Thus the record belongs to the interface and never to a listed type.
+
+### Output size
+
+The query scans each package variant one time.
+For each interface variant, a source site gives a maximum of one record for each value or type argument.
+
+Each record belongs to one list. The report thus grows with the source and needs no limit.
+
+### Reason for the site scan
+
+| Option | Result |
+| --- | --- |
+| Destination and source types from the loaded syntax | It gives the physical site and the kind of use. It extends the reference scanner and needs no new package. |
+| [`refactor/satisfy`](https://pkg.go.dev/golang.org/x/tools@v0.53.0/refactor/satisfy) | It gives pairs of types without source positions. |
+| `MakeInterface` instructions in SSA | Only an explicit conversion has a source position. SSA also needs a second program representation. |
 
 ## Call queries
 
@@ -367,6 +536,13 @@ Symbol      = {version: "1", query: "symbol", scope: Scope, gaps: [string], resu
 Result      = {declaration: Declaration, references: [Reference]}
 Implements  = {version: "1", query: "implements", scope: Scope, gaps: [string],
                type: Declaration, interface: Declaration, value: bool?, pointer: bool?}
+Implementations = {version: "1", query: "implementations", scope: Scope, gaps: [string],
+               results: [ImplementationResult]}
+ImplementationResult = {interface: Declaration, types: [Implementation],
+               otherUses: [Reference], unresolved: [Call]}
+Implementation = {declaration: Declaration, typeArguments: [string], value: bool, pointer: bool,
+               methods: [Method], uses: [Reference]}
+Method      = {name: string, declaration: Declaration?}
 Calls       = {version: "1", query: "callers" | "callees", scope: Scope, gaps: [string],
                results: [CallResult]}
 CallResult  = {declaration: Declaration, to: Declaration?, found: bool?,
@@ -401,6 +577,10 @@ Use empty arrays for empty lists.
 
 Sort results by declaration package identity, kind, receiver, name and site.
 Sort references by package identity, site, use and all `from` fields in schema order.
+
+Sort implementation results by `interface`.
+Sort types by `declaration`, `typeArguments`, `methods` and `uses`.
+Sort methods by name and declaration, and sort `uses` and `otherUses` as references.
 
 Sort call results by `declaration` and then by `to`.
 Sort calls and unresolved records as references, and then by `callee`.
@@ -437,6 +617,20 @@ interface <interface>
 value <value> pointer <pointer>
 ```
 
+For each implementation result, write one interface line.
+Write one line per type, method, use, other use and unresolved record.
+
+```text
+interface <interface>
+  type <declaration> typeArguments=<typeArguments> value=<value> pointer=<pointer> uses=<count>
+    method <name> <declaration>
+    use <package> <site> <use> from=<from>
+  other <package> <site> <use> from=<from>
+  unresolved <package> <site> <use> from=<from> callee=<callee>
+```
+
+`<count>` is the number of items in `uses`. A type with `uses=0` has no observed use.
+
 For each call result, write one declaration line and one indented line per call and per unresolved record.
 
 ```text
@@ -448,7 +642,7 @@ declaration <package> <kind> <receiver> <name> <site>
 
 Omit the `to` line without `-to`.
 
-Each placeholder uses the compact JSON value of its field, including objects and nulls.
+Except for `<count>`, each placeholder uses the compact JSON value of its field, including objects and nulls.
 Use the same order in both formats.
 End each line with one line feed.
 
@@ -466,7 +660,7 @@ flowchart LR
             Parse[Selector parser]
             Load[Shared inspection load]
             Graph[(Typed graph in memory)]
-            Query[Declaration, type or call query]
+            Query[Declaration, type, implementation or call query]
             Search[Shared path search]
             Load -->|Validated build and scope| Graph
             Graph -->|Objects and original syntax| Query
@@ -492,10 +686,15 @@ flowchart LR
 | Missing type data can cause a panic or a false result. | Check maps and types before library calls. | Remove each required map. Compare an invalid type with an empty interface. |
 | A possible runtime target can appear as a direct call. | Only `StaticCallee` supplies an edge. Other calls go to `unresolved`. | Call through an interface, a type parameter and a method value. No path uses these calls. |
 | A path can mix the copies of different tests. | Use type objects as graph nodes. | Try a path from production code to a test copy. The result is `found=false`. |
+| A matching type can appear as a used type, or an interface call as a call of that type. | Keep `uses`, `otherUses` and `unresolved` apart. | Match a type without a use site and call the interface method. The type has no use, and the call is in `unresolved`. |
+| A type of one test build can match an interface of a different build. | Compare only compatible package copies. | Compare the copies of a package with and without its test. |
+| An unsupported interface can appear to have no implementations. | Add the gap `types` or `instances`. | Select a constraint with type elements and a generic interface. |
 | An empty caller list can hide a caller. | Report values, possible interface calls and gaps. | Select a method that only an interface call uses. The interface call is in `unresolved`. |
 | Reports can expose private code and relationships. | Limit output to the schema. Escape every text field as JSON. | Check both formats for markers in bodies, signatures, constants and host paths. |
 | Large source trees can delay cancellation. | Check the context during traversal. Keep no persistent index. | Cancel a scan and repeat it with a new context. |
 
 Reports disclose private names, declaring receivers, source sites, uses, call relationships, enclosing declarations and satisfaction results.
+The implementation query also discloses type arguments.
+
 The caller must restrict access to both formats.
 The Go toolchain still inherits the build environment and needs the isolation in the inspection design.
