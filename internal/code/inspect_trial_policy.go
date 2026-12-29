@@ -63,16 +63,16 @@ func permissions(m, other *model.Model) []PolicyEntry {
 	var l policyList
 	for _, layer := range m.Layers {
 		l.add("layers.directory", layer.ID, layer.Directory)
-		l.add("layers.uses", layer.ID, layer.Uses...)
+		l.add(model.FieldUses, layer.ID, layer.Uses...)
 		for _, external := range layer.External {
-			l.add("layers.external", layer.ID, external.Path)
+			l.add(model.FieldExternal, layer.ID, external.Path)
 		}
 	}
 	for _, component := range m.Components {
-		l.add("components.depends_on", component.ID, component.DependsOn...)
-		l.add("components.modules", component.ID, component.Modules...)
+		l.add(model.FieldDependsOn, component.ID, component.DependsOn...)
+		l.add(model.FieldModules, component.ID, component.Modules...)
 	}
-	l.add("test_modules", "", m.TestModules...)
+	l.add(model.FieldTestModules, "", m.TestModules...)
 	for _, rule := range m.Rules {
 		if _, shared := ruleOf(other, rule.ID); shared {
 			l.addExceptions(rule)

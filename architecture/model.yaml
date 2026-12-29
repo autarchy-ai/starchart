@@ -5,7 +5,7 @@ module: github.com/autarchy-ai/starchart
 system:
   id: starchart
   name: Starchart
-  description: Checks Go module architecture, design records and system interface permissions. Shows the declared architecture, package owners, ownership candidates and imports for one Go build. Traces package and declaration changes between two revisions. Supplies import reports for Python packages.
+  description: Checks Go module architecture, design records and system interface permissions. Shows the declared architecture, package owners, ownership candidates and imports for one Go build. Generates a model from explicit decisions. Traces package and declaration changes between two revisions. Supplies import reports for Python packages.
 
 people:
   - id: developer
@@ -60,7 +60,7 @@ layers:
     external: []
   - id: code
     directory: internal/code
-    description: Loads Go packages for model checks, for path and method rules in the active build, for exported APIs in declared builds, and for inspection of one build. Groups packages by directory, owner and imports. Traces changed packages to owners, importers and tests, and changed declarations to their uses. Tries an import removal or a second model on one build. Maps one build and caller bindings to an import report. Compares local import reports with system permissions.
+    description: Loads Go packages for model checks, for path and method rules in the active build, for exported APIs in declared builds, and for inspection of one build. Groups packages by directory, owner and imports. Traces changed packages to owners, importers and tests, and changed declarations to their uses. Tries an import removal or a second model on one build. Proposes the permissions of a generated model. Maps one build and caller bindings to an import report. Compares local import reports with system permissions.
     uses: [model, finding]
     external:
       - path: golang.org/x/tools/go/packages
@@ -76,7 +76,7 @@ layers:
     external: []
   - id: model
     directory: internal/model
-    description: Reads models of each version and import reports and checks their semantic rules. Compares the structures of two models.
+    description: Reads models of each version and import reports and checks their semantic rules. Adds decisions to a model document. Compares the structures of two models.
     uses: [schema, finding]
     external:
       - path: go.yaml.in/yaml/v3
@@ -103,12 +103,12 @@ layers:
 components:
   - id: command
     containers: [checker]
-    description: Reads flags and files. Runs checks and prints findings. Shows package and component reports. Reserves design numbers. Shows the model with optional build evidence in HTML or JSON.
+    description: Reads flags and files. Runs checks and prints findings. Shows package and component reports. Writes a generated model to standard output. Reserves design numbers. Shows the model with optional build evidence in HTML or JSON.
     packages: [github.com/autarchy-ai/starchart/cmd/starchart]
     depends_on: [code, record, model, finding]
   - id: code
     containers: [checker]
-    description: Loads Go packages for model checks. Applies path and method rules to the active build. Compares exported APIs with declared interfaces for each declared build. Gives inventory, declaration, type, direct call, shortest import path and import rule evidence for one build. Groups packages into ownership candidates by directory and by imports, and compares the two results. Measures component dependencies and connected package groups from production imports and compares them with a base report. Compares one build before and after a trial import removal or ownership change. Captures revision snapshots and traces changed packages to owners, importers and tests, and changed declarations to their uses. Maps one build and caller bindings to an import report. Compares local import reports with system permissions.
+    description: Loads Go packages for model checks. Applies path and method rules to the active build. Compares exported APIs with declared interfaces for each declared build. Gives inventory, declaration, type, direct call, shortest import path and import rule evidence for one build. Groups packages into ownership candidates by directory and by imports, and compares the two results. Measures component dependencies and connected package groups from production imports and compares them with a base report. Compares one build before and after a trial import removal or ownership change. Makes a model from selected candidates and approved permissions. Captures revision snapshots and traces changed packages to owners, importers and tests, and changed declarations to their uses. Maps one build and caller bindings to an import report. Compares local import reports with system permissions.
     packages: [github.com/autarchy-ai/starchart/internal/code]
     depends_on: [model, finding]
     modules: [golang.org/x/tools, golang.org/x/mod]
@@ -119,7 +119,7 @@ components:
     depends_on: [model, finding]
   - id: model
     containers: [checker]
-    description: Reads models of each version and import reports and checks their semantic rules. Compares the structures of two models.
+    description: Reads models of each version and import reports and checks their semantic rules. Adds decisions to a model document. Compares the structures of two models.
     packages: [github.com/autarchy-ai/starchart/internal/model]
     depends_on: [schema, finding]
     modules: [go.yaml.in/yaml/v3, golang.org/x/mod]

@@ -187,13 +187,19 @@ type APIConfiguration struct {
 // with location as the path of the model file. It returns an error when the
 // data is not one YAML document.
 func Parse(data []byte, location string) (*Model, []finding.Finding, error) {
+	return parseDocument[Model](data, location, "model", modelFix, schema.Validate)
+}
+
+// parseDocument decodes one YAML document into a T after the schema check of
+// validate. The name of the format and the fix are for its diagnostics.
+func parseDocument[T any](data []byte, location, format, fix string, validate func(any) ([]schema.Violation, error)) (*T, []finding.Finding, error) {
 	var document any
 	if err := DecodeYAML(data, &document); err != nil {
-		return nil, nil, fmt.Errorf("decode the model: %w", err)
+		return nil, nil, fmt.Errorf("decode the %s: %w", format, err)
 	}
-	violations, err := schema.Validate(document)
+	violations, err := validate(document)
 	if err != nil {
-		return nil, nil, fmt.Errorf("validate the model: %w", err)
+		return nil, nil, fmt.Errorf("validate the %s: %w", format, err)
 	}
 	if len(violations) > 0 {
 		findings := make([]finding.Finding, len(violations))
@@ -202,16 +208,16 @@ func Parse(data []byte, location string) (*Model, []finding.Finding, error) {
 				Location: location,
 				Rule:     finding.Model,
 				Message:  fmt.Sprintf("the value at %q breaks the schema: %s", v.Location, v.Message),
-				Fix:      modelFix,
+				Fix:      fix,
 			}
 		}
 		return nil, findings, nil
 	}
-	var m Model
-	if err := DecodeYAML(data, &m); err != nil {
-		return nil, nil, fmt.Errorf("decode the model: %w", err)
+	var parsed T
+	if err := DecodeYAML(data, &parsed); err != nil {
+		return nil, nil, fmt.Errorf("decode the %s: %w", format, err)
 	}
-	return &m, nil, nil
+	return &parsed, nil, nil
 }
 
 // DecodeYAML decodes one YAML document into v. Fields that a struct in v
