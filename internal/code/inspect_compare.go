@@ -13,7 +13,7 @@ import (
 // ErrComponentEdge reports a selected dependency that the build does not have.
 var ErrComponentEdge = errors.New("component dependency not found")
 
-// ComponentComparison is the version 3 report of the changes between two component reports.
+// ComponentComparison is the version 4 report of the changes between two component reports.
 type ComponentComparison struct {
 	Query       string            `json:"query"`
 	Version     string            `json:"version"`
@@ -23,6 +23,7 @@ type ComponentComparison struct {
 	Packages    PackageChanges    `json:"packages"`
 	Imports     ImportChanges     `json:"imports"`
 	Edges       EdgeChanges       `json:"edges"`
+	Cycles      []CycleChange     `json:"cycles"`
 	Components  []ComponentChange `json:"components"`
 }
 
@@ -125,7 +126,7 @@ type ComponentExplanation struct {
 // CompareComponents compares the current production build with a base report.
 // The model must be valid. The base has the JSON output of a component report.
 func CompareComponents(ctx context.Context, dir string, m *model.Model, base []byte) (ComponentComparison, error) {
-	before, err := parseComponentBase(base)
+	before, err := parseComponentBase(ctx, base)
 	if err != nil {
 		return ComponentComparison{}, err
 	}
@@ -173,7 +174,7 @@ func compareComponentReports(ctx context.Context, base, current ComponentInspect
 	}
 	baseImports, currentImports := componentImports(base), componentImports(current)
 	r := ComponentComparison{
-		Query: "component-comparison", Version: "3", Scope: current.Scope, Gaps: current.Gaps, TestSupport: current.TestSupport,
+		Query: "component-comparison", Version: "4", Scope: current.Scope, Gaps: current.Gaps, TestSupport: current.TestSupport,
 		Packages: comparePackages(base.Assignments, current.Assignments),
 		Imports: ImportChanges{
 			Added:   missing(currentImports, baseImports, importPair),
@@ -181,6 +182,9 @@ func compareComponentReports(ctx context.Context, base, current ComponentInspect
 			Changed: siteChanges(baseImports, currentImports),
 		},
 		Edges: EdgeChanges{Added: added, Removed: missing(base.Edges, current.Edges, edgePair)},
+	}
+	if r.Cycles, err = compareCycles(ctx, base, current, r.Edges.Added, r.Imports.Added); err != nil {
+		return ComponentComparison{}, err
 	}
 	r.Components = compareCouplings(base.Components, current.Components, affectedOwners(r.Packages.Reassigned, base, current))
 	return r, nil

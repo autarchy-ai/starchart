@@ -45,6 +45,27 @@ func readInspectInputs(ctx context.Context, dir string, inputs ...inspectInput) 
 	return contents, nil
 }
 
+// runComponentComparison writes the complete report before it applies the rule for new cycles.
+func runComponentComparison(ctx context.Context, dir string, m *model.Model, opts inspectOptions, stdout, stderr io.Writer) int {
+	base, err := readInspectInputs(ctx, dir, inspectInput{baseReport, opts.base, model.ReportLimit})
+	if err != nil {
+		return inspectFailure(stderr, inspectionDiagnostic(err))
+	}
+	r, err := code.CompareComponents(ctx, dir, m, base[0])
+	if err != nil {
+		return inspectFailure(stderr, inspectionDiagnostic(err))
+	}
+	return writeComparison(ctx, r, opts, stdout, stderr)
+}
+
+func writeComparison(ctx context.Context, r code.ComponentComparison, opts inspectOptions, stdout, stderr io.Writer) int {
+	status := writeInspection(ctx, func(w io.Writer) error { return renderComparison(w, r, opts.json) }, stdout, stderr)
+	if status == 0 && opts.rejectCycles && r.Regressed() {
+		return inspectFailure(stderr, "component cycles are new or expanded")
+	}
+	return status
+}
+
 func renderComparison(w io.Writer, r code.ComponentComparison, jsonOutput bool) error {
 	if jsonOutput {
 		return json.NewEncoder(w).Encode(r)
@@ -67,10 +88,11 @@ func renderComparisonChanges(w io.Writer, r code.ComponentComparison) error {
 			return err
 		}
 	}
-	for _, e := range r.Edges.Removed {
-		if err := renderComponentEdge(w, "edge removed", e); err != nil {
-			return err
-		}
+	if err := renderComponentEdges(w, "edge removed", r.Edges.Removed); err != nil {
+		return err
+	}
+	if err := renderCycleChanges(w, r.Cycles); err != nil {
+		return err
 	}
 	for _, c := range r.Components {
 		if err := inspectionLine(w, "component %s base=%s current=%s trend=%s ownershipChanged=%s incomingAdded=%s incomingRemoved=%s outgoingAdded=%s outgoingRemoved=%s groupsAdded=%s groupsRemoved=%s\n",
@@ -136,6 +158,26 @@ func renderSiteChange(w io.Writer, indent string, c code.SiteChange) error {
 	return renderSites(w, "    site removed", c.Removed)
 }
 
+func renderCycleChanges(w io.Writer, changes []code.CycleChange) error {
+	for _, c := range changes {
+		if err := inspectionLine(w, "cycleChange %s cause=%s\n", c.Change, c.Cause); err != nil {
+			return err
+		}
+		for _, base := range c.Base {
+			if err := renderComponentCycle(w, "baseCycle", base); err != nil {
+				return err
+			}
+		}
+		if c.Current == nil {
+			continue
+		}
+		if err := renderComponentCycle(w, "currentCycle", *c.Current); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func renderExplainedEdge(w io.Writer, label string, e code.ExplainedEdge) error {
 	if err := renderComponentEdge(w, label, e.Edge); err != nil {
 		return err
@@ -143,12 +185,7 @@ func renderExplainedEdge(w io.Writer, label string, e code.ExplainedEdge) error 
 	if err := inspectionLine(w, "returnPath found=%s\n", len(e.ReturnPath) > 0); err != nil {
 		return err
 	}
-	for _, step := range e.ReturnPath {
-		if err := renderComponentEdge(w, "return", step); err != nil {
-			return err
-		}
-	}
-	return nil
+	return renderComponentEdges(w, "return", e.ReturnPath)
 }
 
 func renderExplanation(w io.Writer, r code.ComponentExplanation, jsonOutput bool) error {

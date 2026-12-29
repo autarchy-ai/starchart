@@ -25,6 +25,9 @@ func runInspectComponents(ctx context.Context, opts inspectOptions, fsys fs.FS, 
 		writeFindings(stderr, findings)
 		return 1
 	}
+	if opts.base != "" {
+		return runComponentComparison(ctx, dir, m, opts, stdout, stderr)
+	}
 	render, err := componentRenderer(ctx, dir, m, opts)
 	if err != nil {
 		return inspectFailure(stderr, inspectionDiagnostic(err))
@@ -33,14 +36,6 @@ func runInspectComponents(ctx context.Context, opts inspectOptions, fsys fs.FS, 
 }
 
 func componentRenderer(ctx context.Context, dir string, m *model.Model, opts inspectOptions) (func(io.Writer) error, error) {
-	if opts.base != "" {
-		base, err := readInspectInputs(ctx, dir, inspectInput{baseReport, opts.base, model.ReportLimit})
-		if err != nil {
-			return nil, err
-		}
-		r, err := code.CompareComponents(ctx, dir, m, base[0])
-		return func(w io.Writer) error { return renderComparison(w, r, opts.json) }, err
-	}
 	if opts.trying() {
 		r, err := tryComponents(ctx, dir, m, opts)
 		return func(w io.Writer) error { return renderTrial(w, r, opts.json) }, err
@@ -73,13 +68,14 @@ func renderComponents(w io.Writer, r code.ComponentInspection, jsonOutput bool) 
 			return err
 		}
 	}
-	for _, e := range r.Edges {
-		if err := renderComponentEdge(w, "edge", e); err != nil {
-			return err
-		}
+	if err := renderComponentEdges(w, "edge", r.Edges); err != nil {
+		return err
 	}
-	for _, e := range r.Internal {
-		if err := renderComponentEdge(w, "internal", e); err != nil {
+	if err := renderComponentEdges(w, "internal", r.Internal); err != nil {
+		return err
+	}
+	for _, c := range r.Cycles {
+		if err := renderComponentCycle(w, "cycle", c); err != nil {
 			return err
 		}
 	}
@@ -93,6 +89,23 @@ func renderComponentMeasures(w io.Writer, c code.ComponentCoupling) error {
 	}
 	for _, group := range c.Groups {
 		if err := inspectionLine(w, "group %s %s\n", c.ID, group); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// renderComponentCycle puts a fixed label before the members.
+func renderComponentCycle(w io.Writer, label string, c code.ComponentCycle) error {
+	if err := inspectionLine(w, label+" %s\n", c.Members); err != nil {
+		return err
+	}
+	return renderComponentEdges(w, "path", c.Path)
+}
+
+func renderComponentEdges(w io.Writer, label string, edges []code.ComponentEdge) error {
+	for _, e := range edges {
+		if err := renderComponentEdge(w, label, e); err != nil {
 			return err
 		}
 	}

@@ -131,28 +131,28 @@ import (
 	_ "example.com/m/internal/shared"
 )
 -- shift-report.txt --
-query "component-comparison" version="3"
+query "component-comparison" version="4"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport []
 -- added.txt --
-query "component-comparison" version="3"
+query "component-comparison" version="4"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport []
 import changed "example.com/m/internal/api" "example.com/m/internal/store" base=2 current=3
     site added "internal/api/three.go":3:10
 -- added.json --
-{"query":"component-comparison","version":"3","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":[],"packages":{"added":[],"removed":[],"reassigned":[]},"imports":{"added":[],"removed":[],"changed":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/store","base":2,"current":3,"added":[{"file":"internal/api/three.go","line":3,"column":10}],"removed":[]}]},"edges":{"added":[],"removed":[]},"components":[]}
+{"query":"component-comparison","version":"4","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":[],"packages":{"added":[],"removed":[],"reassigned":[]},"imports":{"added":[],"removed":[],"changed":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/store","base":2,"current":3,"added":[{"file":"internal/api/three.go","line":3,"column":10}],"removed":[]}]},"edges":{"added":[],"removed":[]},"cycles":[],"components":[]}
 -- removed.txt --
-query "component-comparison" version="3"
+query "component-comparison" version="4"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport []
 import changed "example.com/m/internal/api" "example.com/m/internal/store" base=3 current=2
     site removed "internal/api/two.go":7:4
 -- final.txt --
-query "component-comparison" version="3"
+query "component-comparison" version="4"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport []
@@ -168,7 +168,7 @@ edge removed "api" "store"
 component "api" base={"incoming":0,"outgoing":1,"groups":1,"outgoingRatio":1} current={"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null} trend={"incoming":0,"outgoing":-1} ownershipChanged=false incomingAdded=[] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=["store"] groupsAdded=[] groupsRemoved=[]
 component "store" base={"incoming":1,"outgoing":0,"groups":1,"outgoingRatio":0} current={"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null} trend={"incoming":-1,"outgoing":0} ownershipChanged=false incomingAdded=[] incomingRemoved=["api"] outgoingAdded=[] outgoingRemoved=[] groupsAdded=[] groupsRemoved=[]
 -- reassigned.txt --
-query "component-comparison" version="3"
+query "component-comparison" version="4"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport []
@@ -181,4 +181,4 @@ returnPath found=false
 component "alone" base={"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null} current={"incoming":1,"outgoing":0,"groups":2,"outgoingRatio":0} trend=null ownershipChanged=true incomingAdded=["api"] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=[] groupsAdded=[["example.com/m/internal/shared"]] groupsRemoved=[]
 component "api" base={"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null} current={"incoming":0,"outgoing":1,"groups":1,"outgoingRatio":1} trend=null ownershipChanged=true incomingAdded=[] incomingRemoved=[] outgoingAdded=["alone"] outgoingRemoved=[] groupsAdded=[["example.com/m/internal/api"]] groupsRemoved=[["example.com/m/internal/api","example.com/m/internal/shared"]]
 -- reassigned.json --
-{"query":"component-comparison","version":"3","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":[],"packages":{"added":[],"removed":[],"reassigned":[{"package":"example.com/m/internal/shared","from":"api","to":"alone"}]},"imports":{"added":[],"removed":[],"changed":[]},"edges":{"added":[{"edge":{"from":"api","to":"alone","imports":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/shared","sites":[{"file":"internal/api/one.go","line":4,"column":4},{"file":"internal/api/two.go","line":4,"column":4}]}]},"returnPath":[]}],"removed":[]},"components":[{"id":"alone","base":{"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null},"current":{"incoming":1,"outgoing":0,"groups":2,"outgoingRatio":0},"trend":null,"ownershipChanged":true,"incoming":{"added":["api"],"removed":[]},"outgoing":{"added":[],"removed":[]},"groups":{"added":[["example.com/m/internal/shared"]],"removed":[]}},{"id":"api","base":{"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null},"current":{"incoming":0,"outgoing":1,"groups":1,"outgoingRatio":1},"trend":null,"ownershipChanged":true,"incoming":{"added":[],"removed":[]},"outgoing":{"added":["alone"],"removed":[]},"groups":{"added":[["example.com/m/internal/api"]],"removed":[["example.com/m/internal/api","example.com/m/internal/shared"]]}}]}
+{"query":"component-comparison","version":"4","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":[],"packages":{"added":[],"removed":[],"reassigned":[{"package":"example.com/m/internal/shared","from":"api","to":"alone"}]},"imports":{"added":[],"removed":[],"changed":[]},"edges":{"added":[{"edge":{"from":"api","to":"alone","imports":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/shared","sites":[{"file":"internal/api/one.go","line":4,"column":4},{"file":"internal/api/two.go","line":4,"column":4}]}]},"returnPath":[]}],"removed":[]},"cycles":[],"components":[{"id":"alone","base":{"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null},"current":{"incoming":1,"outgoing":0,"groups":2,"outgoingRatio":0},"trend":null,"ownershipChanged":true,"incoming":{"added":["api"],"removed":[]},"outgoing":{"added":[],"removed":[]},"groups":{"added":[["example.com/m/internal/shared"]],"removed":[]}},{"id":"api","base":{"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null},"current":{"incoming":0,"outgoing":1,"groups":1,"outgoingRatio":1},"trend":null,"ownershipChanged":true,"incoming":{"added":[],"removed":[]},"outgoing":{"added":["alone"],"removed":[]},"groups":{"added":[["example.com/m/internal/api"]],"removed":[["example.com/m/internal/api","example.com/m/internal/shared"]]}}]}

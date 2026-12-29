@@ -5,7 +5,7 @@
 //	starchart [-model path] [-designs dir] [-base-model path] [-base-designs path] [-reservations path] [-code=false]
 //	starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 //	starchart reserve -repo owner/name -issue N [-designs dir]
-//	starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+//	starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 //	starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]...
 //
 // The command checks the model, design records, and Go packages. The path and
@@ -31,9 +31,11 @@
 // The inspect command reports packages and direct imports of one Go build.
 // The -components query reads the architecture model. It counts the direct
 // neighbors of each component in the production build and gives the import sites.
-// It also gives the outgoing ratio and the connected package groups of each component.
+// It also gives the outgoing ratio and the connected package groups of each component,
+// and each component cycle.
 // Use -component with a component ID to show one component and its edges.
-// Use -base with a component report to show the changes since that report. Use
+// Use -base with a component report to show the changes since that report. Add
+// -reject-new-cycles to reject new and expanded component cycles. Use
 // -edge to show one component dependency and its shortest return path. Use -omit
 // or -model to try the build without one package import or with a second model.
 // The -suggest query reads a model only with -model.
@@ -71,7 +73,8 @@
 // The check exits with status 0 when it has no findings. It exits with
 // status 1 when it reports findings or an error. The reserve command exits
 // with status 0 when it prints the reserved number and status 1 on error.
-// Inspection exits with status 0 for a complete report and 1 on error.
+// Inspection exits with status 0 for a complete report and 1 on error. With
+// -reject-new-cycles, a new or expanded cycle gives status 1 after the report.
 // Present but unreachable endpoints give found=false with status 0.
 // All forms use status 2 for a usage error or a request for help.
 package main

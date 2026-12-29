@@ -1,9 +1,9 @@
 # Component comparison and return paths
 
-This design compares two component reports and explains one component dependency.
+This design compares two component reports, classifies the changes of component cycles and explains one component dependency.
 It applies the rules in [decision 0013](../docs/decisions/0013-structural-metrics.md).
 
-[Inspection](inspection.md) defines the build, the [component report](inspection.md#component-report-version-3), the common streams and the help text.
+[Inspection](inspection.md) defines the build, the [component report](inspection.md#component-report-version-4), the common streams and the help text.
 The [model](model.yaml) gives the component boundaries.
 
 ## Command interface
@@ -11,13 +11,16 @@ The [model](model.yaml) gives the component boundaries.
 | Command | Result |
 | --- | --- |
 | `starchart inspect -components -base base.json` | The changes from the base report to the current build |
+| `starchart inspect -components -base base.json -reject-new-cycles` | The same changes, with status 1 for a new or expanded cycle |
 | `starchart inspect -components -edge api:store` | The dependency of `api` on `store`, with its return path |
 
-Both commands accept `-json`.
+All commands accept `-json`.
+
 `-edge` needs `-components`.
 `-base` needs `-components`, or `-impact` for a [package snapshot](package-impact.md).
+`-reject-new-cycles` needs `-components` with `-base`.
 
-The command rejects each of them with the other and with `-component`.
+The command rejects `-edge` with `-base`, and each of them with `-component`.
 `-edge` can also select the cycle of a [component trial](component-trial.md).
 
 A comparison already explains each new edge and shows all components.
@@ -30,15 +33,16 @@ The base file is the unchanged JSON output of `starchart inspect -components -js
 The caller copies it below the current directory.
 
 The command writes no file and never starts a build of the base revision.
-A complete comparison gives status 0, also when it shows a new cycle.
-[Decision 0013](../docs/decisions/0013-structural-metrics.md) sets no threshold.
+
+Without `-reject-new-cycles`, a complete comparison gives status 0, also when it shows a new cycle.
+[Rule for new cycles](#rule-for-new-cycles) gives the status with the flag.
 
 ## Components and interfaces
 
 | Component | Responsibility |
 | --- | --- |
-| `command` | Reads the flags, the model and the bytes of the base file. Writes the reports and diagnostics. |
-| `code` | Validates the base report, measures the current build, compares the reports and finds return paths. |
+| `command` | Reads the flags, the model and the bytes of the base file. Writes the reports and diagnostics, and applies the rule for new cycles. |
+| `code` | Validates the base report, measures the current build, compares the reports, finds return paths and classifies the cycles. |
 
 `code.CompareComponents(ctx, dir, m, base)` accepts the base bytes and gives one comparison or an error category.
 `code.ExplainComponentEdge(ctx, dir, m, from, to)` gives one edge report or an error category.
@@ -67,7 +71,7 @@ File and package names in the report are data for comparison and output.
 The producer writes one canonical byte sequence for each result.
 Thus, validation can rebuild the report and compare bytes.
 
-1. Decode the JSON into the version 3 report type. Ignore unknown fields until the last step.
+1. Decode the JSON into the version 4 report type. Ignore unknown fields until the last step.
 2. Check the query name and the version.
 3. Check that the evidence is complete.
 4. Check the values that no other part of the report repeats.
@@ -79,10 +83,10 @@ Thus, validation can rebuild the report and compare bytes.
    - Each site has a file name, and a line and a column of at least one.
 5. Build the report again from these values with the code that measures a build.
    This gives the sorted tags and patterns, the owners of each edge and the neighbors.
-   It also gives the counts, the ratios and the package groups.
+   It also gives the counts, the ratios, the package groups and the cycles.
 6. Encode the new report. It must equal the input, byte for byte.
 
-The last step rejects unknown, missing, repeated and reordered fields, a second JSON value, invalid UTF-8, repeated items, false measures and false groups.
+The last step rejects unknown, missing, repeated and reordered fields, a second JSON value, invalid UTF-8, repeated items, false measures, false groups and false cycles.
 A separate JSON schema cannot check the measures or the owners, so it adds nothing here.
 The byte check also rejects a report after a tool changes its format.
 
@@ -135,7 +139,8 @@ The command compares the complete reports in this order.
 3. Compare the component edges by their two IDs.
    An edge is new or removed.
 4. Find a return path in the current report for each new edge.
-5. Compare the neighbors, the counts and the package groups of each component.
+5. Compare the [cycles](#cycles) of the two reports.
+6. Compare the neighbors, the counts and the package groups of each component.
    A group with the same packages in both reports is not a change.
    A split into two groups thus gives one removed group and two added groups.
 
@@ -229,25 +234,111 @@ flowchart LR
     S -->|Return path| A2
 ```
 
+## Cycles
+
+A cycle is a largest set of two or more components in which each component has a path to each other component.
+The [component report](inspection.md#component-report-version-4) lists the cycles of one build.
+A component is in one cycle at most.
+
+### Changes
+
+The comparison uses the component IDs of the members.
+Each current cycle, and each base cycle without a member in a current cycle, gives one item.
+
+| `change` | Condition |
+| --- | --- |
+| `existing` | The current cycle has the same members as a base cycle. |
+| `new` | No member of the current cycle was in a base cycle. |
+| `expanded` | A member was in a base cycle, but no one base cycle contains all the members. |
+| `split` | The members are only a part of one base cycle. The other members are in other cycles or in no cycle. |
+| `resolved` | No member of the base cycle is in a current cycle. |
+
+Exactly one condition is true for each item.
+`base` gives each base cycle that shares a member with the current cycle.
+
+- Two base cycles that join give one `expanded` item with two base cycles.
+- A split cycle that also gets a new member gives an `expanded` item.
+- A new component ID is a new member, because an ID identifies a component. A renamed member thus gives an `expanded` or a `new` item.
+- An `existing` cycle can have a new edge between its members. Its members do not change, and `edges` shows the edge.
+
+### Paths
+
+Each cycle has one closed path with all the package pairs and sites of each step.
+
+For an `existing` or `split` cycle and for each base cycle, the path is the path of the component report.
+It starts with the first edge of the cycle in ID order and continues with the return path of that edge.
+
+For a `new` or `expanded` cycle, the path shows the change.
+It starts with the first new edge that joins two members, if no base cycle contains both.
+
+Such an edge always exists. Without one, all members were in one base cycle.
+
+`-edge` with the first step of a path gives the same path again in the checkout of that report.
+The path is one witness and can omit members. `edges` in each component report gives all connections.
+
+### Cause
+
+`cause` separates a changed boundary from a new code dependency for a `new` or `expanded` cycle.
+It is null for all other changes.
+
+The comparison removes each new package pair in `imports` from the current graph.
+It then finds the cycles of this graph with the current owners.
+
+| `cause` | Condition |
+| --- | --- |
+| `ownership` | One cycle of this graph contains all members. The cycle needs no new import. |
+| `code` | No cycle of this graph contains all members. The cycle needs one or more new imports. |
+
+With `code`, owners can also change. `packages` shows each changed owner and `imports` shows each new import.
+
+### Rule for new cycles
+
+`-reject-new-cycles` rejects each `new` and `expanded` item, for both causes.
+It permits `existing`, `split` and `resolved` items.
+
+An ownership change can thus fail the rule. `cause` then shows that no new import is necessary.
+The rule does not accept this cause, because the next base report then contains the cycle.
+
+| Result | Standard output | Standard error | Status |
+| --- | --- | --- | --- |
+| Complete comparison without the flag | Report | Empty | 0 |
+| No `new` or `expanded` cycle | Report | Empty | 0 |
+| A `new` or `expanded` cycle | Complete report | `component cycles are new or expanded` | 1 |
+| Incomplete, incompatible or malformed evidence | Empty | One message of [Failures](#failures) | 1 |
+
+The command writes the complete report before it applies the rule.
+The report is the same with and without the flag.
+A failed write gives the write error instead of the rule message.
+
+The message separates a rule failure from missing evidence. Status 1 already has this meaning for findings and errors in all commands.
+
+### Cost
+
+The search examines each edge and reuses `explainEdges` and the connected sets of [ownership candidates](inspection.md#cycles).
+Its time increases with the number of edges multiplied by the size of the graph.
+It checks for cancellation.
+
 ## Reports
 
 `Scope`, `Assignment`, `Edge`, `Pair`, `Site`, null values, escaping, order and line endings follow the [component report](inspection.md#output).
 All fields are mandatory.
 Empty lists are `[]`.
 
-### Component comparison version 3
+### Component comparison version 4
 
 ```text
-Report     = {query: "component-comparison", version: "3", scope: Scope, gaps: [string],
+Report     = {query: "component-comparison", version: "4", scope: Scope, gaps: [string],
               testSupport: [string],
               packages: {added: [Assignment], removed: [Assignment], reassigned: [Reassigned]},
               imports: {added: [Pair], removed: [Pair], changed: [Sites]},
               edges: {added: [Explained], removed: [Edge]},
-              components: [Change]}
+              cycles: [CycleChange], components: [Change]}
 Reassigned = {package: string, from: string, to: string}
 Sites      = {from: string, to: string, base: integer, current: integer,
               added: [Site], removed: [Site]}
 Explained  = {edge: Edge, returnPath: [Edge]}
+CycleChange = {change: string, cause: string?, base: [Cycle], current: Cycle?}
+Cycle      = {members: [string], path: [Edge]}
 Change     = {id: string, base: Measures?, current: Measures?, trend: Count?,
               ownershipChanged: bool, incoming: Neighbors, outgoing: Neighbors, groups: Groups}
 Measures   = {incoming: integer, outgoing: integer, groups: integer, outgoingRatio: number?}
@@ -273,11 +364,17 @@ In `Sites`, `from` and `to` are package paths. `base` and `current` are the numb
 `components` has a row only for a component that has a changed neighbor or group, has an ownership change or occurs in one report.
 All other components have equal measures, neighbors and groups.
 
+`cycles` has the items with a current cycle in the order of their members, then the `resolved` items in the same order.
+`base` is empty only for a `new` item. `current` is null only for a `resolved` item.
+
+Members are in ID order.
+
 Version 1 had no package groups and no ratio.
 Version 2 had no `changed` list in `imports`.
+Version 3 had no `cycles`.
 
 ```text
-query "component-comparison" version="3"
+query "component-comparison" version="4"
 scope <module> go=<goVersion> goos=<goos> goarch=<goarch> tags=<tags> cgo=<cgo> tests=false
 gaps []
 testSupport <testSupport>
@@ -301,11 +398,22 @@ return <from> <to>
 edge removed <from> <to>
   import <from> <to>
     site <file>:<line>:<column>
+cycleChange <change> cause=<cause>
+baseCycle <members>
+path <from> <to>
+  import <from> <to>
+    site <file>:<line>:<column>
+currentCycle <members>
+path <from> <to>
+  import <from> <to>
+    site <file>:<line>:<column>
 component <id> base=<base> current=<current> trend=<trend> ownershipChanged=<ownershipChanged> incomingAdded=<added> incomingRemoved=<removed> outgoingAdded=<added> outgoingRemoved=<removed> groupsAdded=<added> groupsRemoved=<removed>
 ```
 
 The first four lines always occur.
 `returnPath` follows each new edge, and one `return` line follows for each step.
+
+Each `baseCycle` or `currentCycle` line follows its `cycleChange` line. One `path` line follows for each step.
 
 ### Component edge version 1
 
@@ -321,7 +429,7 @@ This query needs one build only, so unknown settings stay in `gaps` and permit s
 
 ## Failures
 
-The first failure stops the command with status 1 and no report.
+The first failure in this section stops the command with status 1 and no report.
 Each message has the prefix `starchart inspect: ` and one line feed.
 The errors of the [component report](inspection.md#failures) also apply.
 
@@ -333,7 +441,7 @@ The base checks follow in the order below and precede the load.
 | Read | Unsafe name, absent file, link, special file or read error | `cannot read base report` |
 | Read | More than 8 MiB | `base report exceeds 8 MiB` |
 | Malformed | Text that does not decode into the report type | `base report is malformed; write it again with starchart inspect -components -json` |
-| Incompatible | Other query name or version | `base report is incompatible: not component report version 3` |
+| Incompatible | Other query name or version | `base report is incompatible: not component report version 4` |
 | Incomplete | Filter | `base report is incomplete: component filter` |
 | Incomplete | Null scope field | `base report is incomplete: unknown <field>` |
 | Incomplete | Other gap | `base report is incomplete: evidence gap` |
@@ -372,6 +480,7 @@ flowchart LR
         Validate[Base validation]
         Measure[Current measurement]
         Compare[Comparison]
+        Rule[Rule for new cycles]
         Search[Component path search]
     end
     Go[Go toolchain]
@@ -390,8 +499,10 @@ flowchart LR
     Compare -->|New edges| Search
     Search -->|Return paths| Compare
     Compare -->|Comparison or error category| CLI
+    Compare -->|Cycle changes| Rule
+    Rule -->|Accepted or rejected| CLI
     CLI -->|Report on stdout| Caller
-    CLI -->|Diagnostics on stderr| Caller
+    CLI -->|Diagnostics on stderr and exit status| Caller
 ```
 
 For an `-edge` query, the measurement supplies the search directly and no base file exists.
@@ -405,6 +516,9 @@ The base report crosses a trust boundary, because a different job or revision wr
 | Report data selects a file | The code package receives bytes and opens no name from them | A report with an outside file name gives the same result without that file |
 | A large report exhausts memory | Read limit before the decoder | One byte over the limit stops the command |
 | A changed or partial report gives a false result | Repeated measurement and byte comparison | Changes to counts, ratios, groups, owners, order, fields and length all stop the command |
+| A false cycle in the base report hides a new cycle | The validation finds the base cycles again from the imports | A base report with an added, removed or changed cycle stops the command |
+| Missing evidence passes the rule | The base and scope checks precede the comparison, and each failure gives status 1 | Each unusable base and each incompatible build gives status 1 with the flag and no report |
+| A model change hides or adds a cycle | The rule applies to both causes, and `packages` shows each changed owner | An ownership change that makes a cycle fails the rule with the cause `ownership` |
 | Unknown settings hide a different build | Complete evidence in both reports and equal scope | Each null field and each different item stops the command |
 | A boundary change looks like a code change | Imports compared without owners, trends withheld | An ownership change alone gives no import change and no trend for affected components |
 | A line shift looks like growth | Sites match in each file before the comparison lists them | A shift alone gives no change, and a shift with a new file gives only the new site |
@@ -414,6 +528,8 @@ The base report crosses a trust boundary, because a different job or revision wr
 A valid report can still state false facts, because it has no signature.
 The caller must take the base report from a trusted job.
 The caller also controls the match between the report and its revision.
+
+A large base report can make the cycle search long. The caller must limit the time of the job.
 
 The base file must stay unchanged while the command reads it.
 Reports disclose package names, file names and ownership, so the caller must protect both files and the output.

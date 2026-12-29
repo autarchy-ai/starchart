@@ -137,22 +137,16 @@ func crossBoundaryImports(imports []ComponentImport, boundary map[string]string)
 }
 
 func basisCycles(ctx context.Context, ga *groupAnalysis, basis string, edges []ComponentEdge, pkgBoundary map[string]string) ([]BoundaryCycle, error) {
-	explained, err := explainEdges(ctx, edges, edges)
+	components, err := groupCyclicEdges(ctx, edges)
 	if err != nil {
 		return nil, err
 	}
-	var cyclic []ComponentEdge
-	for _, e := range explained {
-		if len(e.ReturnPath) > 0 {
-			cyclic = append(cyclic, e.Edge)
-		}
-	}
-	if len(cyclic) == 0 {
-		return []BoundaryCycle{}, nil
-	}
-	components := groupCyclicEdges(cyclic)
 	cycles := make([]BoundaryCycle, 0, len(components))
-	for _, compEdges := range components {
+	for _, explained := range components {
+		compEdges := make([]ComponentEdge, 0, len(explained))
+		for _, e := range explained {
+			compEdges = append(compEdges, e.Edge)
+		}
 		cycle, err := buildBoundaryCycle(ga, basis, compEdges, pkgBoundary)
 		if err != nil {
 			return nil, err
@@ -195,12 +189,18 @@ func buildBoundaryCycle(ga *groupAnalysis, basis string, compEdges []ComponentEd
 	}, nil
 }
 
-// groupCyclicEdges gives the edges of each set of connected boundaries.
-func groupCyclicEdges(edges []ComponentEdge) [][]ComponentEdge {
-	nodes, pairs := map[string]bool{}, make([]componentPair, 0, len(edges))
-	for _, e := range edges {
-		nodes[e.From], nodes[e.To] = true, true
-		pairs = append(pairs, edgePair(e))
+// groupCyclicEdges gives the edges of each set of mutually reachable boundaries.
+// Each edge has its return path and keeps its order.
+func groupCyclicEdges(ctx context.Context, edges []ComponentEdge) ([][]ExplainedEdge, error) {
+	explained, err := explainEdges(ctx, edges, edges)
+	if err != nil {
+		return nil, err
+	}
+	explained = slices.DeleteFunc(explained, func(e ExplainedEdge) bool { return len(e.ReturnPath) == 0 })
+	nodes, pairs := map[string]bool{}, make([]componentPair, 0, len(explained))
+	for _, e := range explained {
+		nodes[e.Edge.From], nodes[e.Edge.To] = true, true
+		pairs = append(pairs, edgePair(e.Edge))
 	}
 	sets := connectedSets(sortedKeys(nodes), pairs)
 	setOf := make(map[string]int, len(nodes))
@@ -209,10 +209,10 @@ func groupCyclicEdges(edges []ComponentEdge) [][]ComponentEdge {
 			setOf[node] = i
 		}
 	}
-	grouped := make([][]ComponentEdge, len(sets))
-	for _, e := range edges {
-		id := setOf[e.From]
+	grouped := make([][]ExplainedEdge, len(sets))
+	for _, e := range explained {
+		id := setOf[e.Edge.From]
 		grouped[id] = append(grouped[id], e)
 	}
-	return grouped
+	return grouped, nil
 }

@@ -37,6 +37,15 @@ func TestComponentArguments(t *testing.T) {
 		{"-components", "-base=private-marker", "-edge=a:b"},
 		{"-components", "-component=private-marker", "-edge=a:b"},
 		{"-components", "-tests", "-base=private-marker"},
+		{"-reject-new-cycles"},
+		{"-components", "-reject-new-cycles"},
+		{"-components", "-reject-new-cycles=private-marker", "-base=private-marker"},
+		{"-components", "-reject-new-cycles", "-component=private-marker"},
+		{"-components", "-reject-new-cycles", "-edge=private-marker:b"},
+		{"-components", "-reject-new-cycles", "-omit=example.com/private-marker:example.com/m"},
+		{"-components", "-reject-new-cycles", "-model=private-marker"},
+		{"-components=false", "-reject-new-cycles", "-base=private-marker"},
+		{"-impact", "-reject-new-cycles", "-base=private-marker", "-package=example.com/m"},
 	} {
 		// The nil file system proves that each error precedes the model read.
 		status, out, errOut := runCommand(t, append([]string{"inspect"}, args...), nil)
@@ -51,6 +60,10 @@ func TestComponentArguments(t *testing.T) {
 	opts, err = parseInspect([]string{"--base=old.json", "-json", "-base", "base.json", "-components"})
 	if err != nil || opts.base != "base.json" || !opts.json {
 		t.Errorf("valid base = %+v, %v", opts, err)
+	}
+	opts, err = parseInspect([]string{"-reject-new-cycles", "-components", "-base", "base.json"})
+	if err != nil || !opts.rejectCycles || opts.base != "base.json" {
+		t.Errorf("valid rule = %+v, %v", opts, err)
 	}
 	opts, err = parseInspect([]string{"-edge", "a:b", "-components"})
 	if err != nil || opts.edgeFrom != "a" || opts.edgeTo != "b" {
@@ -155,7 +168,7 @@ func TestComponentBuild(t *testing.T) {
 
 func TestComponentOutput(t *testing.T) {
 	r := code.ComponentInspection{
-		Query: "components", Version: "3", Gaps: []string{}, TestSupport: []string{},
+		Query: "components", Version: "4", Gaps: []string{}, TestSupport: []string{},
 		Assignments: []code.ComponentAssignment{{Package: "p", Component: "a"}},
 		Components:  []code.ComponentCoupling{{ID: "a", Outgoing: 1, IncomingFrom: []string{}, OutgoingTo: []string{"b"}, Groups: [][]string{{"p\"\n\x1b"}}}},
 		Edges: []code.ComponentEdge{{From: "a", To: "b", Imports: []code.ComponentImport{
@@ -164,13 +177,16 @@ func TestComponentOutput(t *testing.T) {
 		Internal: []code.ComponentEdge{{From: "a", To: "a", Imports: []code.ComponentImport{
 			{From: "p", To: "r", Sites: []code.InspectionSite{{File: "i\"\n\x1b.go", Line: 4, Column: 8}}},
 		}}},
+		Cycles: []code.ComponentCycle{{Members: []string{"m\"\n\x1b"}, Path: []code.ComponentEdge{{From: "a", To: "b", Imports: []code.ComponentImport{
+			{From: "p", To: "q", Sites: []code.InspectionSite{{File: "c\"\n\x1b.go", Line: 5, Column: 8}}},
+		}}}}},
 	}
 	for _, format := range []bool{false, true} {
 		var full bytes.Buffer
 		if err := renderComponents(&full, r, format); err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{`"a\"\n\u001b.go"`, `"i\"\n\u001b.go"`, `["p\"\n\u001b"]`} {
+		for _, name := range []string{`"a\"\n\u001b.go"`, `"i\"\n\u001b.go"`, `["p\"\n\u001b"]`, `["m\"\n\u001b"]`, `"c\"\n\u001b.go"`} {
 			if !strings.Contains(full.String(), name) {
 				t.Errorf("output without %s = %q", name, full.String())
 			}

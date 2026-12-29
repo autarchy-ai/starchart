@@ -168,7 +168,7 @@ import (
 	_ "example.com/m/internal/split/a"
 )
 -- components.txt --
-query "components" version="3"
+query "components" version="4"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport ["example.com/m/internal/kit"]
@@ -226,15 +226,37 @@ internal "joined" "joined"
   import "example.com/m/internal/joined/a" "example.com/m/internal/joined/b"
     site "internal/joined/a/a.go":4:4
     site "internal/joined/a/a.go":5:4
+cycle ["left","right"]
+path "left" "right"
+  import "example.com/m/internal/left/a" "example.com/m/internal/right/a"
+    site "internal/left/a/a.go":5:4
+path "right" "left"
+  import "example.com/m/internal/right/b" "example.com/m/internal/left/b"
+    site "internal/right/b/b.go":3:10
 -- components.json --
-{"query":"components","version":"3","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":["example.com/m/internal/kit"],"component":null,"assignments":[{"package":"example.com/m/internal/alone","component":"alone"},{"package":"example.com/m/internal/base","component":"base"},{"package":"example.com/m/internal/joined/a","component":"joined"},{"package":"example.com/m/internal/joined/b","component":"joined"},{"package":"example.com/m/internal/left/a","component":"left"},{"package":"example.com/m/internal/left/b","component":"left"},{"package":"example.com/m/internal/right/a","component":"right"},{"package":"example.com/m/internal/right/b","component":"right"},{"package":"example.com/m/internal/split/a","component":"split"},{"package":"example.com/m/internal/split/b","component":"split"},{"package":"example.com/m/internal/top","component":"top"}],"components":[{"id":"alone","incoming":0,"outgoing":0,"outgoingRatio":null,"incomingFrom":[],"outgoingTo":[],"groups":[["example.com/m/internal/alone"]]},{"id":"base","incoming":3,"outgoing":0,"outgoingRatio":0,"incomingFrom":["joined","left","split"],"outgoingTo":[],"groups":[["example.com/m/internal/base"]]},{"id":"joined","incoming":1,"outgoing":1,"outgoingRatio":0.5,"incomingFrom":["top"],"outgoingTo":["base"],"groups":[["example.com/m/internal/joined/a","example.com/m/internal/joined/b"]]},{"id":"left","incoming":1,"outgoing":2,"outgoingRatio":0.6666666666666666,"incomingFrom":["right"],"outgoingTo":["base","right"],"groups":[["example.com/m/internal/left/a"],["example.com/m/internal/left/b"]]},{"id":"right","incoming":1,"outgoing":1,"outgoingRatio":0.5,"incomingFrom":["left"],"outgoingTo":["left"],"groups":[["example.com/m/internal/right/a"],["example.com/m/internal/right/b"]]},{"id":"split","incoming":1,"outgoing":1,"outgoingRatio":0.5,"incomingFrom":["top"],"outgoingTo":["base"],"groups":[["example.com/m/internal/split/a"],["example.com/m/internal/split/b"]]},{"id":"top","incoming":0,"outgoing":2,"outgoingRatio":1,"incomingFrom":[],"outgoingTo":["joined","split"],"groups":[["example.com/m/internal/top"]]}],"edges":[{"from":"joined","to":"base","imports":[{"from":"example.com/m/internal/joined/b","to":"example.com/m/internal/base","sites":[{"file":"internal/joined/b/b.go","line":3,"column":10}]}]},{"from":"left","to":"base","imports":[{"from":"example.com/m/internal/left/a","to":"example.com/m/internal/base","sites":[{"file":"internal/left/a/a.go","line":4,"column":4}]}]},{"from":"left","to":"right","imports":[{"from":"example.com/m/internal/left/a","to":"example.com/m/internal/right/a","sites":[{"file":"internal/left/a/a.go","line":5,"column":4}]}]},{"from":"right","to":"left","imports":[{"from":"example.com/m/internal/right/b","to":"example.com/m/internal/left/b","sites":[{"file":"internal/right/b/b.go","line":3,"column":10}]}]},{"from":"split","to":"base","imports":[{"from":"example.com/m/internal/split/b","to":"example.com/m/internal/base","sites":[{"file":"internal/split/b/b.go","line":3,"column":10}]}]},{"from":"top","to":"joined","imports":[{"from":"example.com/m/internal/top","to":"example.com/m/internal/joined/a","sites":[{"file":"internal/top/top.go","line":4,"column":4}]}]},{"from":"top","to":"split","imports":[{"from":"example.com/m/internal/top","to":"example.com/m/internal/split/a","sites":[{"file":"internal/top/top.go","line":5,"column":4}]}]}],"internal":[{"from":"joined","to":"joined","imports":[{"from":"example.com/m/internal/joined/a","to":"example.com/m/internal/joined/b","sites":[{"file":"internal/joined/a/a.go","line":4,"column":4},{"file":"internal/joined/a/a.go","line":5,"column":4}]}]}]}
+{"query":"components","version":"4","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":["example.com/m/internal/kit"],"component":null,"assignments":[{"package":"example.com/m/internal/alone","component":"alone"},{"package":"example.com/m/internal/base","component":"base"},{"package":"example.com/m/internal/joined/a","component":"joined"},{"package":"example.com/m/internal/joined/b","component":"joined"},{"package":"example.com/m/internal/left/a","component":"left"},{"package":"example.com/m/internal/left/b","component":"left"},{"package":"example.com/m/internal/right/a","component":"right"},{"package":"example.com/m/internal/right/b","component":"right"},{"package":"example.com/m/internal/split/a","component":"split"},{"package":"example.com/m/internal/split/b","component":"split"},{"package":"example.com/m/internal/top","component":"top"}],"components":[{"id":"alone","incoming":0,"outgoing":0,"outgoingRatio":null,"incomingFrom":[],"outgoingTo":[],"groups":[["example.com/m/internal/alone"]]},{"id":"base","incoming":3,"outgoing":0,"outgoingRatio":0,"incomingFrom":["joined","left","split"],"outgoingTo":[],"groups":[["example.com/m/internal/base"]]},{"id":"joined","incoming":1,"outgoing":1,"outgoingRatio":0.5,"incomingFrom":["top"],"outgoingTo":["base"],"groups":[["example.com/m/internal/joined/a","example.com/m/internal/joined/b"]]},{"id":"left","incoming":1,"outgoing":2,"outgoingRatio":0.6666666666666666,"incomingFrom":["right"],"outgoingTo":["base","right"],"groups":[["example.com/m/internal/left/a"],["example.com/m/internal/left/b"]]},{"id":"right","incoming":1,"outgoing":1,"outgoingRatio":0.5,"incomingFrom":["left"],"outgoingTo":["left"],"groups":[["example.com/m/internal/right/a"],["example.com/m/internal/right/b"]]},{"id":"split","incoming":1,"outgoing":1,"outgoingRatio":0.5,"incomingFrom":["top"],"outgoingTo":["base"],"groups":[["example.com/m/internal/split/a"],["example.com/m/internal/split/b"]]},{"id":"top","incoming":0,"outgoing":2,"outgoingRatio":1,"incomingFrom":[],"outgoingTo":["joined","split"],"groups":[["example.com/m/internal/top"]]}],"edges":[{"from":"joined","to":"base","imports":[{"from":"example.com/m/internal/joined/b","to":"example.com/m/internal/base","sites":[{"file":"internal/joined/b/b.go","line":3,"column":10}]}]},{"from":"left","to":"base","imports":[{"from":"example.com/m/internal/left/a","to":"example.com/m/internal/base","sites":[{"file":"internal/left/a/a.go","line":4,"column":4}]}]},{"from":"left","to":"right","imports":[{"from":"example.com/m/internal/left/a","to":"example.com/m/internal/right/a","sites":[{"file":"internal/left/a/a.go","line":5,"column":4}]}]},{"from":"right","to":"left","imports":[{"from":"example.com/m/internal/right/b","to":"example.com/m/internal/left/b","sites":[{"file":"internal/right/b/b.go","line":3,"column":10}]}]},{"from":"split","to":"base","imports":[{"from":"example.com/m/internal/split/b","to":"example.com/m/internal/base","sites":[{"file":"internal/split/b/b.go","line":3,"column":10}]}]},{"from":"top","to":"joined","imports":[{"from":"example.com/m/internal/top","to":"example.com/m/internal/joined/a","sites":[{"file":"internal/top/top.go","line":4,"column":4}]}]},{"from":"top","to":"split","imports":[{"from":"example.com/m/internal/top","to":"example.com/m/internal/split/a","sites":[{"file":"internal/top/top.go","line":5,"column":4}]}]}],"internal":[{"from":"joined","to":"joined","imports":[{"from":"example.com/m/internal/joined/a","to":"example.com/m/internal/joined/b","sites":[{"file":"internal/joined/a/a.go","line":4,"column":4},{"file":"internal/joined/a/a.go","line":5,"column":4}]}]}],"cycles":[{"members":["left","right"],"path":[{"from":"left","to":"right","imports":[{"from":"example.com/m/internal/left/a","to":"example.com/m/internal/right/a","sites":[{"file":"internal/left/a/a.go","line":5,"column":4}]}]},{"from":"right","to":"left","imports":[{"from":"example.com/m/internal/right/b","to":"example.com/m/internal/left/b","sites":[{"file":"internal/right/b/b.go","line":3,"column":10}]}]}]}]}
 -- same.txt --
-query "component-comparison" version="3"
+query "component-comparison" version="4"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport ["example.com/m/internal/kit"]
+cycleChange "existing" cause=null
+baseCycle ["left","right"]
+path "left" "right"
+  import "example.com/m/internal/left/a" "example.com/m/internal/right/a"
+    site "internal/left/a/a.go":5:4
+path "right" "left"
+  import "example.com/m/internal/right/b" "example.com/m/internal/left/b"
+    site "internal/right/b/b.go":3:10
+currentCycle ["left","right"]
+path "left" "right"
+  import "example.com/m/internal/left/a" "example.com/m/internal/right/a"
+    site "internal/left/a/a.go":5:4
+path "right" "left"
+  import "example.com/m/internal/right/b" "example.com/m/internal/left/b"
+    site "internal/right/b/b.go":3:10
 -- ownership.txt --
-query "component-comparison" version="3"
+query "component-comparison" version="4"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport ["example.com/m/internal/kit"]
@@ -247,21 +269,51 @@ returnPath found=false
 edge removed "joined" "base"
   import "example.com/m/internal/joined/b" "example.com/m/internal/base"
     site "internal/joined/b/b.go":3:10
+cycleChange "existing" cause=null
+baseCycle ["left","right"]
+path "left" "right"
+  import "example.com/m/internal/left/a" "example.com/m/internal/right/a"
+    site "internal/left/a/a.go":5:4
+path "right" "left"
+  import "example.com/m/internal/right/b" "example.com/m/internal/left/b"
+    site "internal/right/b/b.go":3:10
+currentCycle ["left","right"]
+path "left" "right"
+  import "example.com/m/internal/left/a" "example.com/m/internal/right/a"
+    site "internal/left/a/a.go":5:4
+path "right" "left"
+  import "example.com/m/internal/right/b" "example.com/m/internal/left/b"
+    site "internal/right/b/b.go":3:10
 component "base" base={"incoming":3,"outgoing":0,"groups":1,"outgoingRatio":0} current={"incoming":2,"outgoing":0,"groups":1,"outgoingRatio":0} trend=null ownershipChanged=true incomingAdded=[] incomingRemoved=["joined"] outgoingAdded=[] outgoingRemoved=[] groupsAdded=[] groupsRemoved=[]
 component "joined" base={"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5} current={"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5} trend=null ownershipChanged=true incomingAdded=[] incomingRemoved=[] outgoingAdded=["split"] outgoingRemoved=["base"] groupsAdded=[["example.com/m/internal/joined/a"]] groupsRemoved=[["example.com/m/internal/joined/a","example.com/m/internal/joined/b"]]
 component "split" base={"incoming":1,"outgoing":1,"groups":2,"outgoingRatio":0.5} current={"incoming":2,"outgoing":1,"groups":3,"outgoingRatio":0.3333333333333333} trend=null ownershipChanged=true incomingAdded=["joined"] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=[] groupsAdded=[["example.com/m/internal/joined/b"]] groupsRemoved=[]
 -- connected.txt --
-query "component-comparison" version="3"
+query "component-comparison" version="4"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport ["example.com/m/internal/kit"]
 import added "example.com/m/internal/split/a" "example.com/m/internal/split/b"
     site "internal/split/a/a.go":3:10
+cycleChange "existing" cause=null
+baseCycle ["left","right"]
+path "left" "right"
+  import "example.com/m/internal/left/a" "example.com/m/internal/right/a"
+    site "internal/left/a/a.go":5:4
+path "right" "left"
+  import "example.com/m/internal/right/b" "example.com/m/internal/left/b"
+    site "internal/right/b/b.go":3:10
+currentCycle ["left","right"]
+path "left" "right"
+  import "example.com/m/internal/left/a" "example.com/m/internal/right/a"
+    site "internal/left/a/a.go":5:4
+path "right" "left"
+  import "example.com/m/internal/right/b" "example.com/m/internal/left/b"
+    site "internal/right/b/b.go":3:10
 component "split" base={"incoming":1,"outgoing":1,"groups":2,"outgoingRatio":0.5} current={"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5} trend={"incoming":0,"outgoing":0} ownershipChanged=false incomingAdded=[] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=[] groupsAdded=[["example.com/m/internal/split/a","example.com/m/internal/split/b"]] groupsRemoved=[["example.com/m/internal/split/a"],["example.com/m/internal/split/b"]]
 -- connected.json --
-{"query":"component-comparison","version":"3","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":["example.com/m/internal/kit"],"packages":{"added":[],"removed":[],"reassigned":[]},"imports":{"added":[{"from":"example.com/m/internal/split/a","to":"example.com/m/internal/split/b","sites":[{"file":"internal/split/a/a.go","line":3,"column":10}]}],"removed":[],"changed":[]},"edges":{"added":[],"removed":[]},"components":[{"id":"split","base":{"incoming":1,"outgoing":1,"groups":2,"outgoingRatio":0.5},"current":{"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5},"trend":{"incoming":0,"outgoing":0},"ownershipChanged":false,"incoming":{"added":[],"removed":[]},"outgoing":{"added":[],"removed":[]},"groups":{"added":[["example.com/m/internal/split/a","example.com/m/internal/split/b"]],"removed":[["example.com/m/internal/split/a"],["example.com/m/internal/split/b"]]}}]}
+{"query":"component-comparison","version":"4","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":["example.com/m/internal/kit"],"packages":{"added":[],"removed":[],"reassigned":[]},"imports":{"added":[{"from":"example.com/m/internal/split/a","to":"example.com/m/internal/split/b","sites":[{"file":"internal/split/a/a.go","line":3,"column":10}]}],"removed":[],"changed":[]},"edges":{"added":[],"removed":[]},"cycles":[{"change":"existing","cause":null,"base":[{"members":["left","right"],"path":[{"from":"left","to":"right","imports":[{"from":"example.com/m/internal/left/a","to":"example.com/m/internal/right/a","sites":[{"file":"internal/left/a/a.go","line":5,"column":4}]}]},{"from":"right","to":"left","imports":[{"from":"example.com/m/internal/right/b","to":"example.com/m/internal/left/b","sites":[{"file":"internal/right/b/b.go","line":3,"column":10}]}]}]}],"current":{"members":["left","right"],"path":[{"from":"left","to":"right","imports":[{"from":"example.com/m/internal/left/a","to":"example.com/m/internal/right/a","sites":[{"file":"internal/left/a/a.go","line":5,"column":4}]}]},{"from":"right","to":"left","imports":[{"from":"example.com/m/internal/right/b","to":"example.com/m/internal/left/b","sites":[{"file":"internal/right/b/b.go","line":3,"column":10}]}]}]}}],"components":[{"id":"split","base":{"incoming":1,"outgoing":1,"groups":2,"outgoingRatio":0.5},"current":{"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5},"trend":{"incoming":0,"outgoing":0},"ownershipChanged":false,"incoming":{"added":[],"removed":[]},"outgoing":{"added":[],"removed":[]},"groups":{"added":[["example.com/m/internal/split/a","example.com/m/internal/split/b"]],"removed":[["example.com/m/internal/split/a"],["example.com/m/internal/split/b"]]}}]}
 -- reversed.txt --
-query "component-comparison" version="3"
+query "component-comparison" version="4"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport ["example.com/m/internal/kit"]
@@ -269,3 +321,18 @@ import added "example.com/m/internal/split/b" "example.com/m/internal/split/a"
     site "internal/split/b/b.go":5:4
 import removed "example.com/m/internal/split/a" "example.com/m/internal/split/b"
     site "internal/split/a/a.go":3:10
+cycleChange "existing" cause=null
+baseCycle ["left","right"]
+path "left" "right"
+  import "example.com/m/internal/left/a" "example.com/m/internal/right/a"
+    site "internal/left/a/a.go":5:4
+path "right" "left"
+  import "example.com/m/internal/right/b" "example.com/m/internal/left/b"
+    site "internal/right/b/b.go":3:10
+currentCycle ["left","right"]
+path "left" "right"
+  import "example.com/m/internal/left/a" "example.com/m/internal/right/a"
+    site "internal/left/a/a.go":5:4
+path "right" "left"
+  import "example.com/m/internal/right/b" "example.com/m/internal/left/b"
+    site "internal/right/b/b.go":3:10

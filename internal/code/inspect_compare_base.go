@@ -2,6 +2,7 @@ package code
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"go/version"
 	"slices"
@@ -17,25 +18,25 @@ func (e ComparisonError) Error() string { return string(e) }
 // Base report errors are fixed diagnostic categories.
 const (
 	ErrBaseMalformed ComparisonError = "base report is malformed; write it again with starchart inspect -components -json"
-	ErrBaseVersion   ComparisonError = "base report is incompatible: not component report version 3"
+	ErrBaseVersion   ComparisonError = "base report is incompatible: not component report version 4"
 )
 
 // parseComponentBase accepts only the unchanged JSON output of a complete component report.
 // It builds the report again from its evidence, so false counts, owners and order fail.
-func parseComponentBase(data []byte) (ComponentInspection, error) {
+func parseComponentBase(ctx context.Context, data []byte) (ComponentInspection, error) {
 	var r ComponentInspection
 	if err := json.Unmarshal(data, &r); err != nil {
 		return ComponentInspection{}, ErrBaseMalformed
 	}
-	if r.Query != "components" || r.Version != "3" {
+	if r.Query != "components" || r.Version != "4" {
 		return ComponentInspection{}, ErrBaseVersion
 	}
 	if item := incompleteItem(r); item != "" {
 		return ComponentInspection{}, ComparisonError("base report is incomplete: " + item)
 	}
-	rebuilt, ok := rebuildComponents(r)
-	if !ok {
-		return ComponentInspection{}, ErrBaseMalformed
+	rebuilt, err := rebuildComponents(ctx, r)
+	if err != nil {
+		return ComponentInspection{}, err
 	}
 	var canonical bytes.Buffer
 	if err := json.NewEncoder(&canonical).Encode(rebuilt); err != nil || !bytes.Equal(canonical.Bytes(), data) {
@@ -72,15 +73,16 @@ func incompleteBuild(s InspectionScope, gaps []string) string {
 }
 
 // rebuildComponents measures the packages and imports of a complete report again.
-func rebuildComponents(r ComponentInspection) (ComponentInspection, bool) {
+// The error is ErrBaseMalformed or the error of the context.
+func rebuildComponents(ctx context.Context, r ComponentInspection) (ComponentInspection, error) {
 	if !validBaseScope(r.Scope) {
-		return ComponentInspection{}, false
+		return ComponentInspection{}, ErrBaseMalformed
 	}
 	ids := make([]string, 0, len(r.Components))
 	known := map[string]bool{}
 	for _, component := range r.Components {
 		if known[component.ID] {
-			return ComponentInspection{}, false
+			return ComponentInspection{}, ErrBaseMalformed
 		}
 		known[component.ID] = true
 		ids = append(ids, component.ID)
@@ -88,18 +90,18 @@ func rebuildComponents(r ComponentInspection) (ComponentInspection, bool) {
 	c := newComponentMeasurement(&model.Model{Module: r.Scope.Module, TestSupport: r.TestSupport})
 	for _, a := range r.Assignments {
 		if !known[a.Component] || !validImportPath(a.Package) || !model.Within(a.Package, r.Scope.Module) || isTestSupport(c.model, a.Package) {
-			return ComponentInspection{}, false
+			return ComponentInspection{}, ErrBaseMalformed
 		}
 		c.owners[a.Package] = a.Component
 	}
 	for _, imp := range componentImports(r) {
 		if !c.addBaseImport(imp) {
-			return ComponentInspection{}, false
+			return ComponentInspection{}, ErrBaseMalformed
 		}
 	}
 	scope := r.Scope
 	scope.Tags = canonicalTags(scope.Tags)
-	return c.report(scope, []string{}, ids), true
+	return c.report(ctx, scope, []string{}, ids)
 }
 
 func validBaseScope(s InspectionScope) bool {

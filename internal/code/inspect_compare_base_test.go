@@ -2,6 +2,7 @@ package code
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -43,7 +44,11 @@ func siteReport(owners map[string]string, ids []string, imports map[string][]Ins
 		}
 	}
 	scope := InspectionScope{Module: "example.com/m", GoVersion: new("go1.27.5"), GOOS: new("linux"), GOARCH: new("amd64"), Tags: []string{"a", "b"}, Cgo: new(false)}
-	return c.report(scope, []string{}, ids)
+	r, err := c.report(context.Background(), scope, []string{}, ids)
+	if err != nil {
+		panic(err)
+	}
+	return r
 }
 
 // sampleReport has a cycle across owners, an import within one owner and an isolated component.
@@ -62,7 +67,7 @@ func encodeReport(tb testing.TB, r any) []byte {
 
 func checkBaseError(t *testing.T, name string, data []byte, want error) {
 	t.Helper()
-	r, err := parseComponentBase(data)
+	r, err := parseComponentBase(t.Context(), data)
 	if !errors.Is(err, want) || !cmp.Equal(r, ComponentInspection{}) {
 		t.Errorf("%s = %+v, %v; want %v", name, r, err, want)
 	}
@@ -73,7 +78,7 @@ func TestComponentBaseAccepts(t *testing.T) {
 		"sample": sampleReport(),
 		"empty":  completeReport(nil, []string{"idle"}),
 	} {
-		got, err := parseComponentBase(encodeReport(t, r))
+		got, err := parseComponentBase(t.Context(), encodeReport(t, r))
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
@@ -91,10 +96,13 @@ func TestComponentBaseVersion(t *testing.T) {
 	checkBaseError(t, "version 2", []byte(`{"query":"components","version":"2","scope":{"module":"example.com/m","goVersion":"go1.27.5","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},`+
 		`"gaps":[],"testSupport":[],"component":null,"assignments":[{"package":"example.com/m/a","component":"a"}],`+
 		`"components":[{"id":"a","incoming":0,"outgoing":0,"incomingFrom":[],"outgoingTo":[]}],"edges":[],"internal":[]}`+"\n"), ErrBaseVersion)
+	checkBaseError(t, "version 3", []byte(`{"query":"components","version":"3","scope":{"module":"example.com/m","goVersion":"go1.27.5","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},`+
+		`"gaps":[],"testSupport":[],"component":null,"assignments":[{"package":"example.com/m/a","component":"a"}],`+
+		`"components":[{"id":"a","incoming":0,"outgoing":0,"outgoingRatio":null,"incomingFrom":[],"outgoingTo":[],"groups":[["example.com/m/a"]]}],"edges":[],"internal":[]}`+"\n"), ErrBaseVersion)
 	r = sampleReport()
 	r.Query = "component-comparison"
 	checkBaseError(t, "other query", encodeReport(t, r), ErrBaseVersion)
-	checkBaseError(t, "path report", encodeReport(t, InspectionPath{Version: "3", Gaps: []string{}, Steps: []InspectionStep{}}), ErrBaseVersion)
+	checkBaseError(t, "path report", encodeReport(t, InspectionPath{Version: "4", Gaps: []string{}, Steps: []InspectionStep{}}), ErrBaseVersion)
 	checkBaseError(t, "null", []byte("null\n"), ErrBaseVersion)
 }
 
@@ -184,6 +192,17 @@ func TestComponentBaseMalformed(t *testing.T) {
 			sites := &r.Edges[0].Imports[0].Sites
 			*sites = append(*sites, (*sites)[1])
 		},
+		"absent cycle": func(r *ComponentInspection) { r.Cycles = []ComponentCycle{} },
+		"null cycles":  func(r *ComponentInspection) { r.Cycles = nil },
+		"false cycle": func(r *ComponentInspection) {
+			// This cycle would hide a new cycle with component c.
+			r.Cycles[0].Members = append(r.Cycles[0].Members, "c")
+		},
+		"false cycle path": func(r *ComponentInspection) { r.Cycles[0].Path = r.Cycles[0].Path[:1] },
+		"cycle order": func(r *ComponentInspection) {
+			*r = completeReport(map[string]string{"a": "a", "b": "b", "c": "c", "d": "d"}, nil, "a>b", "b>a", "c>d", "d>c")
+			slices.Reverse(r.Cycles)
+		},
 		"no file":      func(r *ComponentInspection) { r.Edges[0].Imports[0].Sites[0].File = "" },
 		"zero line":    func(r *ComponentInspection) { r.Edges[0].Imports[0].Sites[0].Line = 0 },
 		"zero column":  func(r *ComponentInspection) { r.Edges[0].Imports[0].Sites[0].Column = 0 },
@@ -216,7 +235,7 @@ func TestComponentBaseIncompatible(t *testing.T) {
 	for item, change := range changes {
 		base := sampleReport()
 		change(&base)
-		parsed, err := parseComponentBase(encodeReport(t, base))
+		parsed, err := parseComponentBase(t.Context(), encodeReport(t, base))
 		if err != nil {
 			t.Fatalf("%s is not a valid report: %v", item, err)
 		}
@@ -241,9 +260,9 @@ func FuzzParseComponentBase(f *testing.F) {
 	f.Add(valid)
 	f.Add(encodeReport(f, completeReport(nil, []string{"idle"})))
 	f.Add(valid[:len(valid)/2])
-	f.Add([]byte(`{"query":"components","version":"3"}`))
+	f.Add([]byte(`{"query":"components","version":"4"}`))
 	f.Fuzz(func(t *testing.T, data []byte) {
-		r, err := parseComponentBase(data)
+		r, err := parseComponentBase(t.Context(), data)
 		if err != nil {
 			if _, ok := errors.AsType[ComparisonError](err); !ok || !cmp.Equal(r, ComponentInspection{}) {
 				t.Fatalf("failure = %+v, %v", r, err)
@@ -261,7 +280,7 @@ func TestComponentBaseDataPaths(t *testing.T) {
 	const outside = "../../private-marker\n.go"
 	base := sampleReport()
 	base.Edges[2].Imports[0].Sites[0].File = outside
-	parsed, err := parseComponentBase(encodeReport(t, base))
+	parsed, err := parseComponentBase(t.Context(), encodeReport(t, base))
 	if err != nil {
 		t.Fatal(err)
 	}

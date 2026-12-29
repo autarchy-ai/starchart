@@ -344,7 +344,10 @@ The report excludes test files, test support packages, the standard library and 
 It also includes dependencies that the model does not permit.
 Run the [ordinary check](#run-the-check) to find those dependencies.
 
-A high count, a high ratio or a second group is not an error. The report sets no limit and gives no quality grade.
+Each `cycle` line gives components that depend on each other, directly or through other components of the cycle.
+The `path` lines give one closed path and its import sites. The path can omit components of the cycle.
+
+A high count, a high ratio, a second group or a cycle is not an error. The report sets no limit and gives no quality grade.
 
 If the command reports `package has no component`, run `starchart` to show the package path.
 See the [component report reference](model.md#component-reports) for the fields and diagnostics.
@@ -394,7 +397,24 @@ For each new edge, `returnPath found=true` shows that the edge closes a cycle.
 The `return` lines give the path back and its import sites.
 A component cycle does not prove a Go import cycle.
 
+Each `cycleChange` line gives the change of one component cycle.
+
+| Value | Meaning |
+| --- | --- |
+| `existing` | The cycle has the same components in both reports. |
+| `new` | No component of the cycle was in a cycle. |
+| `expanded` | The cycle has a new component, or it joins old cycles. |
+| `split` | Only a part of an old cycle remains. |
+| `resolved` | The old cycle is absent. |
+
+The `baseCycle` and `currentCycle` lines give the components, and the `path` lines give the import sites.
+For a new or expanded cycle, read `cause`:
+
+- `code` shows that the cycle needs a new import.
+- `ownership` shows that only changed package owners make the cycle.
+
 A new cycle gives status `0`, because the report sets no limit.
+To get status `1` for a new or expanded cycle, add `-reject-new-cycles`.
 
 To explain one current dependency without a base report, use `-edge`.
 
@@ -409,6 +429,61 @@ See the [comparison reference](model.md#component-comparison) for the other mess
 
 If the command reports `unknown goVersion`, use a released Go toolchain.
 A development toolchain has no release version.
+
+If the command reports a different component report version, write the base report again with the current Starchart.
+
+### Reject new component cycles in CI
+
+Use this workflow to permit the existing component cycles and reject new and expanded ones.
+Replace `VERSION` with a [release](https://github.com/autarchy-ai/starchart/releases) that has the flag `-reject-new-cycles`.
+
+```yaml
+name: Component cycles
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  cycles:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Install Starchart
+        run: go install github.com/autarchy-ai/starchart/cmd/starchart@VERSION
+      - name: Reject new component cycles
+        env:
+          GOOS: linux
+          GOARCH: amd64
+          CGO_ENABLED: "0"
+        run: |
+          GOTOOLCHAIN="$(go env GOVERSION)"
+          export GOTOOLCHAIN
+          rm -f base-components.json
+          git worktree add --detach "$RUNNER_TEMP/base" HEAD^1
+          (cd "$RUNNER_TEMP/base" && starchart inspect -components -json) > base-components.json
+          starchart inspect -components -base base-components.json -reject-new-cycles
+```
+
+In a pull request job, `HEAD^1` is the base branch without the change.
+One Starchart and one Go toolchain measure the two builds.
+
+If the last step fails, read its message:
+
+- `component cycles are new or expanded` follows a complete report. Read the `cycleChange` lines. For the cause `code`, remove the new import. For the cause `ownership`, examine the `package reassigned` lines and correct the owners.
+- All other messages show that the comparison is not complete. Correct the cause and run the job again.
+
+The rule has these limits:
+
+- The base branch must already have a model with components.
+- A change of the module path or of `test_support` fails the job, because the two reports are not compatible.
+- A renamed component in an old cycle is a new member, so it fails the rule.
+- The rule examines one build. It does not find a cycle in files for a different target.
 
 ### Try a change before an edit
 
@@ -442,7 +517,7 @@ The trial changes no file.
 
 4. Read the `after` line.
    - `found=true` shows that a cycle remains. The `forward` and `return` lines give the imports that keep it.
-   - `found=false` applies only to the two components of `-edge`. Read the `edge added` lines to find new cycles.
+   - `found=false` applies only to the two components of `-edge`. Read the `cycleChange` lines to find new cycles.
 5. Read the `permission`, `restriction` and `finding` lines.
    - `permission added` or `restriction removed` shows a wider policy. It can remove a finding while the import stays.
    - `permission removed` or `restriction added` shows a narrower policy.
