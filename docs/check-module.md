@@ -204,6 +204,25 @@ They show interface calls and function values, which can lead to more callers.
 To continue from an interface call, select the callers of a method that implements the interface.
 See the [call query reference](model.md#call-queries) for the limits and the report format.
 
+### Find the implementations of an interface
+
+Before you change an interface, find the types that implement it and the sites that require them.
+
+```sh
+starchart inspect -interface example.com/app/store.Saver
+starchart inspect -tests -json -interface example.com/app/store.Saver
+```
+
+Each `type` line is a match. Its `method` lines show the type that declares each method.
+Its `use` lines show the assignments, arguments, returns, conversions and type arguments that need the match.
+
+A type with `uses=0` matches, but no known site needs it.
+
+Read the `unresolved` lines for calls through the interface. They do not identify the type that runs.
+Use `-tests` to include the types and the sites in test files.
+
+See the [implementation query reference](model.md#implementation-query) for the limits, the gaps and the report format.
+
 ### Check a type against an interface
 
 Select both names in the same production build.

@@ -1,0 +1,111 @@
+# The implementation query keeps a match, a known use and an interface call apart.
+env GOWORK=off
+env GOPROXY=off
+env GOTOOLCHAIN=local
+env GH_TOKEN=
+env CGO_ENABLED=0
+env GOOS=linux
+env GOARCH=amd64
+env GOFLAGS=
+exitcode 0 starchart inspect -interface example.com/m/store.Saver
+! stderr .
+cmpenv stdout saver.txt
+exitcode 0 starchart inspect -json -interface=example.com/m/store.Saver
+! stderr .
+cmpenv stdout saver.json
+! stdout 'PRIVATE_BODY_MARKER'
+! stdout $WORK
+
+# Test types and test sites need -tests.
+exitcode 0 starchart inspect -tests -interface example.com/m/store.Saver
+stdout ' tests=true$'
+stdout '^  type .*"variant":"internal".*"name":"Fake".* uses=1$'
+stdout '^    use .*"m_test.go".* "argument" '
+
+# An unsupported interface has a gap and no matches.
+exitcode 0 starchart inspect -interface example.com/m/store.Number
+stdout '^gaps \["types"\]$'
+! stdout '^  '
+exitcode 0 starchart inspect -json -interface example.com/m/store.Number
+stdout '"gaps":\["types"\].*"types":\[\],"otherUses":\[\],"unresolved":\[\]'
+
+exitcode 1 starchart inspect -interface example.com/m/store.File
+! stdout .
+stderr '^starchart inspect: interface selector names no interface$'
+exitcode 1 starchart inspect -interface example.com/m/store.Missing
+! stdout .
+stderr '^starchart inspect: no matching declaration in the active build$'
+exitcode 2 starchart inspect -type example.com/m/store.File
+! stdout .
+stderr '^starchart inspect: invalid arguments$'
+
+# A failed load gives no report.
+cp broken.txt broken.go
+exitcode 1 starchart inspect -json -interface example.com/m/store.Saver
+! stdout .
+stderr '^starchart inspect: check the Go build and its dependencies$'
+! stderr PRIVATE_LOAD_MARKER
+
+-- go.mod --
+module example.com/m
+
+go 1.27.0
+-- m.go --
+package m
+
+import "example.com/m/store"
+
+type Wrapper struct{ store.File }
+
+func Run(s store.Saver) { _ = "PRIVATE_BODY_MARKER"; s.Save() }
+
+func Start() store.Saver {
+	Run(&store.File{})
+	return Wrapper{}
+}
+-- m_test.go --
+package m
+
+import "testing"
+
+type Fake struct{}
+
+func (Fake) Save() {}
+
+func TestRun(*testing.T) { Run(Fake{}) }
+-- store/s.go --
+package store
+
+type Saver interface{ Save() }
+type Number interface{ ~int }
+type File struct{}
+
+func (File) Save() {}
+
+type Idle struct{}
+
+func (*Idle) Save() {}
+
+type Wrong struct{}
+
+func (Wrong) Save() error { return nil }
+-- broken.txt --
+package m
+
+var _ = PRIVATE_LOAD_MARKER
+-- saver.txt --
+query "implementations" version="1"
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
+interface {"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"type","receiver":null,"name":"Saver","site":{"file":"store/s.go","line":3,"column":6}}
+  type {"package":{"path":"example.com/m","variant":"production","forTest":null},"kind":"type","receiver":null,"name":"Wrapper","site":{"file":"m.go","line":5,"column":6}} typeArguments=[] value=true pointer=true uses=1
+    method "Save" {"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"method","receiver":"File","name":"Save","site":{"file":"store/s.go","line":7,"column":13}}
+    use {"path":"example.com/m","variant":"production","forTest":null} {"file":"m.go","line":11,"column":9} "return" from={"kind":"func","receiver":null,"name":"Start","line":9,"column":6}
+  type {"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"type","receiver":null,"name":"File","site":{"file":"store/s.go","line":5,"column":6}} typeArguments=[] value=true pointer=true uses=1
+    method "Save" {"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"method","receiver":"File","name":"Save","site":{"file":"store/s.go","line":7,"column":13}}
+    use {"path":"example.com/m","variant":"production","forTest":null} {"file":"m.go","line":10,"column":6} "argument" from={"kind":"func","receiver":null,"name":"Start","line":9,"column":6}
+  type {"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"type","receiver":null,"name":"Idle","site":{"file":"store/s.go","line":9,"column":6}} typeArguments=[] value=false pointer=true uses=0
+    method "Save" {"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"method","receiver":"Idle","name":"Save","site":{"file":"store/s.go","line":11,"column":14}}
+  unresolved {"path":"example.com/m","variant":"production","forTest":null} {"file":"m.go","line":7,"column":56} "dynamic-call" from={"kind":"func","receiver":null,"name":"Run","line":7,"column":6} callee={"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"interface-method","receiver":"Saver","name":"Save","site":{"file":"store/s.go","line":3,"column":23}}
+-- saver.json --
+{"version":"1","query":"implementations","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"results":[{"interface":{"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"type","receiver":null,"name":"Saver","site":{"file":"store/s.go","line":3,"column":6}},"types":[{"declaration":{"package":{"path":"example.com/m","variant":"production","forTest":null},"kind":"type","receiver":null,"name":"Wrapper","site":{"file":"m.go","line":5,"column":6}},"typeArguments":[],"value":true,"pointer":true,"methods":[{"name":"Save","declaration":{"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"method","receiver":"File","name":"Save","site":{"file":"store/s.go","line":7,"column":13}}}],"uses":[{"package":{"path":"example.com/m","variant":"production","forTest":null},"site":{"file":"m.go","line":11,"column":9},"use":"return","from":{"kind":"func","receiver":null,"name":"Start","line":9,"column":6}}]},{"declaration":{"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"type","receiver":null,"name":"File","site":{"file":"store/s.go","line":5,"column":6}},"typeArguments":[],"value":true,"pointer":true,"methods":[{"name":"Save","declaration":{"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"method","receiver":"File","name":"Save","site":{"file":"store/s.go","line":7,"column":13}}}],"uses":[{"package":{"path":"example.com/m","variant":"production","forTest":null},"site":{"file":"m.go","line":10,"column":6},"use":"argument","from":{"kind":"func","receiver":null,"name":"Start","line":9,"column":6}}]},{"declaration":{"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"type","receiver":null,"name":"Idle","site":{"file":"store/s.go","line":9,"column":6}},"typeArguments":[],"value":false,"pointer":true,"methods":[{"name":"Save","declaration":{"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"method","receiver":"Idle","name":"Save","site":{"file":"store/s.go","line":11,"column":14}}}],"uses":[]}],"otherUses":[],"unresolved":[{"package":{"path":"example.com/m","variant":"production","forTest":null},"site":{"file":"m.go","line":7,"column":56},"use":"dynamic-call","from":{"kind":"func","receiver":null,"name":"Run","line":7,"column":6},"callee":{"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"interface-method","receiver":"Saver","name":"Save","site":{"file":"store/s.go","line":3,"column":23}}}]}]}

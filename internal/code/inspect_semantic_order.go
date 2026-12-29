@@ -32,6 +32,19 @@ func compareCallResult(a, b InspectionCallResult) int {
 	return cmp.Or(compareSemanticDeclaration(a.Declaration, b.Declaration), compareCallee(a.To, b.To))
 }
 
+func compareMethod(a, b InspectionMethod) int {
+	return cmp.Or(cmp.Compare(a.Name, b.Name), compareCallee(a.Declaration, b.Declaration))
+}
+
+func compareImplementation(a, b InspectionImplementation) int {
+	return cmp.Or(
+		compareSemanticDeclaration(a.Declaration, b.Declaration),
+		slices.Compare(a.TypeArguments, b.TypeArguments),
+		slices.CompareFunc(a.Methods, b.Methods, compareMethod),
+		slices.CompareFunc(a.Uses, b.Uses, compareSemanticReference),
+	)
+}
+
 func compareCall(a, b InspectionCall) int {
 	return cmp.Or(compareSemanticReference(a.InspectionReference, b.InspectionReference), compareCallee(a.Callee, b.Callee))
 }

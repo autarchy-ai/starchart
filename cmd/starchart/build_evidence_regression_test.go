@@ -125,6 +125,7 @@ func buildEvidenceQueries(tests bool) map[string][]string {
 		"suggest":   {"inspect", "-suggest"},
 		"symbol":    {"inspect", "-symbol=example.com/m/a.F"},
 		"path":      {"inspect", "-path"},
+		"interface": {"inspect", "-interface=example.com/m/a.I"},
 	}
 	if !tests {
 		queries["type"] = []string{"inspect", "-type=example.com/m/a.T", "-interface=example.com/m/a.I"}

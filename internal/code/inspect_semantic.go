@@ -103,3 +103,39 @@ type ImplementsInspection struct {
 	Value     *bool                 `json:"value"`
 	Pointer   *bool                 `json:"pointer"`
 }
+
+// InspectionMethod is the declaration that satisfies one interface method.
+// Declaration is nil when no package declares its receiver.
+type InspectionMethod struct {
+	Name        string                 `json:"name"`
+	Declaration *InspectionDeclaration `json:"declaration"`
+}
+
+// InspectionImplementation is a type that satisfies an interface. Uses are the
+// sites that require it to do so, and can be empty.
+type InspectionImplementation struct {
+	Declaration   InspectionDeclaration `json:"declaration"`
+	TypeArguments []string              `json:"typeArguments"`
+	Value         bool                  `json:"value"`
+	Pointer       bool                  `json:"pointer"`
+	Methods       []InspectionMethod    `json:"methods"`
+	Uses          []InspectionReference `json:"uses"`
+}
+
+// InspectionImplementationResult has the implementations of one interface
+// variant. No record of Unresolved identifies the type that runs.
+type InspectionImplementationResult struct {
+	Interface  InspectionDeclaration      `json:"interface"`
+	Types      []InspectionImplementation `json:"types"`
+	OtherUses  []InspectionReference      `json:"otherUses"`
+	Unresolved []InspectionCall           `json:"unresolved"`
+}
+
+// ImplementationsInspection is the version 1 implementation query report.
+type ImplementationsInspection struct {
+	Version string                           `json:"version"`
+	Query   string                           `json:"query"`
+	Scope   InspectionScope                  `json:"scope"`
+	Gaps    []string                         `json:"gaps"`
+	Results []InspectionImplementationResult `json:"results"`
+}
