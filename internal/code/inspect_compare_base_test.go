@@ -19,6 +19,16 @@ const testModule = "example.com/m/"
 // completeReport gives a complete report. Each import has the form "from>to" with
 // package names below the test module, and its site is the file of the source package.
 func completeReport(owners map[string]string, ids []string, imports ...string) ComponentInspection {
+	sites := map[string][]InspectionSite{}
+	for i, imp := range imports {
+		from, _, _ := strings.Cut(imp, ">")
+		sites[imp] = append(sites[imp], InspectionSite{File: from + ".go", Line: i + 1, Column: 8})
+	}
+	return siteReport(owners, ids, sites)
+}
+
+// siteReport gives the sites of each import, for example "a>b".
+func siteReport(owners map[string]string, ids []string, imports map[string][]InspectionSite) ComponentInspection {
 	c := newComponentMeasurement(&model.Model{TestSupport: []string{testModule + "kit/..."}})
 	for name, id := range owners {
 		c.owners[testModule+name] = id
@@ -26,9 +36,11 @@ func completeReport(owners map[string]string, ids []string, imports ...string) C
 			ids = append(ids, id)
 		}
 	}
-	for i, imp := range imports {
+	for imp, sites := range imports {
 		from, to, _ := strings.Cut(imp, ">")
-		c.addSite(componentPair{testModule + from, testModule + to}, componentPair{owners[from], owners[to]}, InspectionSite{File: from + ".go", Line: i + 1, Column: 8})
+		for _, site := range sites {
+			c.addSite(componentPair{testModule + from, testModule + to}, componentPair{owners[from], owners[to]}, site)
+		}
 	}
 	scope := InspectionScope{Module: "example.com/m", GoVersion: new("go1.27.5"), GOOS: new("linux"), GOARCH: new("amd64"), Tags: []string{"a", "b"}, Cgo: new(false)}
 	return c.report(scope, []string{}, ids)

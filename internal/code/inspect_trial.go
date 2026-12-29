@@ -28,7 +28,7 @@ type Trial struct {
 	ModelName string
 }
 
-// ComponentTrial is the version 2 report of one trial. The base of the
+// ComponentTrial is the version 3 report of one trial. The base of the
 // comparison is the current build with the current model.
 type ComponentTrial struct {
 	ComponentComparison

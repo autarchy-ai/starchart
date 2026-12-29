@@ -13,7 +13,7 @@ import (
 // ErrComponentEdge reports a selected dependency that the build does not have.
 var ErrComponentEdge = errors.New("component dependency not found")
 
-// ComponentComparison is the version 2 report of the changes between two component reports.
+// ComponentComparison is the version 3 report of the changes between two component reports.
 type ComponentComparison struct {
 	Query       string            `json:"query"`
 	Version     string            `json:"version"`
@@ -40,10 +40,22 @@ type ComponentReassignment struct {
 	To      string `json:"to"`
 }
 
-// ImportChanges lists package pairs without regard to their owners.
+// ImportChanges lists package pairs, and the changed sites of pairs in both reports, without regard to owners.
 type ImportChanges struct {
 	Added   []ComponentImport `json:"added"`
 	Removed []ComponentImport `json:"removed"`
+	Changed []SiteChange      `json:"changed"`
+}
+
+// SiteChange gives the import sites that one package pair of both reports gained and lost.
+// Base and Current are the numbers of sites in the two reports.
+type SiteChange struct {
+	From    string           `json:"from"`
+	To      string           `json:"to"`
+	Base    int              `json:"base"`
+	Current int              `json:"current"`
+	Added   []InspectionSite `json:"added"`
+	Removed []InspectionSite `json:"removed"`
 }
 
 // EdgeChanges lists new edges with their return paths, and absent edges.
@@ -161,11 +173,12 @@ func compareComponentReports(ctx context.Context, base, current ComponentInspect
 	}
 	baseImports, currentImports := componentImports(base), componentImports(current)
 	r := ComponentComparison{
-		Query: "component-comparison", Version: "2", Scope: current.Scope, Gaps: current.Gaps, TestSupport: current.TestSupport,
+		Query: "component-comparison", Version: "3", Scope: current.Scope, Gaps: current.Gaps, TestSupport: current.TestSupport,
 		Packages: comparePackages(base.Assignments, current.Assignments),
 		Imports: ImportChanges{
 			Added:   missing(currentImports, baseImports, importPair),
 			Removed: missing(baseImports, currentImports, importPair),
+			Changed: siteChanges(baseImports, currentImports),
 		},
 		Edges: EdgeChanges{Added: added, Removed: missing(base.Edges, current.Edges, edgePair)},
 	}
@@ -220,6 +233,40 @@ func missing[T any, K comparable](items, other []T, key func(T) K) []T {
 		}
 	}
 	return result
+}
+
+// siteChanges compares the sites of the package pairs that both reports have.
+func siteChanges(base, current []ComponentImport) []SiteChange {
+	before := make(map[componentPair][]InspectionSite, len(base))
+	for _, imp := range base {
+		before[importPair(imp)] = imp.Sites
+	}
+	changes := []SiteChange{}
+	for _, imp := range current {
+		sites, ok := before[importPair(imp)]
+		if !ok {
+			continue
+		}
+		added, removed := unmatchedSites(imp.Sites, sites), unmatchedSites(sites, imp.Sites)
+		if len(added)+len(removed) > 0 {
+			changes = append(changes, SiteChange{From: imp.From, To: imp.To, Base: len(sites), Current: len(imp.Sites), Added: added, Removed: removed})
+		}
+	}
+	return changes
+}
+
+// unmatchedSites gives the sites that have no equal and no shifted site in other.
+// In each file, the remaining sites of the two lists match in line order as shifts.
+func unmatchedSites(sites, other []InspectionSite) []InspectionSite {
+	site := func(s InspectionSite) InspectionSite { return s }
+	shifted := map[string]int{}
+	for _, s := range missing(other, sites, site) {
+		shifted[s.File]++
+	}
+	return slices.DeleteFunc(missing(sites, other, site), func(s InspectionSite) bool {
+		shifted[s.File]--
+		return shifted[s.File] >= 0
+	})
 }
 
 func comparePackages(base, current []ComponentAssignment) PackageChanges {
