@@ -493,7 +493,7 @@ It does not combine files from other targets as the ordinary checker does.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-tests` | `false` | Include separate test variants. |
-| `-json` | `false` | Write compact JSON. Component reports have version `"3"`. Path reports, ownership reports, component comparisons, component trials, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
+| `-json` | `false` | Write compact JSON. Component reports, component comparisons and component trials have version `"3"`. Path reports, ownership reports, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
 | `-symbol` | Empty | Select a declaration and its uses in this module. With `-impact`, propose a change to one exported function, method or type. |
 | `-callers` | Empty | Show the direct calls that lead to a [function or method](#call-queries). |
 | `-callees` | Empty | Show the direct calls that start at a function or method. |
@@ -503,7 +503,7 @@ It does not combine files from other targets as the ordinary checker does.
 | `-path` | `false` | Show one shortest directed import path with a source site for each step. Requires two selectors. |
 | `-components` | `false` | Count the direct component dependencies of the production build. Show the outgoing ratio and the connected package groups of each component. |
 | `-component` | Empty | Show one component and its edges. Requires `-components` and a component ID from the model. |
-| `-base` | Empty | Show the changes since the component report in this file. Requires `-components`. With `-impact`, read the base snapshot from this file. |
+| `-base` | Empty | Show the changes since the component report in this file, with the changed import sites. Requires `-components`. With `-impact`, read the base snapshot from this file. |
 | `-edge` | Empty | Show one component dependency and its return path. Requires `-components` and `FROM:TO`. With a trial, select the cycle. |
 | `-omit` | Empty | Try the build without the imports of the second package in the first package. Requires `-components` and `PATH:PATH`. |
 | `-suggest` | `false` | Show candidate layers, component owners and package groups from imports. |
@@ -1278,9 +1278,10 @@ JSON fields are mandatory and have the order below.
 
 | Report element | Fields |
 | --- | --- |
-| Report | `query` (`"component-comparison"`), `version` (`"2"`), `scope`, `gaps`, `testSupport`, `packages`, `imports`, `edges`, `components`. |
+| Report | `query` (`"component-comparison"`), `version` (`"3"`), `scope`, `gaps`, `testSupport`, `packages`, `imports`, `edges`, `components`. |
 | Packages | `added`, `removed` with `package` and `component`. `reassigned` with `package`, `from` and `to`. |
-| Imports | `added`, `removed` with package imports. |
+| Imports | `added`, `removed` with package imports. `changed` with changed imports. |
+| Changed import | `from`, `to`, `base` and `current` with the numbers of sites, `added` and `removed` with sites. |
 | Edges | `added` with `edge` and `returnPath`. `removed` with edges. |
 | Component | `id`, `base`, `current`, `trend`, `ownershipChanged`, `incoming`, `outgoing`, `groups`. |
 | Base, current | `incoming`, `outgoing`, `groups` with the number of groups, `outgoingRatio`. |
@@ -1289,7 +1290,18 @@ JSON fields are mandatory and have the order below.
 | Groups | `added`, `removed` with groups. |
 
 `imports` compares package pairs without their owners.
-A moved import line, or one more import of the same package, is not a change.
+
+`changed` has only package pairs that both reports contain and that gained or lost an import site.
+The removal of the final site of a pair is an import in `removed`.
+A changed site does not change an edge, a neighbor or a count of neighbors.
+
+The command matches the sites of each file in line order, so a moved line alone is not a change.
+A move to a different file, or a new file name, gives one removed site and one added site for each import.
+
+A file can import one package more than once. If its lines also move, the report can give a different site of that file as the new site.
+
+If a file loses one import of a package and gains another import of the same package, the report shows no change.
+The numbers of sites stay correct.
 
 `returnPath` is a shortest path of edges from the target of a new edge back to its source.
 Between equal paths, the first sequence of component IDs applies.
@@ -1341,8 +1353,10 @@ It must have the `version`, `module` and `test_support` of the current model.
 
 It must give each production package a component. This rule excludes test support packages.
 
-The JSON report has the fields of a [component comparison](#component-comparison), with the `query` value `"component-trial"` and version `"2"`.
+The JSON report has the fields of a [component comparison](#component-comparison), with the `query` value `"component-trial"` and version `"3"`.
 `base` is the first view and `current` is the second view.
+The `changed` list of `imports` is always empty.
+
 These fields follow in the order below.
 
 | Report element | Fields |

@@ -99,6 +99,7 @@ With no query, show packages and direct imports.
                        Show the outgoing ratio and the connected package groups of each component.
   -component ID        With -components, show one component and its incoming and outgoing edges.
   -base FILE           With -components, show the changes since the component report in FILE.
+                       The changes include the import sites that each package pair gained and lost.
                        With -impact, read the base snapshot from FILE.
   -edge FROM:TO        With -components, show one dependency and its shortest return path.
                        With -omit or -model, show this cycle before and after the trial.

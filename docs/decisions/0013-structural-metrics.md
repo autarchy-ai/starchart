@@ -1,12 +1,15 @@
 # 0013: Measure changes in component dependencies
 
 Date: 2026-12-19. Proposal for [issue #118](https://github.com/OpenRAE/go-archcheck/issues/118).
+
 [Issue #206](https://github.com/autarchy-ai/starchart/issues/206) adds the package groups and the outgoing ratio.
+[Issue #208](https://github.com/autarchy-ai/starchart/issues/208) adds the changed import sites.
 
 ## User journeys
 
 - A reviewer sees one new component dependency in a pull request. They need the import sites and the return path if it closes a cycle.
 - A reviewer compares two components with the same neighbor counts. They need the packages that form separate groups and the components that mainly use others.
+- A reviewer compares two revisions with the same package pairs. They need the import sites that show where a dependency spreads or contracts.
 - A coding agent selects a component before a move. It needs to see which owners depend on it and which owners it uses.
 - A supervising agent compares two revisions. It must distinguish a boundary change from a new import and question a change in build scope.
 - CI keeps the two reports with the review. An incomplete report or a different target must stop the comparison.
@@ -85,6 +88,15 @@ Compare package pairs and owner assignments before component edges.
 Report new and removed edges, changed neighbors, changed package groups and a cycle witness for each new edge that has a return path.
 List added, removed and reassigned packages separately.
 
+For a package pair in both reports, give the added and removed import sites and the number of sites in each report.
+Keep this evidence with the imports, separate from the neighbor counts, because more sites add no neighbor.
+
+Do not identify a site by its line alone, because an edit above an import changes the line.
+Match the sites in each file first, so that a line shift is not a change.
+
+Show a move to a different file as one removed site and one added site with equal numbers.
+The report does not join the two sites, because the import path alone does not prove a move.
+
 If a shared package changes owner, show both assignments and withhold the numerical trend for affected components.
 
 Show the ratio of each revision without a trend, because the difference of two ratios hides the changed counts.
@@ -121,4 +133,8 @@ Compare two components with equal neighbor counts, one with one group and one wi
 Check the ratio of a source, a sink, a component with both directions and an isolated component.
 
 Change ownership alone, then change one import.
+
+Add a site to an existing package pair, remove one site, then remove the final site.
+Shift the lines alone, and move an import to a different file.
+
 Check stable results, incompatible targets, incomplete inputs and a malformed base report.

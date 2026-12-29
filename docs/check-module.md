@@ -372,6 +372,20 @@ Read the `import` lines to find changed code and the `package` lines to find cha
 A `package reassigned` line without an `import` line shows only an ownership change.
 The report then gives `trend=null` for each affected component.
 
+An `import changed` line shows a dependency that spreads or contracts inside an existing package pair.
+For example, this result shows one more file that imports the package.
+
+```text
+import changed "example.com/m/internal/api" "example.com/m/internal/store" base=2 current=3
+    site added "internal/api/three.go":3:10
+```
+
+`base` and `current` are the numbers of import sites. They do not change the neighbor counts of a component.
+The `import removed` line shows that the final site of a pair is absent.
+
+A moved line in one file gives no line in the report.
+An import that moves to a different file gives one `site removed` line and one `site added` line with equal numbers.
+
 `groupsAdded` and `groupsRemoved` give the changed package groups.
 For example, an import that joins two groups gives one added group and two removed groups.
 Read the `import` lines to find that import.

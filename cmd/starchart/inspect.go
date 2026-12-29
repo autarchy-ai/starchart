@@ -35,6 +35,7 @@ const inspectHelp = inspectUsage + "\n" +
 	"                       Show the outgoing ratio and the connected package groups of each component.\n" +
 	"  -component ID        With -components, show one component and its incoming and outgoing edges.\n" +
 	"  -base FILE           With -components, show the changes since the component report in FILE.\n" +
+	"                       The changes include the import sites that each package pair gained and lost.\n" +
 	"                       With -impact, read the base snapshot from FILE.\n" +
 	"  -edge FROM:TO        With -components, show one dependency and its shortest return path.\n" +
 	"                       With -omit or -model, show this cycle before and after the trial.\n" +

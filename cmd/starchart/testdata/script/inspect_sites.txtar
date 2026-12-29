@@ -1,0 +1,184 @@
+# A comparison gives the changed import sites of a package pair that stays the same.
+env GOWORK=off
+env GOPROXY=off
+env GOTOOLCHAIN=local
+env GH_TOKEN=
+env CGO_ENABLED=0
+env GOOS=linux
+env GOARCH=amd64
+env GOFLAGS=
+exitcode 0 starchart inspect -components -json
+! stderr .
+cp stdout base.json
+
+# A shift of the lines alone is not a change.
+cp shifted.txt internal/api/two.go
+exitcode 0 starchart inspect -components -base base.json
+! stderr .
+cmpenv stdout shift-report.txt
+
+# An import in one more file changes the sites, but no edge and no component. The shift stays hidden.
+cp third.txt internal/api/three.go
+exitcode 0 starchart inspect -components -base base.json
+! stderr .
+cmpenv stdout added.txt
+exitcode 0 starchart inspect -components -base base.json -json
+! stderr .
+cmpenv stdout added.json
+
+# Two of three sites remain after a removal in one file.
+exitcode 0 starchart inspect -components -json
+cp stdout three.json
+cp shared-only.txt internal/api/two.go
+exitcode 0 starchart inspect -components -base three.json
+! stderr .
+cmpenv stdout removed.txt
+
+# The removal of the final site removes the import and the edge.
+cp shared-only.txt internal/api/one.go
+rm internal/api/three.go
+exitcode 0 starchart inspect -components -base three.json
+! stderr .
+cmpenv stdout final.txt
+
+# An ownership change alone gives no import change. The new edge gives the sites in both files.
+exitcode 0 starchart inspect -components -json
+cp stdout owners.json
+cp moved.yaml architecture/model.yaml
+exitcode 0 starchart inspect -components -base owners.json
+! stderr .
+cmpenv stdout reassigned.txt
+! stdout '^import '
+exitcode 0 starchart inspect -components -base owners.json -json
+! stderr .
+cmpenv stdout reassigned.json
+
+-- go.mod --
+module example.com/m
+
+go 1.27.0
+-- architecture/model.yaml --
+version: 1
+module: example.com/m
+system: {id: m, name: M, description: A system.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: app, name: App, technology: Go, description: The application.}
+layers:
+  - {id: core, directory: internal, description: The core., uses: [], external: []}
+components:
+  - {id: alone, containers: [app], description: No dependencies., packages: [example.com/m/internal/alone]}
+  - {id: api, containers: [app], description: The interface., packages: [example.com/m/internal/api, example.com/m/internal/shared]}
+  - {id: store, containers: [app], description: The store., packages: [example.com/m/internal/store]}
+test_modules: []
+rules: []
+-- moved.yaml --
+version: 1
+module: example.com/m
+system: {id: m, name: M, description: A system.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: app, name: App, technology: Go, description: The application.}
+layers:
+  - {id: core, directory: internal, description: The core., uses: [], external: []}
+components:
+  - {id: alone, containers: [app], description: No dependencies., packages: [example.com/m/internal/alone, example.com/m/internal/shared]}
+  - {id: api, containers: [app], description: The interface., packages: [example.com/m/internal/api]}
+  - {id: store, containers: [app], description: The store., packages: [example.com/m/internal/store]}
+test_modules: []
+rules: []
+-- internal/alone/alone.go --
+package alone
+-- internal/shared/shared.go --
+package shared
+-- internal/store/store.go --
+package store
+-- internal/api/one.go --
+package api
+
+import (
+	_ "example.com/m/internal/shared"
+	_ "example.com/m/internal/store"
+)
+-- internal/api/two.go --
+package api
+
+import (
+	_ "example.com/m/internal/shared"
+	_ "example.com/m/internal/store"
+)
+-- third.txt --
+package api
+
+import _ "example.com/m/internal/store"
+-- shifted.txt --
+// Package api has a new comment, so each import is on a different line.
+package api
+
+import (
+	_ "example.com/m/internal/shared"
+
+	_ "example.com/m/internal/store"
+)
+-- shared-only.txt --
+package api
+
+import (
+	_ "example.com/m/internal/shared"
+)
+-- shift-report.txt --
+query "component-comparison" version="3"
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
+testSupport []
+-- added.txt --
+query "component-comparison" version="3"
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
+testSupport []
+import changed "example.com/m/internal/api" "example.com/m/internal/store" base=2 current=3
+    site added "internal/api/three.go":3:10
+-- added.json --
+{"query":"component-comparison","version":"3","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":[],"packages":{"added":[],"removed":[],"reassigned":[]},"imports":{"added":[],"removed":[],"changed":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/store","base":2,"current":3,"added":[{"file":"internal/api/three.go","line":3,"column":10}],"removed":[]}]},"edges":{"added":[],"removed":[]},"components":[]}
+-- removed.txt --
+query "component-comparison" version="3"
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
+testSupport []
+import changed "example.com/m/internal/api" "example.com/m/internal/store" base=3 current=2
+    site removed "internal/api/two.go":7:4
+-- final.txt --
+query "component-comparison" version="3"
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
+testSupport []
+import removed "example.com/m/internal/api" "example.com/m/internal/store"
+    site "internal/api/one.go":5:4
+    site "internal/api/three.go":3:10
+    site "internal/api/two.go":7:4
+edge removed "api" "store"
+  import "example.com/m/internal/api" "example.com/m/internal/store"
+    site "internal/api/one.go":5:4
+    site "internal/api/three.go":3:10
+    site "internal/api/two.go":7:4
+component "api" base={"incoming":0,"outgoing":1,"groups":1,"outgoingRatio":1} current={"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null} trend={"incoming":0,"outgoing":-1} ownershipChanged=false incomingAdded=[] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=["store"] groupsAdded=[] groupsRemoved=[]
+component "store" base={"incoming":1,"outgoing":0,"groups":1,"outgoingRatio":0} current={"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null} trend={"incoming":-1,"outgoing":0} ownershipChanged=false incomingAdded=[] incomingRemoved=["api"] outgoingAdded=[] outgoingRemoved=[] groupsAdded=[] groupsRemoved=[]
+-- reassigned.txt --
+query "component-comparison" version="3"
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
+testSupport []
+package reassigned "example.com/m/internal/shared" from="api" to="alone"
+edge added "api" "alone"
+  import "example.com/m/internal/api" "example.com/m/internal/shared"
+    site "internal/api/one.go":4:4
+    site "internal/api/two.go":4:4
+returnPath found=false
+component "alone" base={"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null} current={"incoming":1,"outgoing":0,"groups":2,"outgoingRatio":0} trend=null ownershipChanged=true incomingAdded=["api"] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=[] groupsAdded=[["example.com/m/internal/shared"]] groupsRemoved=[]
+component "api" base={"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null} current={"incoming":0,"outgoing":1,"groups":1,"outgoingRatio":1} trend=null ownershipChanged=true incomingAdded=[] incomingRemoved=[] outgoingAdded=["alone"] outgoingRemoved=[] groupsAdded=[["example.com/m/internal/api"]] groupsRemoved=[["example.com/m/internal/api","example.com/m/internal/shared"]]
+-- reassigned.json --
+{"query":"component-comparison","version":"3","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":[],"packages":{"added":[],"removed":[],"reassigned":[{"package":"example.com/m/internal/shared","from":"api","to":"alone"}]},"imports":{"added":[],"removed":[],"changed":[]},"edges":{"added":[{"edge":{"from":"api","to":"alone","imports":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/shared","sites":[{"file":"internal/api/one.go","line":4,"column":4},{"file":"internal/api/two.go","line":4,"column":4}]}]},"returnPath":[]}],"removed":[]},"components":[{"id":"alone","base":{"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null},"current":{"incoming":1,"outgoing":0,"groups":2,"outgoingRatio":0},"trend":null,"ownershipChanged":true,"incoming":{"added":["api"],"removed":[]},"outgoing":{"added":[],"removed":[]},"groups":{"added":[["example.com/m/internal/shared"]],"removed":[]}},{"id":"api","base":{"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null},"current":{"incoming":0,"outgoing":1,"groups":1,"outgoingRatio":1},"trend":null,"ownershipChanged":true,"incoming":{"added":[],"removed":[]},"outgoing":{"added":["alone"],"removed":[]},"groups":{"added":[["example.com/m/internal/api"]],"removed":[["example.com/m/internal/api","example.com/m/internal/shared"]]}}]}
