@@ -1,0 +1,145 @@
+# The tutorial route from a module without a model to a first check. The files
+# are the files of docs/tutorial.md.
+env GOWORK=off
+env CGO_ENABLED=0
+env GOOS=linux
+env GOARCH=amd64
+env GOFLAGS=
+env GH_TOKEN=
+env GITHUB_TOKEN=
+
+# 1. The candidates include the root package.
+exitcode 0 starchart inspect -suggest
+stdout '^candidate "\." null \["example.com/shop"\] "root-package"$'
+stdout '^candidate "internal/store" null \["example.com/shop/internal/store"\] "second-directory"$'
+
+# 2. The generated model withholds one permission, and the validator accepts its exact bytes.
+exitcode 0 starchart inspect -generate decisions.yaml
+cp stdout architecture/model.yaml
+cmp stdout want-model.yaml
+stderr '^query "generate" version="1"$'
+exitcode 0 starchart -code=false
+stdout '^starchart: no findings$'
+
+# 3. The list and the ordinary check report the same import and site.
+exitcode 0 starchart inspect -generate decisions.yaml
+stderr -count=1 '^proposal '
+stderr '^proposal "components.depends_on" "shop-api" "store"\n  import "example.com/shop/internal/store" at "shop.go":4$'
+! stderr '^unresolved '
+exitcode 1 starchart
+! stdout .
+stderr '^shop.go:4: component-dependency: component "shop-api" imports "example.com/shop/internal/store" of component "store", but the model does not list that dependency$'
+stderr '^starchart: 1 finding$'
+
+# 4. The approval of only that permission makes the check pass.
+appendfile decisions.yaml approval.yaml
+exitcode 0 starchart inspect -generate decisions.yaml
+! stderr '^(proposal|unresolved) '
+cp stdout architecture/model.yaml
+exitcode 0 starchart
+stdout '^starchart: no findings$'
+
+# 5. New decisions extend the model for a new package.
+mkdir cmd/shop
+cp main.txt cmd/shop/main.go
+exitcode 1 starchart
+stderr 'package-owner: package "example.com/shop/cmd/shop" has no component'
+exitcode 0 starchart inspect -generate more.yaml -model architecture/model.yaml
+! stderr '^(proposal|unresolved) '
+cp stdout next.yaml
+exitcode 0 starchart -model next.yaml
+stdout '^starchart: no findings$'
+
+-- go.mod --
+module example.com/shop
+
+go 1.27.0
+-- shop.go --
+// Package shop lists the items of a shop.
+package shop
+
+import "example.com/shop/internal/store"
+
+// Items returns the names of the items.
+func Items() []string { return store.Names() }
+-- internal/store/store.go --
+// Package store keeps the items.
+package store
+
+// Names returns the names of the items.
+func Names() []string { return []string{"tea"} }
+-- architecture/README --
+-- decisions.yaml --
+version: 1
+system: {id: shop, name: Shop, description: Lists the items of a shop.}
+containers:
+  - {id: library, name: Library, technology: Go, description: The Go library.}
+layers:
+  - {id: root, directory: ., description: The public package.}
+  - {id: store, directory: internal/store, description: Keeps the items.}
+components:
+  - {id: shop-api, containers: [library], description: The public package., candidate: .}
+  - {id: store, containers: [library], description: Keeps the items., candidate: internal/store}
+permissions:
+  - {field: layers.uses, id: root, value: store}
+-- approval.yaml --
+  - {field: components.depends_on, id: shop-api, value: store}
+-- main.txt --
+// Command shop prints the items.
+package main
+
+import (
+	"fmt"
+
+	"example.com/shop"
+)
+
+func main() { fmt.Println(shop.Items()) }
+-- more.yaml --
+version: 1
+containers:
+  - {id: program, name: Program, technology: Go, description: The shop command.}
+layers:
+  - {id: command, directory: cmd/shop, description: Prints the items.}
+components:
+  - {id: command, containers: [program], description: Prints the items., candidate: cmd/shop}
+permissions:
+  - {field: layers.uses, id: command, value: root}
+  - {field: components.depends_on, id: command, value: shop-api}
+-- want-model.yaml --
+version: 2
+module: example.com/shop
+system:
+  id: shop
+  name: Shop
+  description: Lists the items of a shop.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: library
+    name: Library
+    technology: Go
+    description: The Go library.
+layers:
+  - id: root
+    directory: .
+    description: The public package.
+    uses: [store]
+    external: []
+  - id: store
+    directory: internal/store
+    description: Keeps the items.
+    uses: []
+    external: []
+components:
+  - id: shop-api
+    containers: [library]
+    description: The public package.
+    packages: [example.com/shop]
+  - id: store
+    containers: [library]
+    description: Keeps the items.
+    packages: [example.com/shop/internal/store]
+test_modules: []
+rules: []

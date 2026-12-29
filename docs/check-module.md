@@ -121,16 +121,49 @@ starchart inspect -suggest -model architecture/model.yaml -tests -json
 6. Select the boundaries that agree with the intended architecture.
    For a new layer, use a valid layer directory.
    For an existing layer, keep its directory.
-7. Use the exact package paths for each new component.
-   Use the [tutorial](tutorial.md#create-the-module) for IDs, descriptions, system context and containers.
-8. Check each import at its source site.
-   Decide which layer uses, external entries with reasons, component dependencies and module permissions are necessary.
-   Check test exceptions separately.
-9. Follow the [design record procedure](#reserve-a-design-number) for a structural change.
-10. [Run the ordinary check](#run-the-check).
-    It can find additional files on other targets.
+7. [Generate the model](#generate-a-model) from the selected boundaries.
 
-Inspection writes no model and gives no permissions.
+This report writes no model and gives no permissions.
+
+### Generate a model
+
+Write your decisions in a [decisions file](model.md#model-generation) below the module root.
+The [tutorial](tutorial.md#generate-a-model-for-existing-code) shows a complete example.
+
+1. Give each new layer and component an ID and a description.
+   Select the packages of a component with a `candidate` or a `group` from the ownership report.
+2. For a new model, also give the system and its containers.
+3. Generate the model without `permissions`. Write the model and the list to new files.
+
+   ```sh
+   starchart inspect -generate decisions.yaml > model-new.yaml 2> review.txt
+   ```
+
+   For an existing model, add `-model architecture/model.yaml`.
+4. Check the exit status. With status `1`, `review.txt` has the reason and `model-new.yaml` is empty.
+5. Examine each `proposal` in `review.txt` at its import sites.
+   Add each permission that agrees with the intended architecture to `permissions`.
+
+   A `components.depends_on` entry between two layers also needs the `layers.uses` entry.
+   For a `test import` of an external package, select one of the [two alternatives](model.md#open-choices).
+6. Examine each `unresolved` line. Add the missing decision or correct the code.
+
+   If only a different target builds the package, first save this model.
+   Then set that target, for example with `GOOS`, and extend the saved model with `-model`.
+7. Generate the model again with the command of step 3. Use the same `-model` flag.
+   If the status is `0`, replace the model file.
+
+   ```sh
+   mv model-new.yaml architecture/model.yaml
+   ```
+
+8. Follow the [design record procedure](#reserve-a-design-number) for a structural change.
+9. [Run the ordinary check](#run-the-check).
+   It reports each import whose permission you did not approve.
+
+Do not redirect the output to the file that `-model` names. The shell empties that file before the command reads it.
+
+The command only adds entries. To change or remove an entry, edit the model.
 
 ### Trace a declaration
 
@@ -532,7 +565,9 @@ See the [impact reference](model.md#package-impact) for the fields and the other
 
 Change to the directory that contains the target module's `go.mod`.
 If the module has no model, create `architecture/model.yaml` there.
-Use the [tutorial model](tutorial.md#create-the-module) as a starting point.
+
+To make it from the existing packages, [generate a model](#generate-a-model).
+You can also use the [tutorial model](tutorial.md#create-the-module) as a starting point.
 
 Set `module` to the module path in `go.mod`.
 Give each package a layer directory that contains it.

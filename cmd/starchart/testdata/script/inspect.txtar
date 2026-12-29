@@ -81,7 +81,7 @@ package "example.com/m/z" "z" "production" null
 -- inventory.json --
 {"version":"1","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"packages":[{"path":"example.com/m","name":"m","variant":"production","forTest":null,"files":[{"path":"p.go","imports":[{"path":"example.com/m/z","kind":"main","module":"example.com/m","replacement":"none","line":2,"column":10}]}]},{"path":"example.com/m/z","name":"z","variant":"production","forTest":null,"files":[{"path":"z/z.go","imports":[]}]}]}
 -- help.txt --
-usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 Inspect one Go build in the current module.
 With no query, show packages and direct imports.
   -tests               Include separate test variants for inventory, -symbol, -callers, -callees, -path, -suggest or -report.
@@ -104,7 +104,9 @@ With no query, show packages and direct imports.
                        With -omit or -model, show this cycle before and after the trial.
   -omit PATH:PATH      With -components, try the build without one package import.
   -suggest             Show candidate layers, component owners and package groups from imports.
+  -generate FILE       Write a model from the decisions in FILE. Write the permission proposals to standard error.
   -model path          With -suggest, compare the packages with a local model.
+                       With -generate, add the decisions to this model.
                        With -snapshot, add the package owners of a local model.
                        With -components, try this model on the same build.
                        With -api, read this model instead of architecture/model.yaml.
@@ -146,6 +148,8 @@ FROM must be in the module.
 TO can also be a direct import of any package in the module, except C.
 The search stops at packages outside the inventory.
 Use -suggest without selectors. Give the model path relative to the module root.
+Use -generate without -tests, -json or another query. It changes no file.
+Send the model to a new file. The shell empties an existing file before the command reads it.
 Use -report with -revision and without -json or another query. It always writes JSON.
 Set GOOS, GOARCH and CGO_ENABLED for -report.
 REV is a full Git object ID. JSON is a -bind value of starchart system for consumer UNIT.
