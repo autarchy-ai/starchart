@@ -31,6 +31,9 @@ var modelSchema []byte
 //go:embed model-v2.schema.json
 var modelV2Schema []byte
 
+//go:embed decisions.schema.json
+var decisionsSchema []byte
+
 //go:embed system.schema.json
 var systemSchema []byte
 
@@ -44,7 +47,12 @@ var moduleCompiled = sync.OnceValues(func() (*jsonschema.Schema, error) { return
 
 //nolint:gochecknoglobals // Compile each embedded schema once for the process.
 var moduleV2Compiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
-	return compileAt(modelV2Schema, "https://github.com/autarchy-ai/starchart/schema/model-v2.schema.json")
+	return compileAt(modelV2Schema, modelV2ID)
+})
+
+//nolint:gochecknoglobals // Compile each embedded schema once for the process.
+var decisionsCompiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileAt(decisionsSchema, "https://github.com/autarchy-ai/starchart/schema/decisions.schema.json")
 })
 
 //nolint:gochecknoglobals // Compile each embedded schema once for the process.
@@ -56,6 +64,11 @@ var systemCompiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
 var reportCompiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
 	return compileAt(importReportSchema, "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json")
 })
+
+// ValidateDecisions validates the decisions that add entries to a model.
+func ValidateDecisions(document any) ([]Violation, error) {
+	return validateCached(document, decisionsCompiled)
+}
 
 // ValidateSystem validates the separate system document.
 func ValidateSystem(document any) ([]Violation, error) {
@@ -101,6 +114,9 @@ func compiledFor(version any) func() (*jsonschema.Schema, error) {
 
 // id is the identifier of the schema, as its $id states.
 const id = "https://github.com/autarchy-ai/starchart/schema/model.schema.json"
+
+// modelV2ID is the identifier of the version 2 schema. The decisions schema refers to it.
+const modelV2ID = "https://github.com/autarchy-ai/starchart/schema/model-v2.schema.json"
 
 // A Violation is one value of a model that breaks the schema.
 type Violation struct {
@@ -193,7 +209,10 @@ func collect(e *jsonschema.ValidationError, p *message.Printer, violations *[]Vi
 // offlineLoader forbids file and network resolution outside embedded resources.
 type offlineLoader struct{}
 
-func (offlineLoader) Load(string) (any, error) {
+func (offlineLoader) Load(url string) (any, error) {
+	if url == modelV2ID {
+		return jsonschema.UnmarshalJSON(bytes.NewReader(modelV2Schema))
+	}
 	return nil, errors.New("external schema loading is disabled")
 }
 

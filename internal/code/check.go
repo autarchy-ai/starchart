@@ -13,7 +13,12 @@ import (
 // Check compares the code with the model. The findings about the model
 // itself name location, the path of the model file.
 func Check(m *model.Model, location string, g Graph) []finding.Finding {
-	c := checker{model: m, graph: g, location: location}
+	return finding.Sort(checkGraph(m, location, g).findings)
+}
+
+// checkGraph returns the checker after each check of the code.
+func checkGraph(m *model.Model, location string, g Graph) *checker {
+	c := &checker{model: m, graph: g, location: location}
 	c.checkModule()
 	for _, name := range g.Unread {
 		c.add(finding.Finding{
@@ -28,7 +33,7 @@ func Check(m *model.Model, location string, g Graph) []finding.Finding {
 		c.checkPackage(p)
 	}
 	c.checkUnused()
-	return finding.Sort(c.findings)
+	return c
 }
 
 // checker collects the findings of one comparison of the code with the model.
@@ -37,10 +42,26 @@ type checker struct {
 	graph    Graph
 	location string
 	findings []finding.Finding
+	// denied are the imports in findings that need a permission.
+	denied []deniedImport
+}
+
+// A deniedImport is an import with the missing permissions that can allow it.
+// For a test file, the test module entry replaces the other external entries.
+type deniedImport struct {
+	finding finding.Finding
+	site    ImportSite
+	entries []PolicyEntry
 }
 
 func (c *checker) add(f finding.Finding) {
 	c.findings = append(c.findings, f)
+}
+
+// deny adds the finding of an import and records the missing permissions.
+func (c *checker) deny(found finding.Finding, f File, imp Import, entries ...PolicyEntry) {
+	c.add(found)
+	c.denied = append(c.denied, deniedImport{found, ImportSite{Path: imp.Path, File: f.Name, Line: imp.Line, Test: f.Test}, entries})
 }
 
 func (c *checker) checkModule() {
@@ -140,12 +161,12 @@ func (c *checker) checkFile(pkg string, layer model.Layer, owner *model.Componen
 func (c *checker) checkInternal(layer model.Layer, owner *model.Component, support bool, f File, imp Import) {
 	target, ok := model.LayerOf(c.model, imp.Path)
 	if ok && target.ID != layer.ID && !slices.Contains(layer.Uses, target.ID) {
-		c.add(finding.Finding{
+		c.deny(finding.Finding{
 			Location: location(f, imp.Line),
 			Rule:     finding.LayerUse,
 			Message:  fmt.Sprintf("layer %q imports %q of layer %q, which it does not use", layer.ID, imp.Path, target.ID),
 			Fix:      fmt.Sprintf("Use a package of a layer that %q uses, or add %q to its uses in a design step.", layer.ID, target.ID),
-		})
+		}, f, imp, PolicyEntry{Field: model.FieldUses, ID: layer.ID, Value: target.ID})
 	}
 	if isTestSupport(c.model, imp.Path) && !f.Test && !support {
 		c.add(finding.Finding{
@@ -163,38 +184,48 @@ func (c *checker) checkInternal(layer model.Layer, owner *model.Component, suppo
 	if owner == nil || !ok || targetOwner.ID == owner.ID || slices.Contains(owner.DependsOn, targetOwner.ID) {
 		return
 	}
-	c.add(finding.Finding{
+	c.deny(finding.Finding{
 		Location: location(f, imp.Line),
 		Rule:     finding.ComponentDependency,
 		Message:  fmt.Sprintf("component %q imports %q of component %q, but the model does not list that dependency", owner.ID, imp.Path, targetOwner.ID),
 		Fix:      fmt.Sprintf("Use a component that %q depends on, or add the dependency in a design step.", owner.ID),
-	})
+	}, f, imp, PolicyEntry{Field: model.FieldDependsOn, ID: owner.ID, Value: targetOwner.ID})
 }
 
 // checkExternal checks an import of a package of another module.
 func (c *checker) checkExternal(layer model.Layer, owner *model.Component, f File, imp Import) {
-	testModule := f.Test && slices.Contains(c.model.TestModules, imp.Module)
+	if f.Test && slices.Contains(c.model.TestModules, imp.Module) {
+		return
+	}
 	allowed := slices.ContainsFunc(layer.External, func(e model.External) bool {
 		return model.MatchExternal(e.Path, imp.Path, imp.Module)
 	})
-	if !allowed && !testModule {
-		c.add(finding.Finding{
-			Location: location(f, imp.Line),
-			Rule:     finding.External,
-			Message:  fmt.Sprintf("layer %q imports %q from module %q, which no external entry of the layer allows", layer.ID, imp.Path, imp.Module),
-			Fix:      "Add an external entry with a reason to the layer in a design step, or remove the import.",
-		})
+	missingModule := owner != nil && !slices.Contains(owner.Modules, imp.Module)
+	if allowed && !missingModule {
 		return
 	}
-	if owner == nil || testModule || slices.Contains(owner.Modules, imp.Module) {
-		return
+	var entries []PolicyEntry
+	if !allowed {
+		entries = append(entries, PolicyEntry{Field: model.FieldExternal, ID: layer.ID, Value: imp.Path})
 	}
-	c.add(finding.Finding{
+	if missingModule {
+		entries = append(entries, PolicyEntry{Field: model.FieldModules, ID: owner.ID, Value: imp.Module})
+	}
+	if f.Test {
+		entries = append(entries, PolicyEntry{Field: model.FieldTestModules, ID: "", Value: imp.Module})
+	}
+	found := finding.Finding{
 		Location: location(f, imp.Line),
-		Rule:     finding.ComponentModule,
-		Message:  fmt.Sprintf("component %q imports %q from module %q, which the component does not list", owner.ID, imp.Path, imp.Module),
-		Fix:      fmt.Sprintf("Add module %q to the modules of component %q in a design step.", imp.Module, owner.ID),
-	})
+		Rule:     finding.External,
+		Message:  fmt.Sprintf("layer %q imports %q from module %q, which no external entry of the layer allows", layer.ID, imp.Path, imp.Module),
+		Fix:      "Add an external entry with a reason to the layer in a design step, or remove the import.",
+	}
+	if allowed {
+		found.Rule = finding.ComponentModule
+		found.Message = fmt.Sprintf("component %q imports %q from module %q, which the component does not list", owner.ID, imp.Path, imp.Module)
+		found.Fix = fmt.Sprintf("Add module %q to the modules of component %q in a design step.", imp.Module, owner.ID)
+	}
+	c.deny(found, f, imp, entries...)
 }
 
 // checkUnused reports each component dependency and external entry that no

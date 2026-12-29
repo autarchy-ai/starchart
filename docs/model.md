@@ -450,7 +450,7 @@ See [Check reservation tags](check-module.md#check-reservation-tags) for the ste
 starchart [-model path] [-designs dir] [-base-model path -base-designs path] [-reservations path] [-code=false]
 starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 starchart reserve -repo owner/name -issue N [-designs dir]
-starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 ```
 
 All forms use the module root as the working directory.
@@ -473,15 +473,15 @@ Module checks and `reserve` also accept a leading `./`, a trailing separator and
 
 | Exit status | Check | Reserve | Inspect | View |
 | --- | --- | --- | --- | --- |
-| `0` | No findings. The checker prints `starchart: no findings` to standard output. | The command prints the reserved number to standard output. | A complete report on standard output. | A complete report on standard output. |
-| `1` | Findings or an error on standard error. | An error. The command writes diagnostics to standard error. | A fixed diagnostic or, for `-components`, model findings on standard error. | An error or model finding on standard error. |
+| `0` | No findings. The checker prints `starchart: no findings` to standard output. | The command prints the reserved number to standard output. | A complete report on standard output. `-generate` also writes its list to standard error. | A complete report on standard output. |
+| `1` | Findings or an error on standard error. | An error. The command writes diagnostics to standard error. | A fixed diagnostic or, for `-components` and `-generate`, findings on standard error. | An error or model finding on standard error. |
 | `2` | Usage error or a request for help. | Usage error or a request for help. | Usage error or a request for help. | Usage error or a request for help. |
 
 ## Inspection
 
-`starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]` reads one active build without design records.
+`starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]` reads one active build without design records.
 
-Only `-components`, `-api`, `-suggest -model path` and `-snapshot REVISION -model path` read an architecture model.
+Only `-components`, `-api`, `-suggest -model path`, `-generate FILE -model path` and `-snapshot REVISION -model path` read an architecture model.
 With `-model path`, `-components` reads a second model for a [trial](#component-trial).
 
 `-impact` reads reports and loads no build.
@@ -507,7 +507,8 @@ It does not combine files from other targets as the ordinary checker does.
 | `-edge` | Empty | Show one component dependency and its return path. Requires `-components` and `FROM:TO`. With a trial, select the cycle. |
 | `-omit` | Empty | Try the build without the imports of the second package in the first package. Requires `-components` and `PATH:PATH`. |
 | `-suggest` | `false` | Show candidate layers, component owners and package groups from imports. |
-| `-model path` | None | Use a validated model with `-suggest`, `-snapshot`, `-components` or `-api` only. With `-components`, try this model on the same build. With `-api`, the default is `architecture/model.yaml`. |
+| `-generate` | Empty | Write a [model from the decisions](#model-generation) in this file. Does not permit `-tests`, `-json` or another query. |
+| `-model path` | None | Use a validated model with `-suggest`, `-generate`, `-snapshot`, `-components` or `-api` only. With `-components`, try this model on the same build. With `-api`, the default is `architecture/model.yaml`. |
 | `-snapshot` | Empty | Write a JSON snapshot with this commit ID. The snapshot always includes tests. |
 | `-impact` | `false` | Show the owners, importers, candidate tests and declaration uses of a change. Requires `-base`. |
 | `-package` | Empty | Propose a change to this package. Requires `-impact`. |
@@ -529,7 +530,7 @@ With `-path`, exactly two operands are required after the flags.
 
 The command accepts `-suggest` with `-tests`, `-json` and an optional `-model path` or `-model=path`.
 It rejects operands and combinations with an active `-path`, `-components`, `-symbol`, `-callers`, `-callees`, `-to`, `-type` or `-interface`.
-An explicit model requires a final true value for `-suggest` or `-components`, or `-snapshot` or `-api`.
+An explicit model requires a final true value for `-suggest` or `-components`, or `-generate`, `-snapshot` or `-api`.
 
 Each model argument must be a nonempty relative path with forward slashes.
 Each segment must match `^[A-Za-z0-9_.-]+$` and must differ from `.` and `..`.
@@ -669,6 +670,82 @@ A module mismatch gives status 1 with `starchart inspect: model module does not 
 The common inventory errors apply.
 
 See the [ownership report](../architecture/inspection.md#ownership-report-version-2) for grouping rules, reasons, field order and text output.
+
+### Model generation
+
+`starchart inspect -generate FILE [-model path]` makes a model from the decisions in `FILE` and the packages of the module.
+It writes the model to standard output and a list of open choices to standard error.
+It changes no file and does not read the default model.
+
+Without `-model`, the result is a new version 2 model.
+
+With `-model`, the result is that model with the new entries. The existing values, comments and format version stay the same.
+Blank lines and line breaks in long text can change.
+
+See [Generate a model](check-module.md#generate-a-model) for the procedure.
+
+#### Decisions file
+
+The file contains one YAML document of 1 MiB or less.
+The [decisions schema](../schema/decisions.schema.json) defines the format.
+
+| Field | Content |
+| --- | --- |
+| `version` | The integer `1`. This field is mandatory. |
+| `system` | The system of a new model. It is mandatory without `-model` and not valid with `-model`. |
+| `people`, `external_systems`, `relationships`, `containers` | New entries with the fields of the [model](#contents). |
+| `layers` | New layers with `id`, `directory` and `description`. |
+| `components` | New components with `id`, `containers`, `description`, and either `candidate` or `group`. |
+| `permissions` | Approved permissions with `field`, `id`, `value` and `reason`. |
+
+`candidate` is the directory of a candidate in the [ownership report](#ownership-candidates), and `group` is the ID of an import group.
+The component gets the exact paths of the packages in the selection.
+The selections include test variants, as `-suggest -tests` does.
+
+A layer or a component cannot contain a permission. Each permission needs one of these entries:
+
+| `field` | `id` | `value` |
+| --- | --- | --- |
+| `layers.uses` | Layer | Layer that it can import |
+| `layers.external` | Layer | Import path of an external package. Only this field has a `reason`, which is mandatory. |
+| `components.depends_on` | Component | Component that it can import |
+| `components.modules` | Component | Path of an external module |
+| `test_modules` | None | Path of an external module that each test file can import |
+
+#### Open choices
+
+The list on standard error has the scope and the gaps of the build and then these lines:
+
+| Line | Meaning |
+| --- | --- |
+| `proposal FIELD ID VALUE` | A permission that can allow an import and that the model does not have |
+| `  import PATH at FILE:LINE` | An import that the proposal above it can permit |
+| `  test import PATH at FILE:LINE` | The same for an import in a test file |
+| `unresolved LOCATION RULE MESSAGE FIX` | A different finding of the [code checks](#code-checks), for example a package without an owner |
+
+A test import of an external package has two alternatives:
+
+- `layers.external` and `components.modules` permit it only for that layer and component, but also in production files.
+- `test_modules` permits the module only in test files, but for each layer and component.
+
+An import never adds a permission to the model.
+The proposals use the same evidence as the ordinary check, which includes files for other targets.
+The candidates and groups use only the active build.
+
+The list does not include the results of [path and method checks](#path-and-method-checks), [exported APIs](#exported-apis) or design records.
+
+#### Conflicts
+
+Status `0` means that the model is valid. The list can still contain open choices.
+
+These conditions give status `1`, a diagnostic and no model:
+
+- A selection that is not a candidate or group of the build
+- An approved permission that does not equal a proposal, for example an external pattern
+- A permission that is in the file more than one time
+- A second relationship with the same `from` and `to`
+- A model that breaks the [model checks](#model-checks), for example with a repeated ID or an overlapping package
+- An existing model that is not valid, that has a YAML alias or that describes a different module
 
 ### Import reports
 
