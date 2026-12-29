@@ -3,6 +3,7 @@ package code
 import (
 	"context"
 	"go/ast"
+	"go/token"
 	"go/types"
 
 	"golang.org/x/tools/go/packages"
@@ -13,10 +14,13 @@ type referenceScanner struct {
 	build    inspectionBuild
 	pkg      *packages.Package
 	identity InspectionIdentity
-	// lists gives the lists that receive each use of an original object.
-	lists func(types.Object) []*[]InspectionReference
-	calls map[*ast.Ident]string
-	err   error
+	// recorder gives the function that receives each use of an original object,
+	// or nil to ignore it. The object is nil for a call of a function value.
+	recorder func(types.Object) func(InspectionReference)
+	calls    map[*ast.Ident]string
+	// caller is the enclosing declaration, or nil in a package initializer.
+	caller *types.Func
+	err    error
 }
 
 func (b inspectionBuild) references(ctx context.Context, declarations []selectedDeclaration, r *SymbolInspection) error {
@@ -43,15 +47,21 @@ func (b inspectionBuild) references(ctx context.Context, declarations []selected
 // their results. It returns false when a file has no typed original syntax,
 // and scans the other files.
 func (b inspectionBuild) scanReferences(ctx context.Context, entry inspectedPackage, targets map[types.Object]int, results []InspectionSymbolResult) (bool, error) {
-	complete := true
-	scanner := newReferenceScanner(b, entry, func(obj types.Object) []*[]InspectionReference {
-		if index, ok := targets[obj]; ok {
-			return []*[]InspectionReference{&results[index].References}
+	scanner := newReferenceScanner(b, entry, func(obj types.Object) func(InspectionReference) {
+		index, ok := targets[obj]
+		if !ok {
+			return nil
 		}
-		return nil
+		return func(ref InspectionReference) { results[index].References = append(results[index].References, ref) }
 	})
-	for _, name := range entry.pkg.GoFiles {
-		typed, err := scanner.scanFile(ctx, name)
+	return scanner.scanFiles(ctx)
+}
+
+// scanFiles returns false when a file has no typed original syntax, and scans the other files.
+func (s *referenceScanner) scanFiles(ctx context.Context) (bool, error) {
+	complete := true
+	for _, name := range s.pkg.GoFiles {
+		typed, err := s.scanFile(ctx, name)
 		if err != nil {
 			return false, err
 		}
@@ -60,9 +70,9 @@ func (b inspectionBuild) scanReferences(ctx context.Context, entry inspectedPack
 	return complete, nil
 }
 
-func newReferenceScanner(b inspectionBuild, entry inspectedPackage, lists func(types.Object) []*[]InspectionReference) *referenceScanner {
+func newReferenceScanner(b inspectionBuild, entry inspectedPackage, recorder func(types.Object) func(InspectionReference)) *referenceScanner {
 	identity := InspectionIdentity{Path: entry.report.Path, Variant: entry.report.Variant, ForTest: entry.report.ForTest}
-	return &referenceScanner{build: b, pkg: entry.pkg, identity: identity, lists: lists}
+	return &referenceScanner{build: b, pkg: entry.pkg, identity: identity, recorder: recorder}
 }
 
 // scanFile returns false when the file has no typed original syntax.
@@ -90,6 +100,9 @@ func (s *referenceScanner) scan(ctx context.Context, node ast.Node, from Inspect
 			return false
 		case *ast.CallExpr:
 			s.call(n)
+			s.functionCall(n, from)
+		case *ast.RangeStmt:
+			s.functionRange(n, from)
 		case *ast.SelectorExpr:
 			s.selection(n)
 		case *ast.Ident:
@@ -113,6 +126,8 @@ func (s *referenceScanner) scanFunction(ctx context.Context, fn *ast.FuncDecl) {
 		s.err = err
 		return
 	}
+	s.caller = obj
+	defer func() { s.caller = nil }()
 	from := InspectionFrom{Kind: "func", Name: new(fn.Name.Name), Line: new(site.Line), Column: new(site.Column)}
 	if receiver, ok := methodReceiver(obj).(*types.Named); ok {
 		from.Kind = "method"
@@ -141,15 +156,6 @@ func (s *referenceScanner) identifier(id *ast.Ident, from InspectionFrom) {
 	if obj == nil {
 		return
 	}
-	lists := s.lists(semanticOrigin(obj))
-	if len(lists) == 0 {
-		return
-	}
-	site, err := semanticSite(s.pkg, s.build.root, id.Pos())
-	if err != nil {
-		s.err = err
-		return
-	}
 	use := s.calls[id]
 	if use == "" {
 		use = "reference"
@@ -157,8 +163,80 @@ func (s *referenceScanner) identifier(id *ast.Ident, from InspectionFrom) {
 			use = "value"
 		}
 	}
-	for _, list := range lists {
-		*list = append(*list, InspectionReference{Package: s.identity, Site: site, Use: use, From: from})
+	s.record(semanticOrigin(obj), id.Pos(), use, from)
+}
+
+func (s *referenceScanner) record(obj types.Object, pos token.Pos, use string, from InspectionFrom) {
+	record := s.recorder(obj)
+	if record == nil {
+		return
+	}
+	site, err := semanticSite(s.pkg, s.build.root, pos)
+	if err != nil {
+		s.err = err
+		return
+	}
+	record(InspectionReference{Package: s.identity, Site: site, Use: use, From: from})
+}
+
+// functionCall records a call of a function value. A conversion and a call of
+// a builtin function call no function value. The calls in the body of a
+// function literal belong to the enclosing declaration.
+func (s *referenceScanner) functionCall(call *ast.CallExpr, from InspectionFrom) {
+	info := s.pkg.TypesInfo
+	if _, literal := ast.Unparen(call.Fun).(*ast.FuncLit); literal || info.Types[call.Fun].IsType() || info.Types[call.Fun].IsBuiltin() {
+		return
+	}
+	if _, declared := typeutil.Callee(info, call).(*types.Func); declared {
+		return
+	}
+	pos := call.Lparen
+	if id := calleeIdentifier(info, call.Fun); id != nil {
+		pos = id.Pos()
+	}
+	s.record(nil, pos, dynamicCallUse, from)
+}
+
+// functionRange records the call that a range over a function value makes.
+func (s *referenceScanner) functionRange(stmt *ast.RangeStmt, from InspectionFrom) {
+	typ := s.pkg.TypesInfo.TypeOf(stmt.X)
+	if typ == nil {
+		s.err = ErrInspectionIncomplete
+		return
+	}
+	if function, _ := functionType(typ); function {
+		s.record(nil, stmt.Range, dynamicCallUse, from)
+	}
+}
+
+// functionType reports whether a range operand is a function. For a type
+// parameter, it reads the constraint. The compiler permits a range only if all
+// permitted types have one underlying type, so one function type is sufficient.
+// It gives limited=false for a constraint that permits all types.
+func functionType(typ types.Type) (function, limited bool) {
+	switch typ := typ.Underlying().(type) {
+	case *types.Signature:
+		return true, true
+	case *types.Interface:
+		// A type must be in each embedded element.
+		for element := range typ.EmbeddedTypes() {
+			if f, l := functionType(element); l {
+				function = f && (function || !limited)
+				limited = true
+			}
+		}
+		return function, limited
+	case *types.Union:
+		for term := range typ.Terms() {
+			f, l := functionType(term.Type())
+			if !l {
+				return false, false
+			}
+			function = function || f
+		}
+		return function, true
+	default:
+		return false, true
 	}
 }
 

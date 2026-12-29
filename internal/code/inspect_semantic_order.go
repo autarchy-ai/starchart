@@ -19,20 +19,25 @@ func compareSemanticIdentity(a, b InspectionIdentity) int {
 }
 
 func compareSemanticSite(a, b *InspectionSite) int {
-	if a == nil {
-		if b == nil {
-			return 0
-		}
-		return -1
-	}
-	if b == nil {
-		return 1
-	}
-	return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column))
+	return compareOptional(a, b, func(a, b InspectionSite) int {
+		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line), cmp.Compare(a.Column, b.Column))
+	})
 }
 
 func compareSemanticDeclaration(a, b InspectionDeclaration) int {
 	return cmp.Or(compareSemanticIdentity(a.Package, b.Package), cmp.Compare(a.Kind, b.Kind), compareNullable(a.Receiver, b.Receiver), cmp.Compare(a.Name, b.Name), compareSemanticSite(a.Site, b.Site))
+}
+
+func compareCallResult(a, b InspectionCallResult) int {
+	return cmp.Or(compareSemanticDeclaration(a.Declaration, b.Declaration), compareCallee(a.To, b.To))
+}
+
+func compareCall(a, b InspectionCall) int {
+	return cmp.Or(compareSemanticReference(a.InspectionReference, b.InspectionReference), compareCallee(a.Callee, b.Callee))
+}
+
+func compareCallee(a, b *InspectionDeclaration) int {
+	return compareOptional(a, b, compareSemanticDeclaration)
 }
 
 func compareSemanticReference(a, b InspectionReference) int {

@@ -36,6 +36,14 @@ func inspectionRenderer(ctx context.Context, dir string, opts inspectOptions) (f
 		r, err := code.InspectSymbol(ctx, dir, opts.tests, opts.symbol)
 		return func(w io.Writer) error { return renderSymbolInspection(w, r, opts.json) }, err
 	}
+	if opts.callers != (code.Selector{}) || opts.callees != (code.Selector{}) {
+		query := code.CallQuery{Selector: opts.callees, To: opts.callEnd}
+		if opts.callers != (code.Selector{}) {
+			query.Selector, query.Callers = opts.callers, true
+		}
+		r, err := code.InspectCalls(ctx, dir, opts.tests, query)
+		return func(w io.Writer) error { return renderCallInspection(w, r, opts.json) }, err
+	}
 	if opts.typ != (code.Selector{}) {
 		r, err := code.InspectImplements(ctx, dir, opts.typ, opts.iface)
 		return func(w io.Writer) error { return renderImplementsInspection(w, r, opts.json) }, err
@@ -60,12 +68,54 @@ func renderSymbolInspection(w io.Writer, r code.SymbolInspection, jsonOutput boo
 }
 
 func renderSymbolResult(w io.Writer, r code.InspectionSymbolResult) error {
-	d := r.Declaration
-	if err := inspectionLine(w, "declaration %s %s %s %s %s\n", d.Package, d.Kind, d.Receiver, d.Name, d.Site); err != nil {
+	if err := renderDeclaration(w, r.Declaration); err != nil {
 		return err
 	}
 	for _, ref := range r.References {
 		if err := inspectionLine(w, "  reference %s %s %s from=%s\n", ref.Package, ref.Site, ref.Use, ref.From); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renderDeclaration(w io.Writer, d code.InspectionDeclaration) error {
+	return inspectionLine(w, "declaration %s %s %s %s %s\n", d.Package, d.Kind, d.Receiver, d.Name, d.Site)
+}
+
+func renderCallInspection(w io.Writer, r code.CallInspection, jsonOutput bool) error {
+	if jsonOutput {
+		return json.NewEncoder(w).Encode(r)
+	}
+	if err := renderSemanticHeader(w, r.Query, r.Version, r.Scope, r.Gaps); err != nil {
+		return err
+	}
+	for _, result := range r.Results {
+		if err := renderCallResult(w, result); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renderCallResult(w io.Writer, r code.InspectionCallResult) error {
+	if err := renderDeclaration(w, r.Declaration); err != nil {
+		return err
+	}
+	if r.To != nil {
+		if err := inspectionLine(w, "  to %s found=%s\n", r.To, r.Found); err != nil {
+			return err
+		}
+	}
+	if err := renderCalls(w, "  call", r.Calls); err != nil {
+		return err
+	}
+	return renderCalls(w, "  unresolved", r.Unresolved)
+}
+
+func renderCalls(w io.Writer, label string, calls []code.InspectionCall) error {
+	for _, c := range calls {
+		if err := inspectionLine(w, label+" %s %s %s from=%s callee=%s\n", c.Package, c.Site, c.Use, c.From, c.Callee); err != nil {
 			return err
 		}
 	}

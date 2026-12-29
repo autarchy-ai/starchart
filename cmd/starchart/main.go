@@ -5,7 +5,7 @@
 //	starchart [-model path] [-designs dir] [-base-model path] [-base-designs path] [-reservations path] [-code=false]
 //	starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 //	starchart reserve -repo owner/name -issue N [-designs dir]
-//	starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+//	starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 //	starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]...
 //
 // The command checks the model, design records, and Go packages. The path and
@@ -45,7 +45,8 @@
 // runs neither Git nor tests.
 // The -api query prints the actual Go interfaces for one API configuration of
 // the model. The command never changes the declared interfaces.
-// Use -symbol to select a declaration and its module uses. Use -type with
+// Use -symbol to select a declaration and its module uses. Use -callers or -callees
+// to follow direct calls, and -to to show one shortest call path. Use -type with
 // -interface to check value and pointer satisfaction.
 //
 // See docs/model.md for selectors, report fields, evidence limits and diagnostics.

@@ -16,14 +16,17 @@ import (
 	"github.com/autarchy-ai/starchart/internal/model"
 )
 
-const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]"
+const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]"
 const inspectHelp = inspectUsage + "\n" +
 	"Inspect one Go build in the current module.\n" +
 	"With no query, show packages and direct imports.\n" +
-	"  -tests               Include separate test variants for inventory, -symbol, -path, -suggest or -report.\n" +
+	"  -tests               Include separate test variants for inventory, -symbol, -callers, -callees, -path, -suggest or -report.\n" +
 	"  -json                Write JSON. Each report has its own version.\n" +
 	"  -symbol selector     Show a declaration and its uses in this module.\n" +
 	"                       With -impact, propose a change to one exported function, method or type.\n" +
+	"  -callers selector    Show the direct calls that lead to a function or method.\n" +
+	"  -callees selector    Show the direct calls that start at a function or method.\n" +
+	"  -to selector         With -callers or -callees, show one shortest path of direct calls.\n" +
 	"  -type selector       Check the value and pointer against -interface.\n" +
 	"  -interface selector  Select the interface for -type.\n" +
 	"  -path                Show one shortest import path and its source sites.\n" +
@@ -65,7 +68,9 @@ const inspectHelp = inspectUsage + "\n" +
 	"Write the changed names with git diff --name-only -z --no-renames BASE HEAD.\n" +
 	"Use complete, different commit IDs. An impact report does not permit you to omit tests.\n" +
 	"An impact report does not compare function bodies or type definitions, and it does not show compatibility.\n" +
-	"Use import/path.Name or, for -symbol only, import/path.Receiver.Method.\n" +
+	"Use import/path.Name or, except for -type and -interface, import/path.Receiver.Method.\n" +
+	"Use only one of -callers and -callees. The caller of a path must be in the module.\n" +
+	"An unresolved line is not a direct call. Its runtime target is unknown.\n" +
 	"Omit the pointer star. Use -type and -interface together without -tests.\n" +
 	"Use -path alone with two package selectors after all flags.\n" +
 	"Use a package path for production, also with -tests.\n" +
@@ -101,6 +106,8 @@ type inspectOptions struct {
 	edgeFrom, edgeTo   string
 	trial              code.Trial
 	symbol, typ, iface code.Selector
+	callers, callees   code.Selector
+	callEnd            code.Selector
 	from, to           code.InspectionSelector
 	report             reportOptions
 	api                string
@@ -137,21 +144,12 @@ func inspectFlags(opts *inspectOptions) *flag.FlagSet {
 	flags.SetOutput(io.Discard)
 	flags.BoolVar(&opts.tests, "tests", false, "")
 	flags.BoolVar(&opts.json, "json", false, "")
-	flags.Func("symbol", "", func(value string) error {
-		var err error
-		opts.symbol, err = code.ParseSelector(value, true)
-		return err
-	})
-	flags.Func("type", "", func(value string) error {
-		var err error
-		opts.typ, err = code.ParseSelector(value, false)
-		return err
-	})
-	flags.Func("interface", "", func(value string) error {
-		var err error
-		opts.iface, err = code.ParseSelector(value, false)
-		return err
-	})
+	flags.Func("symbol", "", selectorFlag(&opts.symbol, true))
+	flags.Func("callers", "", selectorFlag(&opts.callers, true))
+	flags.Func("callees", "", selectorFlag(&opts.callees, true))
+	flags.Func("to", "", selectorFlag(&opts.callEnd, true))
+	flags.Func("type", "", selectorFlag(&opts.typ, false))
+	flags.Func("interface", "", selectorFlag(&opts.iface, false))
 	flags.BoolVar(&opts.path, "path", false, "")
 	flags.BoolVar(&opts.suggest, "suggest", false, "")
 	flags.Func("model", "", func(value string) error {
@@ -219,6 +217,15 @@ func impactFlags(flags *flag.FlagSet, opts *inspectOptions) {
 	})
 }
 
+// selectorFlag parses a declaration selector, with a method candidate when methods is true.
+func selectorFlag(dst *code.Selector, methods bool) func(string) error {
+	return func(value string) error {
+		var err error
+		*dst, err = code.ParseSelector(value, methods)
+		return err
+	}
+}
+
 func nonemptyFlag(dst *string) func(string) error {
 	return validFlag(dst, func(value string) bool { return value != "" })
 }
@@ -238,7 +245,7 @@ func validateInspectQueries(opts inspectOptions) error {
 	hasSymbol, hasType, hasInterface := opts.symbol != (code.Selector{}), opts.typ != (code.Selector{}), opts.iface != (code.Selector{})
 	queries := 0
 	// With -impact, -symbol selects a declaration in the snapshot.
-	for _, active := range []bool{hasSymbol && !opts.impact, hasType || hasInterface, opts.path, opts.components, opts.suggest, opts.snapshot != "", opts.impact, opts.report.unit != "", opts.api != ""} {
+	for _, active := range []bool{hasSymbol && !opts.impact, opts.callers != (code.Selector{}), opts.callees != (code.Selector{}), hasType || hasInterface, opts.path, opts.components, opts.suggest, opts.snapshot != "", opts.impact, opts.report.unit != "", opts.api != ""} {
 		if active {
 			queries++
 		}
@@ -246,7 +253,7 @@ func validateInspectQueries(opts inspectOptions) error {
 	if queries > 1 || hasType != hasInterface || opts.tests && (hasType || opts.components || opts.snapshot != "" || opts.impact) {
 		return errInspectArguments
 	}
-	if !validModelInput(opts) || !validImpactInputs(opts) || opts.api != "" && (opts.tests || opts.json) {
+	if !validCallEnd(opts) || !validModelInput(opts) || !validImpactInputs(opts) || opts.api != "" && (opts.tests || opts.json) {
 		return errInspectArguments
 	}
 	if err := opts.report.validate(opts.json); err != nil {
@@ -256,6 +263,11 @@ func validateInspectQueries(opts inspectOptions) error {
 		return err
 	}
 	return validateComponentQueries(opts)
+}
+
+// validCallEnd permits the other end of a path only with a call query.
+func validCallEnd(opts inspectOptions) bool {
+	return opts.callEnd == (code.Selector{}) || opts.callers != (code.Selector{}) || opts.callees != (code.Selector{})
 }
 
 // validModelInput permits a model only with a query that reads one.
@@ -374,7 +386,7 @@ func inspectionDiagnostic(err error) string {
 	}
 	for _, known := range []error{
 		code.ErrInspectionRoot, code.ErrToolchain, code.ErrInspectionIncomplete, code.ErrInspectionNoMatch, code.ErrInspectionAmbiguous,
-		code.ErrInspectionInterface, code.ErrInspectionSource, code.ErrInspectionTarget,
+		code.ErrInspectionInterface, code.ErrInspectionFunction, code.ErrInspectionSource, code.ErrInspectionTarget,
 		code.ErrComponentsEmpty, code.ErrComponentUnknown, code.ErrComponentModule, code.ErrComponentNoOwner, code.ErrComponentEdge,
 		code.ErrPackageImport, code.ErrImportScope, code.ErrImportReport, code.ErrAPIConfiguration, code.ErrAPIEmpty, errInspectModel, errTrialModel,
 	} {

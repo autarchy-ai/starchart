@@ -1,0 +1,117 @@
+# Call queries follow direct calls and keep the other calls apart.
+env GOWORK=off
+env GOPROXY=off
+env GOTOOLCHAIN=local
+env GH_TOKEN=
+env CGO_ENABLED=0
+env GOOS=linux
+env GOARCH=amd64
+env GOFLAGS=
+exitcode 0 starchart inspect -callees example.com/m.Handle -to example.com/m/store.A.Save
+! stderr .
+cmpenv stdout path.txt
+exitcode 0 starchart inspect -json -callees example.com/m.Handle -to example.com/m/store.A.Save
+! stderr .
+cmpenv stdout path.json
+
+# The opposite direction gives the same steps.
+exitcode 0 starchart inspect -callers example.com/m/store.A.Save -to example.com/m.Handle
+stdout '^  to .*"name":"Handle".* found=true$'
+stdout -count=2 '^  call '
+stdout '^  call .*"handler.go","line":7,"column":9.* callee=.*"name":"Store"'
+stdout '^  call .*"helper/h.go","line":4,"column":41.* callee=.*"receiver":"A","name":"Save"'
+exitcode 0 starchart inspect -callers example.com/m/store.A.Save
+stdout -count=2 '^  call '
+stdout '^  unresolved .*"dynamic-call".* callee=.*"receiver":"Saver"'
+
+# Test callers need -tests.
+exitcode 0 starchart inspect -callers example.com/m.Handle
+! stdout '^  call '
+exitcode 0 starchart inspect -tests -callers example.com/m.Handle
+stdout -count=1 '^  call .*"handler_test.go".*"name":"TestHandle"'
+
+# No path is a complete answer and keeps the unresolved calls.
+exitcode 0 starchart inspect -callees example.com/m.Handle -to example.com/m/store.B.Save
+! stderr .
+stdout ' found=false$'
+! stdout '^  call '
+stdout '^  unresolved .*"dynamic-call"'
+exitcode 0 starchart inspect -json -callees example.com/m.Handle -to example.com/m/store.B.Save
+stdout '"found":false,"calls":\[\],"unresolved":\[\{'
+! stdout 'PRIVATE_BODY_MARKER'
+! stdout $WORK
+
+exitcode 1 starchart inspect -callees example.com/m.Missing
+! stdout .
+stderr '^starchart inspect: no matching declaration in the active build$'
+exitcode 1 starchart inspect -callees example.com/m/store.Saver.Save
+! stdout .
+stderr '^starchart inspect: a call query needs functions or methods, and an interface method cannot be the caller$'
+exitcode 1 starchart inspect -callees strings.TrimSpace
+! stdout .
+stderr '^starchart inspect: source package not in module inventory$'
+exitcode 2 starchart inspect -to example.com/m.Handle
+! stdout .
+stderr '^starchart inspect: invalid arguments$'
+
+# A failed load gives no report.
+cp broken.txt broken.go
+exitcode 1 starchart inspect -json -callees example.com/m.Handle
+! stdout .
+stderr '^starchart inspect: check the Go build and its dependencies$'
+! stderr PRIVATE_LOAD_MARKER
+
+-- go.mod --
+module example.com/m
+
+go 1.27.0
+-- handler.go --
+package m
+
+import "example.com/m/helper"
+
+func Handle() {
+	_ = "PRIVATE_BODY_MARKER"
+	helper.Store(nil)
+}
+-- handler_test.go --
+package m
+
+import "testing"
+
+func TestHandle(*testing.T) { Handle() }
+-- helper/h.go --
+package helper
+
+import "example.com/m/store"
+func Store(s store.Saver) { (store.A{}).Save(); s.Save() }
+-- helper/trim.go --
+package helper
+
+import "strings"
+
+func Trim(s string) string { return strings.TrimSpace(s) }
+-- store/s.go --
+package store
+
+type Saver interface{ Save() }
+type A struct{}
+type B struct{}
+
+func (A) Save() {}
+func (B) Save() {}
+-- broken.txt --
+package m
+
+var _ = PRIVATE_LOAD_MARKER
+-- path.txt --
+query "callees" version="1"
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
+declaration {"path":"example.com/m","variant":"production","forTest":null} "func" null "Handle" {"file":"handler.go","line":5,"column":6}
+  to {"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"method","receiver":"A","name":"Save","site":{"file":"store/s.go","line":7,"column":10}} found=true
+  call {"path":"example.com/m","variant":"production","forTest":null} {"file":"handler.go","line":7,"column":9} "call" from={"kind":"func","receiver":null,"name":"Handle","line":5,"column":6} callee={"package":{"path":"example.com/m/helper","variant":"production","forTest":null},"kind":"func","receiver":null,"name":"Store","site":{"file":"helper/h.go","line":4,"column":6}}
+  call {"path":"example.com/m/helper","variant":"production","forTest":null} {"file":"helper/h.go","line":4,"column":41} "call" from={"kind":"func","receiver":null,"name":"Store","line":4,"column":6} callee={"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"method","receiver":"A","name":"Save","site":{"file":"store/s.go","line":7,"column":10}}
+  unresolved {"path":"example.com/m/helper","variant":"production","forTest":null} {"file":"helper/h.go","line":4,"column":51} "dynamic-call" from={"kind":"func","receiver":null,"name":"Store","line":4,"column":6} callee={"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"interface-method","receiver":"Saver","name":"Save","site":{"file":"store/s.go","line":3,"column":23}}
+-- path.json --
+{"version":"1","query":"callees","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"results":[{"declaration":{"package":{"path":"example.com/m","variant":"production","forTest":null},"kind":"func","receiver":null,"name":"Handle","site":{"file":"handler.go","line":5,"column":6}},"to":{"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"method","receiver":"A","name":"Save","site":{"file":"store/s.go","line":7,"column":10}},"found":true,"calls":[{"package":{"path":"example.com/m","variant":"production","forTest":null},"site":{"file":"handler.go","line":7,"column":9},"use":"call","from":{"kind":"func","receiver":null,"name":"Handle","line":5,"column":6},"callee":{"package":{"path":"example.com/m/helper","variant":"production","forTest":null},"kind":"func","receiver":null,"name":"Store","site":{"file":"helper/h.go","line":4,"column":6}}},{"package":{"path":"example.com/m/helper","variant":"production","forTest":null},"site":{"file":"helper/h.go","line":4,"column":41},"use":"call","from":{"kind":"func","receiver":null,"name":"Store","line":4,"column":6},"callee":{"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"method","receiver":"A","name":"Save","site":{"file":"store/s.go","line":7,"column":10}}}],"unresolved":[{"package":{"path":"example.com/m/helper","variant":"production","forTest":null},"site":{"file":"helper/h.go","line":4,"column":51},"use":"dynamic-call","from":{"kind":"func","receiver":null,"name":"Store","line":4,"column":6},"callee":{"package":{"path":"example.com/m/store","variant":"production","forTest":null},"kind":"interface-method","receiver":"Saver","name":"Save","site":{"file":"store/s.go","line":3,"column":23}}}]}]}

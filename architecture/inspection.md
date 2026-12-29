@@ -4,7 +4,7 @@ This design specifies the inventory and the import path query in [proposal 0011]
 [Decision 0019](../docs/decisions/0019-starchart.md) gives the command name.
 The [model](model.yaml) gives the component boundaries.
 
-[Semantic evidence](semantic-evidence.md) specifies the two queries that use the same build.
+[Semantic evidence](semantic-evidence.md) specifies the declaration, type and call queries that use the same build.
 
 The [component report](#component-report-version-3) uses the inventory for the measurements in [decision 0013](../docs/decisions/0013-structural-metrics.md).
 [Component comparison](component-comparison.md) specifies the base report and the edge query.
@@ -29,13 +29,16 @@ The ordinary command and `reserve` keep their flags and exit status.
 The help text is as follows.
 
 ```text
-usage: starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 Inspect one Go build in the current module.
 With no query, show packages and direct imports.
-  -tests               Include separate test variants for inventory, -symbol, -path, -suggest or -report.
+  -tests               Include separate test variants for inventory, -symbol, -callers, -callees, -path, -suggest or -report.
   -json                Write JSON. Each report has its own version.
   -symbol selector     Show a declaration and its uses in this module.
                        With -impact, propose a change to one exported function, method or type.
+  -callers selector    Show the direct calls that lead to a function or method.
+  -callees selector    Show the direct calls that start at a function or method.
+  -to selector         With -callers or -callees, show one shortest path of direct calls.
   -type selector       Check the value and pointer against -interface.
   -interface selector  Select the interface for -type.
   -path                Show one shortest import path and its source sites.
@@ -77,7 +80,9 @@ Write each snapshot with starchart inspect -snapshot REVISION in its checkout.
 Write the changed names with git diff --name-only -z --no-renames BASE HEAD.
 Use complete, different commit IDs. An impact report does not permit you to omit tests.
 An impact report does not compare function bodies or type definitions, and it does not show compatibility.
-Use import/path.Name or, for -symbol only, import/path.Receiver.Method.
+Use import/path.Name or, except for -type and -interface, import/path.Receiver.Method.
+Use only one of -callers and -callees. The caller of a path must be in the module.
+An unresolved line is not a direct call. Its runtime target is unknown.
 Omit the pointer star. Use -type and -interface together without -tests.
 Use -path alone with two package selectors after all flags.
 Use a package path for production, also with -tests.
@@ -98,7 +103,7 @@ A gap identifies a limit of the evidence.
 
 General help prints the same first line before the flag list.
 Ordinary error messages stay the same.
-A separate Go `flag.FlagSet` uses `ContinueOnError`, six Boolean flags and seventeen string flags.
+A separate Go `flag.FlagSet` uses `ContinueOnError`, six Boolean flags and twenty string flags.
 
 All Boolean flags start at false.
 Go flag syntax permits any flag order, one or two hyphens, repeated flags and explicit Boolean values with `=`.
@@ -110,7 +115,7 @@ If `-path` is true, the command accepts exactly two operands after the flags.
 
 A true `-suggest` selects ownership candidates.
 The command accepts `-suggest` with `-tests`, `-json` and an optional `-model path` or `-model=path`.
-It rejects operands and combinations with an active `-path`, `-components`, `-symbol`, `-type` or `-interface`.
+It rejects operands and combinations with an active `-path`, `-components`, `-symbol`, `-callers`, `-callees`, `-to`, `-type` or `-interface`.
 
 An explicit model requires a final true value for `-suggest` or `-components`, or `-snapshot`.
 Each model argument must be a nonempty relative path with forward slashes.
@@ -120,7 +125,7 @@ The path cannot start with a hyphen.
 
 A syntax error in any occurrence gives status 2 before file access.
 
-The command rejects `-path` with `-symbol`, `-type` or `-interface` before the load.
+The command rejects `-path` with `-symbol`, `-callers`, `-callees`, `-to`, `-type` or `-interface` before the load.
 
 `-report` selects the [import report](system-boundaries.md#go-report-producer).
 It needs `-revision` and accepts `-tests` and any number of `-bind` flags.
@@ -180,7 +185,7 @@ The following errors give status 1.
 | Selected Go toolchain not available | `the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause` |
 | Go load or package error | `check the Go build and its dependencies` |
 | Missing or conflicting evidence, including duplicate identities | `incomplete package inventory` |
-| No selected source in the module | `source package not in module inventory` |
+| No selected source in the module, or a call query with a caller outside the module | `source package not in module inventory` |
 | No selected target in the graph | `target package not in import graph` |
 | Unknown target, tags or cgo setting for `-report` | `set GOOS, GOARCH and CGO_ENABLED, clear GOEXPERIMENT, GOFIPS140 and settings such as GOAMD64, and omit -race, -msan, -asan and -compiler from GOFLAGS` |
 | Import report outside the version 1 rules | `a name or size does not fit import report version 1` |
@@ -1007,7 +1012,7 @@ No observation gives a permission or a test exception.
 `starchart inspect -components -component code -json` selects the component with ID `code`.
 
 The query accepts no operands.
-It rejects true `-tests`, true `-path`, true `-suggest`, `-symbol`, `-type` and `-interface`.
+It rejects true `-tests`, true `-path`, true `-suggest`, `-symbol`, `-callers`, `-callees`, `-to`, `-type` and `-interface`.
 
 Only true `-components` permits `-component`.
 An empty ID is a usage error.

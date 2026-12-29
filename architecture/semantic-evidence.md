@@ -1,12 +1,12 @@
 # Semantic evidence for one Go build
 
 [Inspection](inspection.md) defines the command help, common diagnostics, build, scope and physical sites.
-This design covers the declaration and type queries of [proposal 0011](../docs/decisions/0011-semantic-evidence.md).
+This design covers the declaration, type and call queries of [proposal 0011](../docs/decisions/0011-semantic-evidence.md).
 The command keeps the exact version 1 inventory when the caller gives no query flag.
 
 ## Query selection
 
-The declaration and type queries accept a string after each query flag or after `=`.
+These queries accept a string after each query flag or after `=`.
 Each value must be a valid selector.
 The last value of each flag applies.
 
@@ -14,12 +14,15 @@ The last value of each flag applies.
 | --- | --- |
 | `-symbol selector` | One declaration with a result for each matching variant. The caller can set `-tests`. |
 | `-type selector -interface selector` | One comparison. The caller must omit `-symbol` and must not set `-tests` to true. |
+| `-callers selector` | The direct calls that lead to one function or method. The caller can set `-tests`. |
+| `-callees selector` | The direct calls that start at one function or method. The caller can set `-tests`. |
+| `-callers selector -to selector` or `-callees selector -to selector` | One shortest path of direct calls between the two declarations. |
 
 With `-impact`, `-symbol` selects a declaration in a snapshot and starts no load.
 [Declaration impact](declaration-impact.md) defines this selection.
 
 The command also supports the separate [import path query](inspection.md#command-interface).
-It rejects `-path` with `-symbol`, `-type` or `-interface` before the load.
+It rejects `-path` with `-symbol`, `-type`, `-interface`, `-callers`, `-callees` or `-to` before the load.
 Without `-path`, no operands are valid.
 
 The command rejects other combinations, empty selectors and syntax errors before the load.
@@ -32,7 +35,7 @@ It reads no files and starts no load.
 
 1. Split at the last dot after the last slash for `path.Name`.
 
-2. For `-symbol`, also try the preceding dot after that slash for `path.Receiver.Method`.
+2. For `-symbol`, `-callers`, `-callees` and `-to`, also try the preceding dot after that slash for `path.Receiver.Method`.
 
 3. Check each candidate separately. Require `inspectionPath` for the import path and `token.IsIdentifier` for each Go name.
 
@@ -63,8 +66,10 @@ No selection error gives a report.
 | No matching declaration | `starchart inspect: no matching declaration in the active build` |
 | Different declarations match | `starchart inspect: ambiguous declaration` |
 | The interface name resolves to a declaration other than an interface | `starchart inspect: interface selector names no interface` |
+| A call selector names a variable, constant or type, or the calling end names an interface method | `starchart inspect: a call query needs functions or methods, and an interface method cannot be the caller` |
+| The calling end is outside the module | `starchart inspect: source package not in module inventory` |
 
-Resolve the type before the interface.
+Resolve the type before the interface, and the first call selector before `-to`.
 A non-type for `-type` gives no matching declaration.
 An absent interface name also gives no matching declaration.
 
@@ -75,16 +80,16 @@ A valid selection with no uses gives status 0, the scope and an empty reference 
 ## Component and load boundary
 
 The command keeps `code.Inspect(ctx, dir, tests)`.
-It calls `code.InspectSymbol(ctx, dir, tests, selector)` or `code.InspectImplements(ctx, dir, typ, iface)` for a query.
+It calls `code.InspectSymbol(ctx, dir, tests, selector)`, `code.InspectImplements(ctx, dir, typ, iface)` or `code.InspectCalls(ctx, dir, tests, query)` for a query.
 Each function returns its report or an error category.
 
-The code package shares `loadInspection` across inventory, declaration, type and path queries.
+The code package shares `loadInspection` across inventory, declaration, type, call and path queries.
 It keeps the graph, physical root, module identity and build scope until the report is complete.
 This gives both operands and all references the same Go type identities.
 
 Keep the fixed `./...` pattern, environment checks, load mode, root checks and graph traversal.
 Inventory and path queries enable the optional `std` ownership lookup.
-Declaration and type queries omit it.
+Declaration, type and call queries omit it.
 
 The shared loader accepts optional `inspectionEvidence` for the path query.
 No selector supplies a pattern, file name, build flag or environment setting.
@@ -118,7 +123,7 @@ The model permits only one new package in the code layer.
 The existing component permission covers its module.
 
 The queries add no model fields, rules, processes or services.
-The model schema, component and deployment boundaries and decision 0011 stay the same.
+The model schema and the component and deployment boundaries stay the same.
 The separate `-path` query uses its own variant edges as specified in [inspection](inspection.md).
 
 ## Declaration identity
@@ -232,11 +237,124 @@ A false result gives status 0.
 
 Satisfaction proves no call or runtime target.
 The query lists no other implementations.
-Neither query constructs a call graph or traces outgoing calls.
+
+## Call queries
+
+`-callers` and `-callees` follow direct calls from one selected declaration.
+`-to` selects the other end of a path.
+The flag of the first selector gives its position: `-callees A -to B` and `-callers B -to A` give the same path from `A` to `B`.
+
+### Call evidence
+
+The query scans the original source of each module package variant one time.
+It uses the reference scanner and the use names of [source and call evidence](#source-and-call-evidence).
+It keeps the caller object, the callee object and the site of each use of a function or method.
+
+Only a `call` use supplies an edge.
+Thus `typeutil.StaticCallee` must return the callee, and the callee is the generic origin.
+Different instances of one generic function are one declaration, and each call keeps its own site.
+
+All other call evidence is unresolved.
+
+| Source | Unresolved record |
+| --- | --- |
+| Call of an interface method, also through a type parameter or an embedded interface | `dynamic-call` with the interface method as `callee` |
+| Call of a function value from a variable, field, element or result | `dynamic-call` with a null `callee` |
+| Range over a function value | `dynamic-call` with a null `callee` |
+| Function, method value or method expression that is not called | `value` with the function or method as `callee` |
+
+The `callee` is also null for a method of an interface without a package declaration.
+Examples are the predeclared `error`, a local interface and an interface literal.
+
+A call without a callee identifier has its site at the opening parenthesis of the call.
+A range has its site at the `range` keyword.
+For a type parameter, the constraint gives the type of the value.
+
+A conversion or a call of a builtin function gives no record.
+An immediate call of a function literal also gives none, because the calls in its body belong to the enclosing declaration.
+
+A call in a function literal belongs to the enclosing declaration, even if the literal runs later or never runs.
+A direct call shows source evidence.
+It does not prove that the program runs the call.
+
+### Compatible builds
+
+Each package variant has its own type objects.
+The nodes of the graph are the `types.Func` origins, not their names.
+An edge thus always leads to the package copy that the caller imports.
+
+A path cannot go from a production package to a test copy, or between the copies of two tests.
+One load supplies one target, one set of build tags and one cgo setting.
+
+A selector can match more than one variant with `-tests`.
+Each variant of the first selector gives a separate result.
+With `-to`, each pair of variants gives a separate result, also when no path connects the pair.
+
+### Search
+
+Without `-to`, a breadth-first search finds each declaration that direct calls connect to the selected one.
+The result gives all direct calls of the callers or callees that the search finds.
+A recursive call gives one record at its site, and the search visits each declaration one time.
+
+With `-to`, the search always goes from the caller to the callee.
+Thus both flag forms give the same steps for equal paths.
+The search orders the calls of each declaration by callee and then by site.
+
+The first shortest sequence of declarations in this order wins.
+For repeated calls, the first site wins.
+The same declaration at both ends gives `found=true` and no calls.
+
+The search reuses the breadth-first search of the [import path query](inspection.md#shortest-path).
+
+Only module source supplies edges.
+A call to a dependency can be the last step, but the search does not continue into the dependency.
+The calling end must be in the module.
+
+### Unresolved calls
+
+A result includes the unresolved records that can hide a caller or callee.
+
+| Result | Unresolved records |
+| --- | --- |
+| `-callees`, or `-to` with no path | Each record in the source of a declaration that the search reached |
+| `-to` with a path | Each record in the source of a declaration on the path |
+| `-callers` | Each `value` or `dynamic-call` record with a reached declaration as `callee`, and each possible interface use of a reached concrete method |
+
+An interface use is a `dynamic-call` or `value` record of an interface method.
+It is possible for a concrete method if these conditions are true:
+
+- The names and the numbers of parameters and results are equal. For a private name, the package paths are also equal.
+- One build can contain the package copy of the use and the package copy of the method.
+
+This comparison uses the method shape of [declaration impact](declaration-impact.md).
+It is necessary but not sufficient, so the record never names the concrete method.
+No record names a possible runtime target.
+
+One build cannot contain copies for two different tests.
+If a test has its own copy of a package, its build does not contain the production package.
+
+The query cannot see these callers:
+
+- Code in dependencies, for example a sort function that calls a method of the module.
+- Reflection, assembly and `go:linkname`.
+
+A file without typed original syntax supplies no calls and adds the gap `syntax`.
+Only a selected declaration without a site adds the gap `site`.
+For a callee in a dependency, the null `site` is sufficient.
+
+### Reason for typed syntax
+
+| Option | Result |
+| --- | --- |
+| `typeutil.StaticCallee` on the loaded syntax | It gives the callee and its generic origin. The query keeps the physical site and the unresolved calls. No new package is necessary. |
+| [`callgraph/static`](https://pkg.go.dev/golang.org/x/tools@v0.53.0/go/callgraph/static) on SSA | It contains only static call edges, so a second scan must find the unresolved calls. It also needs a second program representation of the full build. |
+| [`cha`, `rta` or `vta`](https://pkg.go.dev/golang.org/x/tools@v0.53.0/go/callgraph) on SSA | They add possible runtime targets. The query must not report such a target as a direct call. |
 
 ## Query reports
 
 Each query has its own version 1 contract.
+The call query uses the name `callers` or `callees`.
+
 The pair of `query` and `version` identifies the schema.
 The inventory has no `query` field.
 
@@ -249,6 +367,11 @@ Symbol      = {version: "1", query: "symbol", scope: Scope, gaps: [string], resu
 Result      = {declaration: Declaration, references: [Reference]}
 Implements  = {version: "1", query: "implements", scope: Scope, gaps: [string],
                type: Declaration, interface: Declaration, value: bool?, pointer: bool?}
+Calls       = {version: "1", query: "callers" | "callees", scope: Scope, gaps: [string],
+               results: [CallResult]}
+CallResult  = {declaration: Declaration, to: Declaration?, found: bool?,
+               calls: [Call], unresolved: [Call]}
+Call        = {package: Identity, site: Site, use: string, from: From, callee: Declaration?}
 Declaration = {package: Identity, kind: string, receiver: string?, name: string, site: Site?}
 Identity    = {path: string, variant: string, forTest: string?}
 Site        = {file: string, line: integer, column: integer}
@@ -257,6 +380,14 @@ From        = {kind: string, receiver: string?, name: string?, line: integer?, c
 ```
 
 Both operands have kind `type`.
+
+`declaration` is the first call selector, and `to` is the `-to` selector.
+Without `-to`, `to` and `found` are null.
+`package` and `from` identify the caller, and `site` gives its file.
+
+Each item of `calls` has the use `call` and a callee.
+No item of `unresolved` has the use `call`.
+
 Only methods and interface members have a receiver.
 The `from` kind is `func`, `method` or `package`.
 
@@ -270,6 +401,11 @@ Use empty arrays for empty lists.
 
 Sort results by declaration package identity, kind, receiver, name and site.
 Sort references by package identity, site, use and all `from` fields in schema order.
+
+Sort call results by `declaration` and then by `to`.
+Sort calls and unresolved records as references, and then by `callee`.
+With `-to`, keep `calls` in the order of the path, from the caller to the callee.
+
 Compare identities and sites in schema order.
 
 Use ascending UTF-8 byte order for strings and numeric order for integers.
@@ -278,7 +414,7 @@ Equal records keep their multiplicity.
 
 The command reuses `writeInspection`, `inspectionLine` and `inspectFailure`.
 The command supplies the report renderer to the common writer to keep one cancellation and flush check.
-Both text reports start with these three lines.
+The text reports start with these three lines.
 
 ```text
 query <query> version=<version>
@@ -301,6 +437,17 @@ interface <interface>
 value <value> pointer <pointer>
 ```
 
+For each call result, write one declaration line and one indented line per call and per unresolved record.
+
+```text
+declaration <package> <kind> <receiver> <name> <site>
+  to <to> found=<found>
+  call <package> <site> <use> from=<from> callee=<callee>
+  unresolved <package> <site> <use> from=<from> callee=<callee>
+```
+
+Omit the `to` line without `-to`.
+
 Each placeholder uses the compact JSON value of its field, including objects and nulls.
 Use the same order in both formats.
 End each line with one line feed.
@@ -319,9 +466,12 @@ flowchart LR
             Parse[Selector parser]
             Load[Shared inspection load]
             Graph[(Typed graph in memory)]
-            Query[Declaration or type query]
+            Query[Declaration, type or call query]
+            Search[Shared path search]
             Load -->|Validated build and scope| Graph
             Graph -->|Objects and original syntax| Query
+            Query -->|Direct calls and two objects| Search
+            Search -->|Reached objects and steps| Query
         end
         Cmd -->|Selector strings and form| Parse
         Parse -->|Candidates or syntax error| Cmd
@@ -340,9 +490,12 @@ flowchart LR
 | Caller input can change the Go query or expose arguments. | Parse selectors in memory. Keep fixed load patterns and diagnostics. | Try flag text, traversal and private markers. Check both streams and the load inputs. |
 | A workspace can supply conflicting names or false targets. | Require distinct variant identities and typed object matches. | Check dotted collisions, shadowing, promotion and stored values. |
 | Missing type data can cause a panic or a false result. | Check maps and types before library calls. | Remove each required map. Compare an invalid type with an empty interface. |
+| A possible runtime target can appear as a direct call. | Only `StaticCallee` supplies an edge. Other calls go to `unresolved`. | Call through an interface, a type parameter and a method value. No path uses these calls. |
+| A path can mix the copies of different tests. | Use type objects as graph nodes. | Try a path from production code to a test copy. The result is `found=false`. |
+| An empty caller list can hide a caller. | Report values, possible interface calls and gaps. | Select a method that only an interface call uses. The interface call is in `unresolved`. |
 | Reports can expose private code and relationships. | Limit output to the schema. Escape every text field as JSON. | Check both formats for markers in bodies, signatures, constants and host paths. |
 | Large source trees can delay cancellation. | Check the context during traversal. Keep no persistent index. | Cancel a scan and repeat it with a new context. |
 
-Reports disclose private names, declaring receivers, source sites, uses, enclosing declarations and satisfaction results.
+Reports disclose private names, declaring receivers, source sites, uses, call relationships, enclosing declarations and satisfaction results.
 The caller must restrict access to both formats.
 The Go toolchain still inherits the build environment and needs the isolation in the inspection design.

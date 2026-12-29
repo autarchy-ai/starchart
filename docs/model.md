@@ -450,7 +450,7 @@ See [Check reservation tags](check-module.md#check-reservation-tags) for the ste
 starchart [-model path] [-designs dir] [-base-model path -base-designs path] [-reservations path] [-code=false]
 starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 starchart reserve -repo owner/name -issue N [-designs dir]
-starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 ```
 
 All forms use the module root as the working directory.
@@ -479,7 +479,7 @@ Module checks and `reserve` also accept a leading `./`, a trailing separator and
 
 ## Inspection
 
-`starchart inspect [-tests] [-json] [-symbol selector | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]` reads one active build without design records.
+`starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]` reads one active build without design records.
 
 Only `-components`, `-api`, `-suggest -model path` and `-snapshot REVISION -model path` read an architecture model.
 With `-model path`, `-components` reads a second model for a [trial](#component-trial).
@@ -495,6 +495,9 @@ It does not combine files from other targets as the ordinary checker does.
 | `-tests` | `false` | Include separate test variants. |
 | `-json` | `false` | Write compact JSON. Component reports have version `"3"`. Path reports, ownership reports, component comparisons, component trials, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
 | `-symbol` | Empty | Select a declaration and its uses in this module. With `-impact`, propose a change to one exported function, method or type. |
+| `-callers` | Empty | Show the direct calls that lead to a [function or method](#call-queries). |
+| `-callees` | Empty | Show the direct calls that start at a function or method. |
+| `-to` | Empty | Show one shortest path of direct calls to this other end. Requires `-callers` or `-callees`. |
 | `-type` | Empty | Select the type for an interface check. Requires `-interface`. |
 | `-interface` | Empty | Select the interface for `-type`. |
 | `-path` | `false` | Show one shortest directed import path with a source site for each step. Requires two selectors. |
@@ -525,7 +528,7 @@ Without `-path`, no operands are valid.
 With `-path`, exactly two operands are required after the flags.
 
 The command accepts `-suggest` with `-tests`, `-json` and an optional `-model path` or `-model=path`.
-It rejects operands and combinations with an active `-path`, `-components`, `-symbol`, `-type` or `-interface`.
+It rejects operands and combinations with an active `-path`, `-components`, `-symbol`, `-callers`, `-callees`, `-to`, `-type` or `-interface`.
 An explicit model requires a final true value for `-suggest` or `-components`, or `-snapshot` or `-api`.
 
 Each model argument must be a nonempty relative path with forward slashes.
@@ -534,7 +537,7 @@ The path cannot start with a hyphen.
 
 A syntax error in any occurrence gives status 2 before file access.
 
-The command rejects `-path` with `-symbol`, `-type` or `-interface` before the load.
+The command rejects `-path` with `-symbol`, `-callers`, `-callees`, `-to`, `-type` or `-interface` before the load.
 It also rejects `-components` with `-tests` or another query.
 Only one of `-component`, `-base` and `-edge` is valid, and none of them permits an empty value.
 
@@ -688,7 +691,7 @@ The common inventory errors apply.
 ### Declaration and type queries
 
 A selector is `import/path.Name`.
-Only `-symbol` also accepts `import/path.Receiver.Method`.
+`-symbol`, `-callers`, `-callees` and `-to` also accept `import/path.Receiver.Method`.
 Use Go identifiers, including private names.
 
 Do not use `_`, a pointer star or type arguments.
@@ -830,7 +833,97 @@ Reports disclose private names, receivers, source sites, uses, enclosing declara
 They exclude source bodies, signatures, constant values, type arguments, absolute host paths and environment values other than the build settings in `scope`.
 Control access to both formats.
 
-The queries keep no persistent index and make no call graph.
+The queries keep no persistent index.
+
+### Call queries
+
+`-callers` and `-callees` follow direct calls through all packages of the module.
+They use the [selectors, evidence rules and encoding](#declaration-and-type-queries) of the declaration query.
+
+| Flags | Result |
+| --- | --- |
+| `-callees A` | Each direct call that starts at `A` or at a declaration that `A` reaches |
+| `-callers B` | Each direct call that leads to `B` |
+| `-callees A -to B` or `-callers B -to A` | One shortest path of direct calls from `A` to `B` |
+
+Each selector must name a function or method.
+An interface method cannot be the caller of a path.
+The caller must be in the module, but a path can end at a function of a dependency.
+
+Only a call with the use `call` is a direct call.
+The report keeps all other evidence in `unresolved`, because its runtime target is unknown.
+
+| Source | `use` | `callee` |
+| --- | --- | --- |
+| Call of an interface method | `dynamic-call` | The interface method |
+| Call of a function value, or a range over one | `dynamic-call` | Null |
+| Function or method that is used as a value | `value` | The function or method |
+
+`callee` is also null for a method of a local interface, an interface literal or the predeclared `error`.
+
+`unresolved` has the uses in the source of the declarations that the search reached.
+For a path, it has only the uses in the source of the declarations on the path.
+
+For `-callers` without `-to`, it has the uses of the declarations that the search reached.
+
+It also has each interface method use that can lead to one of these methods.
+Such a method has the same name and the same numbers of parameters and results.
+The type can still be a type that does not implement the interface.
+
+A direct call is source evidence and does not prove that the program runs the call.
+A call in a function literal belongs to the enclosing declaration.
+
+Calls to different instances of a generic function lead to the original declaration.
+
+The search does not see calls in dependencies, reflection, assembly or `go:linkname`.
+
+A file without typed original syntax adds the gap `syntax`.
+Only a selected declaration without a site adds the gap `site`.
+
+Each path stays in one build.
+With `-tests`, each matching variant gives a separate result, and `-to` gives a result for each pair of variants.
+A path cannot go from production code to a test copy, or between the copies of two tests.
+
+All fields are mandatory, in the order below.
+
+| Report element | Fields in order |
+| --- | --- |
+| Call report | `version` (`"1"`), `query` (`"callers"` or `"callees"`), `scope`, `gaps`, `results` |
+| Call result | `declaration`, `to`, `found`, `calls`, `unresolved` |
+| Call | `package`, `site`, `use`, `from`, `callee` |
+
+`declaration` is the first selector.
+`to` is the `-to` selector. Without `-to`, `to` and `found` are null.
+
+`package` and `from` identify the caller.
+
+Results sort by `declaration` and `to`.
+Calls and unresolved uses sort as references, and then by `callee`.
+With `-to`, `calls` has the order of the path from the caller to the callee.
+
+For equal paths, the search takes the calls of each declaration in order of callee and then of site.
+The first shortest path wins.
+
+Text starts with the three common lines.
+Each result then uses these lines. The `to` line occurs only with `-to`.
+
+```text
+declaration <package> <kind> <receiver> <name> <site>
+  to <to> found=<found>
+  call <package> <site> <use> from=<from> callee=<callee>
+  unresolved <package> <site> <use> from=<from> callee=<callee>
+```
+
+No path gives status `0`, `found=false` and an empty `calls` list.
+The same declaration at both ends gives `found=true` and an empty `calls` list.
+
+The declaration query errors apply, and the first selector resolves before `-to`.
+These errors also give status `1` and no report.
+
+| Condition | Diagnostic |
+| --- | --- |
+| A selector names a variable, constant or type, or the caller is an interface method | `a call query needs functions or methods, and an interface method cannot be the caller` |
+| The caller is outside the module | `source package not in module inventory` |
 
 ### Import path reports
 
