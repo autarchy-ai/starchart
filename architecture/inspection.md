@@ -4,7 +4,7 @@ This design specifies the inventory and the import path query in [proposal 0011]
 [Decision 0019](../docs/decisions/0019-starchart.md) gives the command name.
 The [model](model.yaml) gives the component boundaries.
 
-[Semantic evidence](semantic-evidence.md) specifies the declaration, type and call queries that use the same build.
+[Semantic evidence](semantic-evidence.md) specifies the declaration, type, implementation and call queries that use the same build.
 
 The [component report](#component-report-version-3) uses the inventory for the measurements in [decision 0013](../docs/decisions/0013-structural-metrics.md).
 [Component comparison](component-comparison.md) specifies the base report and the edge query.
@@ -29,10 +29,10 @@ The ordinary command and `reserve` keep their flags and exit status.
 The help text is as follows.
 
 ```text
-usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 Inspect one Go build in the current module.
 With no query, show packages and direct imports.
-  -tests               Include separate test variants for inventory, -symbol, -callers, -callees, -path, -suggest or -report.
+  -tests               Include separate test variants for inventory, -symbol, -callers, -callees, -interface, -path, -suggest or -report.
   -json                Write JSON. Each report has its own version.
   -symbol selector     Show a declaration and its uses in this module.
                        With -impact, propose a change to one exported function, method or type.
@@ -40,7 +40,8 @@ With no query, show packages and direct imports.
   -callees selector    Show the direct calls that start at a function or method.
   -to selector         With -callers or -callees, show one shortest path of direct calls.
   -type selector       Check the value and pointer against -interface.
-  -interface selector  Select the interface for -type.
+  -interface selector  Show the types that implement an interface, their methods and their known uses.
+                       With -type, check only that type.
   -path                Show one shortest import path and its source sites.
   -components          Show incoming and outgoing component dependencies for the production build.
                        Show the outgoing ratio and the connected package groups of each component.
@@ -83,7 +84,8 @@ An impact report does not compare function bodies or type definitions, and it do
 Use import/path.Name or, except for -type and -interface, import/path.Receiver.Method.
 Use only one of -callers and -callees. The caller of a path must be in the module.
 An unresolved line is not a direct call. Its runtime target is unknown.
-Omit the pointer star. Use -type and -interface together without -tests.
+With -interface, an unresolved line identifies no implementation.
+Omit the pointer star. Use -type with -interface and without -tests.
 Use -path alone with two package selectors after all flags.
 Use a package path for production, also with -tests.
 For a test variant, use -tests and PATH:VARIANT:FORTEST.

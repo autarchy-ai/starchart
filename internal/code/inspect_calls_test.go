@@ -33,9 +33,9 @@ func inspectCalls(t *testing.T, dir string, tests bool, q CallQuery) CallInspect
 	return r
 }
 
-func loadCallRoots(t *testing.T, dir string, tests bool) []*packages.Package {
+func loadCallRoots(t *testing.T, dir string) []*packages.Package {
 	t.Helper()
-	roots, err := load(&packages.Config{Context: t.Context(), Dir: dir, Env: append(os.Environ(), "GOPACKAGESDRIVER=off"), Tests: tests, Mode: packages.LoadAllSyntax | packages.NeedModule | packages.NeedForTest}, "./...")
+	roots, err := load(&packages.Config{Context: t.Context(), Dir: dir, Env: append(os.Environ(), "GOPACKAGESDRIVER=off"), Mode: packages.LoadAllSyntax | packages.NeedModule | packages.NeedForTest}, "./...")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -356,7 +356,7 @@ func TestCallsEqualPaths(t *testing.T) {
 		"b/b.go":   "package b\nimport \"example.com/m/end\"\nfunc Go() { end.Stop() }\n",
 		"end/e.go": "package end\nfunc Stop() {}\n",
 	})
-	roots := loadCallRoots(t, dir, false)
+	roots := loadCallRoots(t, dir)
 	for range 4 {
 		for _, q := range []CallQuery{callQuery(t, false, ".Start", "example.com/m/end.Stop"), callQuery(t, true, "/end.Stop", "example.com/m.Start")} {
 			r, err := inspectCallsWithLoader(t.Context(), dir, false, q, graphLoader(roots))
@@ -441,7 +441,7 @@ func TestCallsSelectionErrors(t *testing.T) {
 func TestCallsLoadFailure(t *testing.T) {
 	dir := handlerFixture(t)
 	q := callQuery(t, false, ".Handle", "")
-	roots := loadCallRoots(t, dir, false)
+	roots := loadCallRoots(t, dir)
 	for _, p := range roots {
 		if p.PkgPath == "example.com/m/store" {
 			p.TypesInfo.Selections = nil
@@ -491,7 +491,7 @@ func TestCallsCgoGap(t *testing.T) {
 
 func TestCallsCancelRetry(t *testing.T) {
 	dir := handlerFixture(t)
-	roots := loadCallRoots(t, dir, false)
+	roots := loadCallRoots(t, dir)
 	q := callQuery(t, false, ".Handle", "")
 	ctx, cancel := context.WithCancel(t.Context())
 	canceling := func(c *packages.Config, patterns ...string) ([]*packages.Package, error) {

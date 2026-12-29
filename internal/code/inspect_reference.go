@@ -18,6 +18,8 @@ type referenceScanner struct {
 	// or nil to ignore it. The object is nil for a call of a function value.
 	recorder func(types.Object) func(InspectionReference)
 	calls    map[*ast.Ident]string
+	// visit receives each syntax node before its children. Nil means no visit.
+	visit func(ast.Node, InspectionFrom)
 	// caller is the enclosing declaration, or nil in a package initializer.
 	caller *types.Func
 	err    error
@@ -94,10 +96,14 @@ func (s *referenceScanner) scan(ctx context.Context, node ast.Node, from Inspect
 		if s.err = ctx.Err(); s.err != nil {
 			return false
 		}
-		switch n := n.(type) {
-		case *ast.FuncDecl:
-			s.scanFunction(ctx, n)
+		if fn, ok := n.(*ast.FuncDecl); ok {
+			s.scanFunction(ctx, fn)
 			return false
+		}
+		if s.visit != nil && n != nil {
+			s.visit(n, from)
+		}
+		switch n := n.(type) {
 		case *ast.CallExpr:
 			s.call(n)
 			s.functionCall(n, from)
@@ -132,6 +138,9 @@ func (s *referenceScanner) scanFunction(ctx context.Context, fn *ast.FuncDecl) {
 	if receiver, ok := methodReceiver(obj).(*types.Named); ok {
 		from.Kind = "method"
 		from.Receiver = new(receiver.Obj().Name())
+	}
+	if s.visit != nil {
+		s.visit(fn, from)
 	}
 	s.scan(ctx, fn.Type, from)
 	if fn.Recv != nil {
@@ -171,12 +180,19 @@ func (s *referenceScanner) record(obj types.Object, pos token.Pos, use string, f
 	if record == nil {
 		return
 	}
+	if ref, ok := s.reference(pos, use, from); ok {
+		record(ref)
+	}
+}
+
+// reference returns false and keeps the error when the position has no source site.
+func (s *referenceScanner) reference(pos token.Pos, use string, from InspectionFrom) (InspectionReference, bool) {
 	site, err := semanticSite(s.pkg, s.build.root, pos)
 	if err != nil {
 		s.err = err
-		return
+		return InspectionReference{}, false
 	}
-	record(InspectionReference{Package: s.identity, Site: site, Use: use, From: from})
+	return InspectionReference{Package: s.identity, Site: site, Use: use, From: from}, true
 }
 
 // functionCall records a call of a function value. A conversion and a call of

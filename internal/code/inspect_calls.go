@@ -99,9 +99,8 @@ type functionUse struct {
 // are type objects, so an edge always leads to the package copy that the
 // caller imports.
 type callGraph struct {
-	packages map[*types.Package]*packages.Package
-	// copies has the path of each package and the test that compiles it.
-	copies             map[[2]string]bool
+	packageCopies
+
 	callees, callers   map[*types.Func][]functionUse
 	direct, unresolved []functionUse
 }
@@ -110,12 +109,8 @@ type callGraph struct {
 // false when a file has no typed original syntax.
 func (b inspectionBuild) callGraph(ctx context.Context) (*callGraph, bool, error) {
 	g := &callGraph{
-		packages: map[*types.Package]*packages.Package{}, copies: map[[2]string]bool{},
-		callees: map[*types.Func][]functionUse{}, callers: map[*types.Func][]functionUse{},
-	}
-	for _, p := range b.graph {
-		g.packages[p.Types] = p
-		g.copies[[2]string{p.PkgPath, p.ForTest}] = true
+		packageCopies: newPackageCopies(b.graph),
+		callees:       map[*types.Func][]functionUse{}, callers: map[*types.Func][]functionUse{},
 	}
 	complete := true
 	var uses []functionUse
@@ -333,7 +328,13 @@ func (g *callGraph) possibleUses(methods []*types.Func) func(functionUse) bool {
 		if receiver := methodReceiver(u.callee); receiver == nil || !types.IsInterface(receiver) {
 			return false
 		}
-		return slices.ContainsFunc(shapes[functionShape(u.callee)], func(fn *types.Func) bool { return g.compatible(u.call.Package, fn) })
+		source := ""
+		if u.call.Package.ForTest != nil {
+			source = *u.call.Package.ForTest
+		}
+		return slices.ContainsFunc(shapes[functionShape(u.callee)], func(fn *types.Func) bool {
+			return g.compatible(u.call.Package.Path, source, g.packages[fn.Pkg()])
+		})
 	}
 }
 
@@ -343,20 +344,30 @@ func functionShape(fn *types.Func) methodShape {
 	return methodShape{fn.Id(), sig.Params().Len(), sig.Results().Len()}
 }
 
-// compatible reports whether one build can contain the source of a use and the
-// package copy of a method. A test build replaces each production package that
-// it compiles again.
-func (g *callGraph) compatible(use InspectionIdentity, method *types.Func) bool {
-	source := ""
-	if use.ForTest != nil {
-		source = *use.ForTest
+// packageCopies finds the package of a type object and the copies of each package.
+type packageCopies struct {
+	packages map[*types.Package]*packages.Package
+	// copies has the path of each package and the test that compiles it.
+	copies map[[2]string]bool
+}
+
+func newPackageCopies(graph []*packages.Package) packageCopies {
+	c := packageCopies{packages: map[*types.Package]*packages.Package{}, copies: map[[2]string]bool{}}
+	for _, p := range graph {
+		c.packages[p.Types] = p
+		c.copies[[2]string{p.PkgPath, p.ForTest}] = true
 	}
-	target := g.packages[method.Pkg()]
-	test := cmp.Or(source, target.ForTest)
-	return test == "" || g.contains(use.Path, source, test) && g.contains(target.PkgPath, target.ForTest, test)
+	return c
+}
+
+// compatible reports whether one build can contain two package copies. A test
+// build replaces each production package that it compiles again.
+func (c packageCopies) compatible(path, forTest string, target *packages.Package) bool {
+	test := cmp.Or(forTest, target.ForTest)
+	return test == "" || c.contains(path, forTest, test) && c.contains(target.PkgPath, target.ForTest, test)
 }
 
 // contains reports whether the build of a test contains one copy of a package.
-func (g *callGraph) contains(path, forTest, test string) bool {
-	return forTest == test || forTest == "" && !g.copies[[2]string{path, test}]
+func (c packageCopies) contains(path, forTest, test string) bool {
+	return forTest == test || forTest == "" && !c.copies[[2]string{path, test}]
 }
