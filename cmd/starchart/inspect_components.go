@@ -116,8 +116,13 @@ func renderComponentImport(w io.Writer, label string, imp code.ComponentImport) 
 	if err := inspectionLine(w, label+" %s %s\n", imp.From, imp.To); err != nil {
 		return err
 	}
-	for _, s := range imp.Sites {
-		if err := inspectionLine(w, "    site %s:%s:%s\n", s.File, s.Line, s.Column); err != nil {
+	return renderSites(w, "    site", imp.Sites)
+}
+
+// renderSites puts a fixed label before each site.
+func renderSites(w io.Writer, label string, sites []code.InspectionSite) error {
+	for _, s := range sites {
+		if err := inspectionLine(w, label+" %s:%s:%s\n", s.File, s.Line, s.Column); err != nil {
 			return err
 		}
 	}
