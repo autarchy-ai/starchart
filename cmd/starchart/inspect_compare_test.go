@@ -86,20 +86,29 @@ func TestComparisonOutput(t *testing.T) {
 	}}
 	explained := code.ExplainedEdge{Edge: edge, ReturnPath: []code.ComponentEdge{edge}}
 	comparison := code.ComponentComparison{
-		Query: "component-comparison", Version: "2",
+		Query: "component-comparison", Version: "3",
 		Packages: code.PackageChanges{
 			Added:      []code.ComponentAssignment{{Package: "p", Component: "a"}},
 			Removed:    []code.ComponentAssignment{{Package: "q", Component: "a"}},
 			Reassigned: []code.ComponentReassignment{{Package: "r", From: "a", To: "b"}},
 		},
-		Imports:    code.ImportChanges{Added: edge.Imports, Removed: edge.Imports},
-		Edges:      code.EdgeChanges{Added: []code.ExplainedEdge{explained}, Removed: []code.ComponentEdge{edge}},
+		Imports: code.ImportChanges{Added: edge.Imports, Removed: edge.Imports},
+		Edges:   code.EdgeChanges{Added: []code.ExplainedEdge{explained}, Removed: []code.ComponentEdge{edge}},
+		Cycles: []code.CycleChange{{
+			Change: "expanded", Cause: new("code"), Base: []code.ComponentCycle{{Members: []string{"b\"\n\x1b"}, Path: []code.ComponentEdge{edge}}},
+			Current: &code.ComponentCycle{Members: []string{"c\"\n\x1b"}, Path: []code.ComponentEdge{edge}},
+		}},
 		Components: []code.ComponentChange{{ID: "a", Base: &code.ComponentMeasures{Incoming: 1}, Groups: code.GroupChanges{Added: [][]string{{"a\"\n\x1b.go"}}, Removed: [][]string{{"a\"\n\x1b.go"}}}}},
 	}
 	explanation := code.ComponentExplanation{Query: "component-edge", Version: "1", Edge: edge, ReturnPath: explained.ReturnPath}
 	var text bytes.Buffer
 	if err := renderComparison(&text, comparison, false); err != nil || !strings.Contains(text.String(), ` groupsAdded=[["a\"\n\u001b.go"]] groupsRemoved=[["a\"\n\u001b.go"]]`) {
 		t.Errorf("groups = %q, %v", text.String(), err)
+	}
+	for _, line := range []string{"cycleChange \"expanded\" cause=\"code\"\n", "baseCycle [\"b\\\"\\n\\u001b\"]\npath \"a\" \"b\"\n", "currentCycle [\"c\\\"\\n\\u001b\"]\npath \"a\" \"b\"\n"} {
+		if !strings.Contains(text.String(), line) {
+			t.Errorf("cycles without %q = %q", line, text.String())
+		}
 	}
 	for name, render := range map[string]func(io.Writer, bool) error{
 		"comparison":  func(w io.Writer, format bool) error { return renderComparison(w, comparison, format) },
@@ -124,6 +133,28 @@ func checkRenderer(t *testing.T, name string, render func(io.Writer) error) {
 	for budget := range full.Len() {
 		if err := render(&budgetInspectionWriter{remaining: budget}); err == nil {
 			t.Fatalf("%s swallowed an error at byte %d", name, budget)
+		}
+	}
+}
+
+// TestRejectNewCyclesWriteError shows that the rule follows a complete report only.
+func TestRejectNewCyclesWriteError(t *testing.T) {
+	r := code.ComponentComparison{Cycles: []code.CycleChange{{Change: "new"}}}
+	for _, tc := range []struct {
+		reject bool
+		w      io.Writer
+		status int
+		want   string
+	}{
+		{true, io.Discard, 1, "starchart inspect: component cycles are new or expanded\n"},
+		{false, io.Discard, 0, ""},
+		{true, failWriter{}, 1, "starchart inspect: cannot write report\n"},
+		{true, shortInspectWriter{}, 1, "starchart inspect: cannot write report\n"},
+	} {
+		var errOut bytes.Buffer
+		status := writeComparison(t.Context(), r, inspectOptions{rejectCycles: tc.reject}, tc.w, &errOut)
+		if status != tc.status || errOut.String() != tc.want {
+			t.Errorf("rule %t with %T = %d, %q", tc.reject, tc.w, status, errOut.String())
 		}
 	}
 }

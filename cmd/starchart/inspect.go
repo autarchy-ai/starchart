@@ -16,7 +16,7 @@ import (
 	"github.com/autarchy-ai/starchart/internal/model"
 )
 
-const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]"
+const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]"
 const inspectHelp = inspectUsage + "\n" +
 	"Inspect one Go build in the current module.\n" +
 	"With no query, show packages and direct imports.\n" +
@@ -32,9 +32,11 @@ const inspectHelp = inspectUsage + "\n" +
 	"  -path                Show one shortest import path and its source sites.\n" +
 	"  -components          Show incoming and outgoing component dependencies for the production build.\n" +
 	"                       Show the outgoing ratio and the connected package groups of each component.\n" +
+	"                       Show each component cycle with one path and its import sites.\n" +
 	"  -component ID        With -components, show one component and its incoming and outgoing edges.\n" +
 	"  -base FILE           With -components, show the changes since the component report in FILE.\n" +
 	"                       With -impact, read the base snapshot from FILE.\n" +
+	"  -reject-new-cycles   With -components and -base, give status 1 for a new or expanded component cycle.\n" +
 	"  -edge FROM:TO        With -components, show one dependency and its shortest return path.\n" +
 	"                       With -omit or -model, show this cycle before and after the trial.\n" +
 	"  -omit PATH:PATH      With -components, try the build without one package import.\n" +
@@ -56,6 +58,7 @@ const inspectHelp = inspectUsage + "\n" +
 	"Use -components without -tests or another query. It reads architecture/model.yaml.\n" +
 	"The ratio and the groups do not show a common purpose or give a quality grade.\n" +
 	"Use only one of -component, -base and -edge.\n" +
+	"Use -reject-new-cycles to permit old cycles and reject new ones. The command writes the report first.\n" +
 	"Use only one of -omit and -model, without -component or -base. A trial changes no file.\n" +
 	"Give the package with the import first in -omit. Use two package paths of this module.\n" +
 	"Set GOOS, GOARCH and CGO_ENABLED for a trial. After an edit, run starchart and the tests.\n" +
@@ -103,6 +106,7 @@ type inspectOptions struct {
 	baseRev, headRev   string
 	components         bool
 	component, base    string
+	rejectCycles       bool
 	edgeFrom, edgeTo   string
 	trial              code.Trial
 	symbol, typ, iface code.Selector
@@ -165,6 +169,7 @@ func inspectFlags(opts *inspectOptions) *flag.FlagSet {
 	flags.Func("api", "", nonemptyFlag(&opts.api))
 	flags.Func("component", "", nonemptyFlag(&opts.component))
 	flags.Func("base", "", nonemptyFlag(&opts.base))
+	flags.BoolVar(&opts.rejectCycles, "reject-new-cycles", false, "")
 	flags.Func("omit", "", func(value string) error {
 		from, to, _ := strings.Cut(value, ":")
 		if !code.InspectionSelectorPath(from) || !code.InspectionSelectorPath(to) {
@@ -308,8 +313,12 @@ func validImpactInputs(opts inspectOptions) bool {
 }
 
 // validateComponentQueries permits one filter, base report or edge, only with -components.
-// An impact query reads a base snapshot with the same flag.
+// An impact query reads a base snapshot with the same flag. The rule for new cycles
+// needs a base report.
 func validateComponentQueries(opts inspectOptions) error {
+	if opts.rejectCycles && (!opts.components || opts.base == "") {
+		return errInspectArguments
+	}
 	selected := 0
 	for _, value := range []string{opts.component, opts.base, opts.edgeFrom} {
 		if value != "" {

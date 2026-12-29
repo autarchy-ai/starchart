@@ -18,7 +18,7 @@ var (
 	ErrComponentNoOwner = errors.New("package has no component; run starchart for details")
 )
 
-// ComponentInspection is the version 3 report of the observed component dependencies.
+// ComponentInspection is the version 4 report of the observed component dependencies.
 type ComponentInspection struct {
 	Query       string                `json:"query"`
 	Version     string                `json:"version"`
@@ -30,7 +30,8 @@ type ComponentInspection struct {
 	Components  []ComponentCoupling   `json:"components"`
 	Edges       []ComponentEdge       `json:"edges"`
 	// Internal has the imports between packages of one component. They add no neighbors.
-	Internal []ComponentEdge `json:"internal"`
+	Internal []ComponentEdge  `json:"internal"`
+	Cycles   []ComponentCycle `json:"cycles"`
 }
 
 // ComponentAssignment gives the owner of one production package.
@@ -136,7 +137,10 @@ func measureComponents(ctx context.Context, r Inspection, m *model.Model, id str
 	for _, component := range m.Components {
 		ids = append(ids, component.ID)
 	}
-	report := c.report(r.Scope, r.Gaps, ids)
+	report, err := c.report(ctx, r.Scope, r.Gaps, ids)
+	if err != nil {
+		return ComponentInspection{}, err
+	}
 	if id != "" {
 		report.selectComponent(id)
 	}
@@ -144,9 +148,9 @@ func measureComponents(ctx context.Context, r Inspection, m *model.Model, id str
 }
 
 // report gives the canonical report of the recorded owners and sites.
-func (c *componentMeasurement) report(scope InspectionScope, gaps, ids []string) ComponentInspection {
+func (c *componentMeasurement) report(ctx context.Context, scope InspectionScope, gaps, ids []string) (ComponentInspection, error) {
 	r := ComponentInspection{
-		Query: "components", Version: "3", Scope: scope, Gaps: gaps,
+		Query: "components", Version: "4", Scope: scope, Gaps: gaps,
 		TestSupport: append([]string{}, c.model.TestSupport...),
 		Assignments: c.assignments(),
 	}
@@ -154,7 +158,11 @@ func (c *componentMeasurement) report(scope InspectionScope, gaps, ids []string)
 	r.Edges, r.Internal = c.edges()
 	r.Components = componentCouplings(ids, r.Edges)
 	c.addGroups(r)
-	return r
+	var err error
+	if r.Cycles, err = componentCycles(ctx, r.Edges); err != nil {
+		return ComponentInspection{}, err
+	}
+	return r, nil
 }
 
 // addGroups adds the connected package groups to the row of each component.
@@ -318,11 +326,12 @@ func componentCouplings(ids []string, edges []ComponentEdge) []ComponentCoupling
 	return rows
 }
 
-// selectComponent keeps one row and its edges in both directions.
+// selectComponent keeps one row, its edges in both directions and its cycle.
 func (r *ComponentInspection) selectComponent(id string) {
 	r.Component = &id
 	r.Components = slices.DeleteFunc(r.Components, func(c ComponentCoupling) bool { return c.ID != id })
 	unrelated := func(e ComponentEdge) bool { return e.From != id && e.To != id }
 	r.Edges = slices.DeleteFunc(r.Edges, unrelated)
 	r.Internal = slices.DeleteFunc(r.Internal, unrelated)
+	r.Cycles = slices.DeleteFunc(r.Cycles, func(c ComponentCycle) bool { return !slices.Contains(c.Members, id) })
 }

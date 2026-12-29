@@ -145,7 +145,7 @@ package v1
 
 import _ "example.com/m/internal/store"
 -- components.txt --
-query "components" version="3"
+query "components" version="4"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport ["example.com/m/internal/kit"]
@@ -170,7 +170,7 @@ internal "api" "api"
   import "example.com/m/internal/api" "example.com/m/internal/api/v1"
     site "internal/api/api.go":6:4
 -- store.txt --
-query "components" version="3"
+query "components" version="4"
 scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport ["example.com/m/internal/kit"]
@@ -188,7 +188,7 @@ edge "api" "store"
   import "example.com/m/internal/api/v1" "example.com/m/internal/store"
     site "internal/api/v1/v1.go":3:10
 -- components.json --
-{"query":"components","version":"3","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":["example.com/m/internal/kit"],"component":null,"assignments":[{"package":"example.com/m/internal/alone","component":"alone"},{"package":"example.com/m/internal/api","component":"api"},{"package":"example.com/m/internal/api/v1","component":"api"},{"package":"example.com/m/internal/store","component":"store"}],"components":[{"id":"alone","incoming":0,"outgoing":0,"outgoingRatio":null,"incomingFrom":[],"outgoingTo":[],"groups":[["example.com/m/internal/alone"]]},{"id":"api","incoming":0,"outgoing":1,"outgoingRatio":1,"incomingFrom":[],"outgoingTo":["store"],"groups":[["example.com/m/internal/api","example.com/m/internal/api/v1"]]},{"id":"store","incoming":1,"outgoing":0,"outgoingRatio":0,"incomingFrom":["api"],"outgoingTo":[],"groups":[["example.com/m/internal/store"]]}],"edges":[{"from":"api","to":"store","imports":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/store","sites":[{"file":"internal/api/api.go","line":7,"column":4},{"file":"internal/api/api.go","line":8,"column":8}]},{"from":"example.com/m/internal/api/v1","to":"example.com/m/internal/store","sites":[{"file":"internal/api/v1/v1.go","line":3,"column":10}]}]}],"internal":[{"from":"api","to":"api","imports":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/api/v1","sites":[{"file":"internal/api/api.go","line":6,"column":4}]}]}]}
+{"query":"components","version":"4","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":["example.com/m/internal/kit"],"component":null,"assignments":[{"package":"example.com/m/internal/alone","component":"alone"},{"package":"example.com/m/internal/api","component":"api"},{"package":"example.com/m/internal/api/v1","component":"api"},{"package":"example.com/m/internal/store","component":"store"}],"components":[{"id":"alone","incoming":0,"outgoing":0,"outgoingRatio":null,"incomingFrom":[],"outgoingTo":[],"groups":[["example.com/m/internal/alone"]]},{"id":"api","incoming":0,"outgoing":1,"outgoingRatio":1,"incomingFrom":[],"outgoingTo":["store"],"groups":[["example.com/m/internal/api","example.com/m/internal/api/v1"]]},{"id":"store","incoming":1,"outgoing":0,"outgoingRatio":0,"incomingFrom":["api"],"outgoingTo":[],"groups":[["example.com/m/internal/store"]]}],"edges":[{"from":"api","to":"store","imports":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/store","sites":[{"file":"internal/api/api.go","line":7,"column":4},{"file":"internal/api/api.go","line":8,"column":8}]},{"from":"example.com/m/internal/api/v1","to":"example.com/m/internal/store","sites":[{"file":"internal/api/v1/v1.go","line":3,"column":10}]}]}],"internal":[{"from":"api","to":"api","imports":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/api/v1","sites":[{"file":"internal/api/api.go","line":6,"column":4}]}]}],"cycles":[]}
 -- unknown.txt --
 starchart inspect: component not in model
 -- owner.txt --

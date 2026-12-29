@@ -116,11 +116,12 @@ func TestComponentMeasurement(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := ComponentInspection{
-		Query: "components", Version: "3",
+		Query: "components", Version: "4",
 		Scope:       InspectionScope{Module: "example.com/m", GoVersion: new(runtime.Version()), GOOS: new("linux"), GOARCH: new("amd64"), Tags: []string{}, Cgo: new(false)},
 		Gaps:        []string{},
 		TestSupport: []string{"example.com/m/kit", "example.com/m/testkit/..."},
 		Assignments: assignments, Components: rows, Edges: edges, Internal: wantInternal(),
+		Cycles: []ComponentCycle{{Members: []string{"a", "b"}, Path: []ComponentEdge{edges[0], edges[2]}}},
 	}
 	if diff := cmp.Diff(want, r); diff != "" {
 		t.Error(diff)
@@ -142,7 +143,7 @@ func TestComponentMeasurement(t *testing.T) {
 		t.Error(diff)
 	}
 	r, err = InspectComponents(t.Context(), dir, m, "d")
-	if err != nil || len(r.Edges) != 0 || r.Edges == nil || len(r.Components) != 1 || r.Components[0].Incoming+r.Components[0].Outgoing != 0 {
+	if err != nil || len(r.Edges) != 0 || r.Edges == nil || len(r.Components) != 1 || r.Cycles == nil || len(r.Cycles) != 0 || r.Components[0].Incoming+r.Components[0].Outgoing != 0 {
 		t.Errorf("isolated component = %+v, %v", r, err)
 	}
 }

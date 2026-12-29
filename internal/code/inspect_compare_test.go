@@ -44,7 +44,7 @@ func TestCompareComponents(t *testing.T) {
 	current := completeReport(owners, []string{"idle"}, "a>b", "b>c", "b>a", "a>b")
 	got := compareReports(t, base, current)
 	want := ComponentComparison{
-		Query: "component-comparison", Version: "2", Scope: current.Scope, Gaps: []string{}, TestSupport: current.TestSupport,
+		Query: "component-comparison", Version: "3", Scope: current.Scope, Gaps: []string{}, TestSupport: current.TestSupport,
 		Packages: PackageChanges{Added: []ComponentAssignment{}, Removed: []ComponentAssignment{}, Reassigned: []ComponentReassignment{}},
 		Imports:  ImportChanges{Added: []ComponentImport{testImport("b", "a", 3)}, Removed: []ComponentImport{testImport("a", "c", 3)}},
 		Edges: EdgeChanges{
@@ -56,6 +56,12 @@ func TestCompareComponents(t *testing.T) {
 			}},
 			Removed: []ComponentEdge{testEdge("a", "c", testImport("a", "c", 3))},
 		},
+		Cycles: []CycleChange{{Change: "new", Cause: new("code"), Base: []ComponentCycle{}, Current: &ComponentCycle{
+			Members: []string{"a", "b"},
+			Path: []ComponentEdge{testEdge("b", "a", testImport("b", "a", 3)), testEdge("a", "b", ComponentImport{
+				From: testModule + "a", To: testModule + "b", Sites: componentSites("a.go", [2]int{1, 8}, [2]int{4, 8}),
+			})},
+		}}},
 		Components: []ComponentChange{
 			{
 				ID: "a", Base: &ComponentMeasures{0, 2, 1, new(1.0)}, Current: &ComponentMeasures{1, 1, 1, new(0.5)}, Trend: &ComponentCount{1, -1}, Groups: noGroups(),

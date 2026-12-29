@@ -6,8 +6,8 @@ The [model](model.yaml) gives the component boundaries.
 
 [Semantic evidence](semantic-evidence.md) specifies the declaration, type and call queries that use the same build.
 
-The [component report](#component-report-version-3) uses the inventory for the measurements in [decision 0013](../docs/decisions/0013-structural-metrics.md).
-[Component comparison](component-comparison.md) specifies the base report and the edge query.
+The [component report](#component-report-version-4) uses the inventory for the measurements in [decision 0013](../docs/decisions/0013-structural-metrics.md).
+[Component comparison](component-comparison.md) specifies the base report, the changes of cycles and the edge query.
 
 [Component trial](component-trial.md) specifies the trial of an import removal or a second model.
 [Package impact](package-impact.md) specifies snapshots and the query for changed packages.
@@ -29,7 +29,7 @@ The ordinary command and `reserve` keep their flags and exit status.
 The help text is as follows.
 
 ```text
-usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 Inspect one Go build in the current module.
 With no query, show packages and direct imports.
   -tests               Include separate test variants for inventory, -symbol, -callers, -callees, -path, -suggest or -report.
@@ -44,9 +44,11 @@ With no query, show packages and direct imports.
   -path                Show one shortest import path and its source sites.
   -components          Show incoming and outgoing component dependencies for the production build.
                        Show the outgoing ratio and the connected package groups of each component.
+                       Show each component cycle with one path and its import sites.
   -component ID        With -components, show one component and its incoming and outgoing edges.
   -base FILE           With -components, show the changes since the component report in FILE.
                        With -impact, read the base snapshot from FILE.
+  -reject-new-cycles   With -components and -base, give status 1 for a new or expanded component cycle.
   -edge FROM:TO        With -components, show one dependency and its shortest return path.
                        With -omit or -model, show this cycle before and after the trial.
   -omit PATH:PATH      With -components, try the build without one package import.
@@ -75,6 +77,7 @@ For -components, write FILE with starchart inspect -components -json in the base
 Each FILE must be a regular file below the current directory. Use forward slashes.
 Use only letters, digits, _, . and - in each part of the name.
 Set GOOS, GOARCH and CGO_ENABLED to the same values for both reports.
+Use -reject-new-cycles to permit old cycles and reject new ones. The command writes the report first.
 Use -snapshot and -impact without -tests or another query. Snapshots always include tests.
 Write each snapshot with starchart inspect -snapshot REVISION in its checkout.
 Write the changed names with git diff --name-only -z --no-renames BASE HEAD.
@@ -103,7 +106,7 @@ A gap identifies a limit of the evidence.
 
 General help prints the same first line before the flag list.
 Ordinary error messages stay the same.
-A separate Go `flag.FlagSet` uses `ContinueOnError`, six Boolean flags and twenty string flags.
+A separate Go `flag.FlagSet` uses `ContinueOnError`, seven Boolean flags and twenty string flags.
 
 All Boolean flags start at false.
 Go flag syntax permits any flag order, one or two hyphens, repeated flags and explicit Boolean values with `=`.
@@ -177,6 +180,7 @@ The command sends operational errors to standard error.
 Only model findings can give more than one diagnostic line.
 
 Except for model findings, each line starts with `starchart inspect: `.
+The [rule for new cycles](component-comparison.md#rule-for-new-cycles) also gives status 1, after a full report.
 The following errors give status 1.
 
 | Condition | Message |
@@ -1004,7 +1008,7 @@ All string comparisons use ascending UTF-8 byte order.
 Each import stays with its source variant, file, site and target module.
 No observation gives a permission or a test exception.
 
-## Component report version 3
+## Component report version 4
 
 ### Selection and model input
 
@@ -1063,9 +1067,14 @@ A dependency without a declaration still contributes to the measurement.
 8. Join the two packages of each pair in `internal`, without regard to its direction.
    Each set of connected packages is one group of its component.
    A package without such a pair is a group with one package.
-9. Apply the exact ID selection after all checks and counts.
-   Keep the selected row and each `edges` or `internal` item with that ID at either end.
-   Keep all assignments, test support patterns, scope fields and inventory gaps.
+9. Find the return path of each item in `edges`.
+   Join the items that have a return path if they share a component.
+   Each result is one [cycle](component-comparison.md#cycles) with its components as members.
+   Its path is its first item in `edges` with the return path of that item.
+10. Apply the exact ID selection after all checks and counts.
+    Keep the selected row and each `edges` or `internal` item with that ID at either end.
+    Keep each cycle with that ID as a member.
+    Keep all assignments, test support patterns, scope fields and inventory gaps.
 
 The package index avoids a pattern search for each import.
 Go maps and sorted slices suffice for the groups.
@@ -1075,6 +1084,7 @@ Its time increases with the number of packages and pairs.
 
 Storage increases with the number of components, packages, pairs and sites.
 No component matrix or second build is necessary.
+The [cycle search](component-comparison.md#cost) examines each edge.
 
 ### Output
 
@@ -1087,15 +1097,17 @@ Empty result lists are `[]`.
 Only an absent filter gives a null `component` at the report level.
 
 ```text
-Report     = {query: "components", version: "3", scope: Scope, gaps: [string],
+Report     = {query: "components", version: "4", scope: Scope, gaps: [string],
               testSupport: [string], component: string?, assignments: [Assignment],
-              components: [Component], edges: [Edge], internal: [Edge]}
+              components: [Component], edges: [Edge], internal: [Edge],
+              cycles: [Cycle]}
 Assignment = {package: string, component: string}
 Component  = {id: string, incoming: integer, outgoing: integer, outgoingRatio: number?,
               incomingFrom: [string], outgoingTo: [string], groups: [[string]]}
 Edge       = {from: string, to: string, imports: [Pair]}
 Pair       = {from: string, to: string, sites: [Site]}
 Site       = {file: string, line: integer, column: integer}
+Cycle      = {members: [string], path: [Edge]}
 ```
 
 `testSupport` gives the model patterns.
@@ -1119,10 +1131,16 @@ An `internal` item has the same component at both ends.
 It gives the imports between packages of that component and adds nothing to the neighbor counts.
 Comparison needs these imports to separate a new import from an ownership change.
 
+`cycles` gives all cycles of the build. An empty list means that no component has a path back to itself.
+The `path` of a cycle starts and ends at its first member and can omit members.
+
+Each step gives the complete edge.
+
+Version 3 had no `cycles`.
 Version 2 had no `outgoingRatio` and no `groups`, and its text omitted `internal`.
 Version 1 had no `internal` list and no evidence for the two build settings.
 
-The report has no size limit. `groups` adds each package path one more time.
+The report has no size limit. `groups` adds each package path one more time, and `cycles` repeats an edge one time at most.
 The [base report](component-comparison.md#read) of a comparison keeps its limit of 8 MiB.
 
 Both formats use ascending UTF-8 byte order for strings and numeric order for integers.
@@ -1134,8 +1152,10 @@ Sort sites by file, line and column with `compareSemanticSite`.
 Sort the packages of a group by path and the groups of a component by their first package.
 No two groups have the same first package, because each package is in one group.
 
+Sort the members of a cycle by value and the cycles by their first member.
+
 ```text
-query "components" version="3"
+query "components" version="4"
 scope <module> go=<goVersion> goos=<goos> goarch=<goarch> tags=<tags> cgo=<cgo> tests=false
 gaps <gaps>
 testSupport <testSupport>
@@ -1149,11 +1169,17 @@ edge <from> <to>
 internal <from> <to>
   import <from> <to>
     site <file>:<line>:<column>
+cycle <members>
+path <from> <to>
+  import <from> <to>
+    site <file>:<line>:<column>
 ```
 
 The first five lines always occur.
 Each item in the remaining lists adds one line at the level shown.
+
 The `group` lines of a component follow its `component` line.
+The `path` lines of a cycle follow its `cycle` line, with one line for each step.
 
 The command uses `renderSemanticHeader` and `inspectionLine` for text.
 Each variable field is a compact JSON value.

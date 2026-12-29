@@ -450,7 +450,7 @@ See [Check reservation tags](check-module.md#check-reservation-tags) for the ste
 starchart [-model path] [-designs dir] [-base-model path -base-designs path] [-reservations path] [-code=false]
 starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 starchart reserve -repo owner/name -issue N [-designs dir]
-starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 ```
 
 All forms use the module root as the working directory.
@@ -474,12 +474,12 @@ Module checks and `reserve` also accept a leading `./`, a trailing separator and
 | Exit status | Check | Reserve | Inspect | View |
 | --- | --- | --- | --- | --- |
 | `0` | No findings. The checker prints `starchart: no findings` to standard output. | The command prints the reserved number to standard output. | A complete report on standard output. | A complete report on standard output. |
-| `1` | Findings or an error on standard error. | An error. The command writes diagnostics to standard error. | A fixed diagnostic or, for `-components`, model findings on standard error. | An error or model finding on standard error. |
+| `1` | Findings or an error on standard error. | An error. The command writes diagnostics to standard error. | A fixed diagnostic or, for `-components`, model findings on standard error. With `-reject-new-cycles`, a new or expanded cycle also gives this status after the complete report. | An error or model finding on standard error. |
 | `2` | Usage error or a request for help. | Usage error or a request for help. | Usage error or a request for help. | Usage error or a request for help. |
 
 ## Inspection
 
-`starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]` reads one active build without design records.
+`starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]` reads one active build without design records.
 
 Only `-components`, `-api`, `-suggest -model path` and `-snapshot REVISION -model path` read an architecture model.
 With `-model path`, `-components` reads a second model for a [trial](#component-trial).
@@ -493,7 +493,7 @@ It does not combine files from other targets as the ordinary checker does.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-tests` | `false` | Include separate test variants. |
-| `-json` | `false` | Write compact JSON. Component reports have version `"3"`. Path reports, ownership reports, component comparisons, component trials, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
+| `-json` | `false` | Write compact JSON. Component reports have version `"4"`. Component comparisons and component trials have version `"3"`. Path reports, ownership reports, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
 | `-symbol` | Empty | Select a declaration and its uses in this module. With `-impact`, propose a change to one exported function, method or type. |
 | `-callers` | Empty | Show the direct calls that lead to a [function or method](#call-queries). |
 | `-callees` | Empty | Show the direct calls that start at a function or method. |
@@ -501,9 +501,10 @@ It does not combine files from other targets as the ordinary checker does.
 | `-type` | Empty | Select the type for an interface check. Requires `-interface`. |
 | `-interface` | Empty | Select the interface for `-type`. |
 | `-path` | `false` | Show one shortest directed import path with a source site for each step. Requires two selectors. |
-| `-components` | `false` | Count the direct component dependencies of the production build. Show the outgoing ratio and the connected package groups of each component. |
+| `-components` | `false` | Count the direct component dependencies of the production build. Show the outgoing ratio and the connected package groups of each component. Show each component cycle. |
 | `-component` | Empty | Show one component and its edges. Requires `-components` and a component ID from the model. |
 | `-base` | Empty | Show the changes since the component report in this file. Requires `-components`. With `-impact`, read the base snapshot from this file. |
+| `-reject-new-cycles` | `false` | Give status `1` for a [new or expanded component cycle](#component-comparison). Requires `-components` and `-base`. |
 | `-edge` | Empty | Show one component dependency and its return path. Requires `-components` and `FROM:TO`. With a trial, select the cycle. |
 | `-omit` | Empty | Try the build without the imports of the second package in the first package. Requires `-components` and `PATH:PATH`. |
 | `-suggest` | `false` | Show candidate layers, component owners and package groups from imports. |
@@ -519,7 +520,7 @@ It does not combine files from other targets as the ordinary checker does.
 | `-bind` | None | Revision of one selected module as a [binding](system.md#report-and-binding). Requires `-report`. Repeat for each module. |
 | `-api` | Empty | Print the actual Go interfaces for this API configuration ID. Does not permit `-tests`, `-json` or another query. |
 
-All six Boolean flags accept explicit values.
+All seven Boolean flags accept explicit values.
 All flags accept any order, one or two hyphens, and repetition.
 The last value applies.
 
@@ -540,6 +541,8 @@ A syntax error in any occurrence gives status 2 before file access.
 The command rejects `-path` with `-symbol`, `-callers`, `-callees`, `-to`, `-type` or `-interface` before the load.
 It also rejects `-components` with `-tests` or another query.
 Only one of `-component`, `-base` and `-edge` is valid, and none of them permits an empty value.
+
+`-reject-new-cycles` is valid only with `-components` and `-base`.
 
 Only one of `-omit` and `-model` is valid with `-components`. The command rejects both with `-component` and `-base`.
 
@@ -1047,17 +1050,18 @@ A component without packages in this build has no groups.
 The ratio and the groups do not show a common purpose or give a quality grade.
 
 `-component` selects one component after the calculation.
-The report keeps its row, each edge with that component at either end, and all assignments.
+The report keeps its row, each edge with that component at either end, its cycle, and all assignments.
 
 JSON fields are mandatory and have the order below.
 Empty collections are arrays.
 
 | Report element | Fields |
 | --- | --- |
-| Report | `query` (`"components"`), `version` (`"3"`), `scope`, `gaps`, `testSupport`, `component`, `assignments`, `components`, `edges`, `internal`. |
+| Report | `query` (`"components"`), `version` (`"4"`), `scope`, `gaps`, `testSupport`, `component`, `assignments`, `components`, `edges`, `internal`, `cycles`. |
 | Assignment | `package`, `component`. |
 | Component | `id`, `incoming`, `outgoing`, `outgoingRatio`, `incomingFrom`, `outgoingTo`, `groups`. |
 | Edge, internal item | `from`, `to`, `imports`. |
+| Cycle | `members` with component IDs, `path` with edges. |
 | Package import | `from`, `to`, `sites`. |
 | Site | `file`, `line`, `column`. |
 
@@ -1066,6 +1070,11 @@ These imports do not change a count or the ratio. They are the edges of the grou
 
 `groups` is a list of groups. Each group is a list of package paths.
 Packages are in path order, and groups are in the order of their first packages.
+
+A cycle is a largest set of components in which each component has a path to each other component.
+`path` starts and ends at the same component. It is one example and can omit members.
+
+A component cycle does not prove a Go import cycle.
 
 `scope` and `gaps` have the same meaning as in the [inventory](#inspection).
 
@@ -1091,7 +1100,7 @@ The [load, cancellation and write errors](#import-path-reports) also apply.
 If the model breaks a rule, the command prints the same findings as `starchart`.
 
 The report shows package names, file names and ownership, so control access to it.
-The [inspection design](../architecture/inspection.md#component-report-version-3) defines the complete contract.
+The [inspection design](../architecture/inspection.md#component-report-version-4) defines the complete contract.
 
 ### Component comparison
 
@@ -1107,10 +1116,11 @@ JSON fields are mandatory and have the order below.
 
 | Report element | Fields |
 | --- | --- |
-| Report | `query` (`"component-comparison"`), `version` (`"2"`), `scope`, `gaps`, `testSupport`, `packages`, `imports`, `edges`, `components`. |
+| Report | `query` (`"component-comparison"`), `version` (`"3"`), `scope`, `gaps`, `testSupport`, `packages`, `imports`, `edges`, `cycles`, `components`. |
 | Packages | `added`, `removed` with `package` and `component`. `reassigned` with `package`, `from` and `to`. |
 | Imports | `added`, `removed` with package imports. |
 | Edges | `added` with `edge` and `returnPath`. `removed` with edges. |
+| Cycle item | `change`, `cause`, `base` with cycles, `current` with a cycle or `null`. |
 | Component | `id`, `base`, `current`, `trend`, `ownershipChanged`, `incoming`, `outgoing`, `groups`. |
 | Base, current | `incoming`, `outgoing`, `groups` with the number of groups, `outgoingRatio`. |
 | Trend | `incoming`, `outgoing`. |
@@ -1123,6 +1133,30 @@ A moved import line, or one more import of the same package, is not a change.
 `returnPath` is a shortest path of edges from the target of a new edge back to its source.
 Between equal paths, the first sequence of component IDs applies.
 An empty list means that the edge closes no cycle.
+
+`cycles` has an item for each current cycle and for each resolved base cycle.
+`base` gives each base cycle that shares a component with the current cycle.
+
+| `change` | Meaning |
+| --- | --- |
+| `existing` | A base cycle has the same components. |
+| `new` | No component of the cycle was in a base cycle. |
+| `expanded` | The cycle has more components than the base cycle, joins base cycles or has a new member after a split. |
+| `split` | The cycle has only a part of the components of one base cycle. |
+| `resolved` | No component of the base cycle is in a current cycle. |
+
+`cause` is `null` except for `new` and `expanded`.
+The value `ownership` shows that the current owners make the cycle without the imports in `imports.added`.
+The value `code` shows that the cycle needs one or more of these imports.
+
+The path of a new or expanded cycle starts with a new edge that makes or expands the cycle.
+The other current paths start with the first edge of the cycle. Each base path comes from the base report.
+
+`-reject-new-cycles` gives status `1` if an item is `new` or `expanded`, for both causes.
+The command writes the complete report first, then the message `component cycles are new or expanded`.
+
+A renamed component has a new ID, so it is a new member of its cycle.
+A new edge between the members of an `existing` cycle passes. `edges` shows this edge.
 
 `components` has only components with a changed neighbor, a changed group, an ownership change or an absent side.
 A group with different packages is one removed group and one added group.
@@ -1142,7 +1176,7 @@ Each of these conditions gives status `1` and no report, in addition to the cond
 | Base file that the command cannot read or does not permit | `cannot read base report` |
 | Base file larger than 8 MiB | `base report exceeds 8 MiB` |
 | Changed, damaged or inconsistent base report | `base report is malformed; write it again with starchart inspect -components -json` |
-| Other report or version | `base report is incompatible: not component report version 3` |
+| Other report or version | `base report is incompatible: not component report version 4` |
 | Base report with a filter | `base report is incomplete: component filter` |
 | Unknown setting in the base report | `base report is incomplete: unknown` and the field name |
 | Unknown setting in the current build | `current report is incomplete: unknown` and the field name |
@@ -1170,7 +1204,7 @@ It must have the `version`, `module` and `test_support` of the current model.
 
 It must give each production package a component. This rule excludes test support packages.
 
-The JSON report has the fields of a [component comparison](#component-comparison), with the `query` value `"component-trial"` and version `"2"`.
+The JSON report has the fields of a [component comparison](#component-comparison), with the `query` value `"component-trial"` and version `"3"`.
 `base` is the first view and `current` is the second view.
 These fields follow in the order below.
 

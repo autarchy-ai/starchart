@@ -1,7 +1,9 @@
 # 0013: Measure changes in component dependencies
 
 Date: 2026-12-19. Proposal for [issue #118](https://github.com/OpenRAE/go-archcheck/issues/118).
+
 [Issue #206](https://github.com/autarchy-ai/starchart/issues/206) adds the package groups and the outgoing ratio.
+[Issue #207](https://github.com/autarchy-ai/starchart/issues/207) adds the cycles and the rule for new cycles.
 
 ## User journeys
 
@@ -9,6 +11,7 @@ Date: 2026-12-19. Proposal for [issue #118](https://github.com/OpenRAE/go-archch
 - A reviewer compares two components with the same neighbor counts. They need the packages that form separate groups and the components that mainly use others.
 - A coding agent selects a component before a move. It needs to see which owners depend on it and which owners it uses.
 - A supervising agent compares two revisions. It must distinguish a boundary change from a new import and question a change in build scope.
+- A team has component cycles. It must keep this debt separate from new regressions.
 - CI keeps the two reports with the review. An incomplete report or a different target must stop the comparison.
 
 ## Decision
@@ -42,9 +45,9 @@ Show a component filter after the calculation so that it cannot hide neighbors.
 | Outgoing coupling | Count distinct target owners for this source. | Which dependencies must a move preserve? |
 | Outgoing ratio | Divide the outgoing count by the sum of both counts. | Does this component mainly use others, or do others mainly use it? |
 | Package groups | Join two packages of one component if one of them imports the other. | Which packages have no import connection in this component? |
-| Cycle | For an edge from A to B, look for a return path from B to A. | Which sites keep this dependency circular? |
+| Cycle | Find each largest set of components with a path between all its members in both directions. | Which components and sites keep this dependency circular? |
 
-For a selected or new edge, reuse the inspection path search on component IDs.
+For a selected or new edge and for each cycle, reuse the inspection path search on component IDs.
 Return one shortest witness with stable tie order.
 
 A component cycle can contain edges between different packages in each component. It does not prove a Go import cycle.
@@ -83,6 +86,8 @@ Reject incompatible results with a diagnostic and status 1.
 
 Compare package pairs and owner assignments before component edges.
 Report new and removed edges, changed neighbors, changed package groups and a cycle witness for each new edge that has a return path.
+
+Report each existing, new, expanded, split and resolved cycle with its members and one path.
 List added, removed and reassigned packages separately.
 
 If a shared package changes owner, show both assignments and withhold the numerical trend for affected components.
@@ -90,6 +95,22 @@ If a shared package changes owner, show both assignments and withhold the numeri
 Show the ratio of each revision without a trend, because the difference of two ratios hides the changed counts.
 Treat changed component IDs as removal and addition.
 An absent component has no measurement.
+
+### New cycles
+
+A comparison sets no limit by default.
+With an explicit option, CI rejects each new cycle and each cycle with a new member.
+The base report holds the accepted debt, so the option needs no list of exceptions.
+
+The option also rejects a cycle that only an ownership change causes.
+The report gives the cause, so a reviewer can separate a changed boundary from a new import.
+It does not accept this cause, because the next base report then contains the cycle as debt.
+
+A new edge between two members of an existing cycle passes, because the cycle does not grow.
+The report shows this edge.
+
+Missing evidence is never a pass. An incomplete or incompatible comparison gives status 1 and no report.
+A rejected cycle also gives status 1, but with the complete report and its own message.
 
 ## Alternatives and consequences
 
@@ -108,7 +129,7 @@ Neither measure can establish a shared responsibility.
 The [import groups](0012-architecture-discovery.md#from-imports-to-groups) suggest owners from the importers of each package.
 They can span components, so they do not show the connections in one declared component.
 
-Treat a new cycle or unexplained dependency as a reason to investigate erosion. Set no score or threshold.
+Treat a new cycle or unexplained dependency as a reason to investigate erosion. Set no score or numerical threshold.
 
 [ArchUnit](https://www.archunit.org/userguide/html/000_Index.html) checks cycles between package groups in Java.
 Here, the [model cycle check](../../internal/model/validate.go) finds the first cycle in declarations.
@@ -119,6 +140,8 @@ A return path answers the review question for a specific observed edge without a
 Compare hand-counted fixtures with duplicate imports, an isolated component and a cycle across owners.
 Compare two components with equal neighbor counts, one with one group and one with two groups.
 Check the ratio of a source, a sink, a component with both directions and an isolated component.
+
+Compare an existing, a new, an expanded, a split, a joined and a resolved cycle, with and without the option.
 
 Change ownership alone, then change one import.
 Check stable results, incompatible targets, incomplete inputs and a malformed base report.

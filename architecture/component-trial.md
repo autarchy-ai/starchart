@@ -30,7 +30,7 @@ These conditions are usage errors with status 2 before file access:
 - An incorrect package path, model path or `-edge` value.
 - `-omit` without `-components`.
 - `-omit` with `-model`.
-- `-omit` or `-model` with `-component` or `-base`.
+- `-omit` or `-model` with `-component`, `-base` or `-reject-new-cycles`.
 - `-components` with `-tests` or another query, as before.
 
 A complete comparison gives status 0, also when it shows a new cycle or a new finding.
@@ -121,7 +121,7 @@ In the first view, the forward path is the selected edge.
 In the second view, a longer forward path shows an alternate path after the edge disappears.
 
 A result without a witness applies only to these two components.
-New edges with a return path show other new cycles in the comparison.
+`cycles` in the comparison shows the changes of all cycles.
 Without `-edge`, `cycle` is null.
 
 ### Permissions and restrictions
@@ -215,14 +215,14 @@ A finding that both views contain is not in the report.
 ## Report
 
 `Scope`, `Edge`, `Pair`, null values, escaping, order and line endings follow the [component report](inspection.md#output).
-`Packages`, `Imports`, `Edges` and `Change` are the types of the same fields in a [comparison](component-comparison.md#component-comparison-version-2).
+`Packages`, `Imports`, `Edges`, `CycleChange` and `Change` are the types of the same fields in a [comparison](component-comparison.md#component-comparison-version-3).
 
 All fields are mandatory. Empty lists are `[]`.
 
 ```text
-Report     = {query: "component-trial", version: "2", scope: Scope, gaps: [string],
+Report     = {query: "component-trial", version: "3", scope: Scope, gaps: [string],
               testSupport: [string], packages: Packages, imports: Imports, edges: Edges,
-              components: [Change], assumption: Assumption, unevaluated: [string],
+              cycles: [CycleChange], components: [Change], assumption: Assumption, unevaluated: [string],
               support: [Support], cycle: Cycle?, permissions: Policy, restrictions: Policy,
               findings: {added: [Finding], removed: [Finding]}}
 Assumption = {omitted: Pair?, model: string?}
@@ -236,7 +236,8 @@ Finding    = {location: string, rule: string, message: string, fix: string}
 
 One `scope` applies to both views.
 In each `Change`, `base` is the first view and `current` is the second view.
-Version 1 had no package groups and no ratio in `Change`.
+
+Version 2 had no `cycles`. Version 1 had no package groups and no ratio in `Change`.
 
 Exactly one field of `assumption` is not null.
 `omitted` keeps the original sites. `model` is the path from the command.
@@ -245,7 +246,7 @@ Permissions and restrictions are in the order of `field`, `id` and `value`.
 Findings are in the order of the ordinary checker.
 
 ```text
-query "component-trial" version="2"
+query "component-trial" version="3"
 scope <module> go=<goVersion> goos=<goos> goarch=<goarch> tags=<tags> cgo=<cgo> tests=false
 gaps []
 testSupport <testSupport>
@@ -283,7 +284,7 @@ In this example, `client` and `jobs` in component `api` import `store`, and `sto
 The trial omits the import in `client`. The import in `jobs` keeps the cycle.
 
 ```text
-query "component-trial" version="2"
+query "component-trial" version="3"
 scope "example.com/m" go="go1.27.5" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport []
@@ -292,6 +293,23 @@ assumption omitted "example.com/m/client" "example.com/m/store"
 unevaluated ["compilation","tests","runtime behavior","symbol rules","import path rules","method rules","exported APIs","test files","files outside this build","component patterns without a package","unused dependencies","owners of test support packages","design records"]
 import removed "example.com/m/client" "example.com/m/store"
     site "client/client.go":3:10
+cycleChange "existing" cause=null
+baseCycle ["api","store"]
+path "api" "store"
+  import "example.com/m/client" "example.com/m/store"
+    site "client/client.go":3:10
+  import "example.com/m/jobs" "example.com/m/store"
+    site "jobs/jobs.go":3:10
+path "store" "api"
+  import "example.com/m/store" "example.com/m/types"
+    site "store/store.go":3:10
+currentCycle ["api","store"]
+path "api" "store"
+  import "example.com/m/jobs" "example.com/m/store"
+    site "jobs/jobs.go":3:10
+path "store" "api"
+  import "example.com/m/store" "example.com/m/types"
+    site "store/store.go":3:10
 support "api" "store"
   import removed "example.com/m/client" "example.com/m/store"
     site "client/client.go":3:10

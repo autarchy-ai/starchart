@@ -92,7 +92,7 @@ func TestTrialRemainingPair(t *testing.T) {
 	r := runTrial(t, trialBuild("p/client>p/store", "p/client>p/store", "p/jobs>p/store", "p/store>p/types"), apiAndStore(), omit("client", "store"))
 	client := ComponentImport{From: testModule + "p/client", To: testModule + "p/store", Sites: componentSites("p/client.go", [2]int{1, 8}, [2]int{2, 8})}
 	jobs, back := testImport("p/jobs", "p/store", 3), testEdge("store", "api", testImport("p/store", "p/types", 4))
-	wantDiff(t, "header", []string{"component-trial", "2"}, []string{r.Query, r.Version})
+	wantDiff(t, "header", []string{"component-trial", "3"}, []string{r.Query, r.Version})
 	wantDiff(t, "assumption", TrialAssumption{Omitted: &client}, r.Assumption)
 	wantDiff(t, "imports", ImportChanges{Added: []ComponentImport{}, Removed: []ComponentImport{client}}, r.Imports)
 	wantDiff(t, "edges", EdgeChanges{Added: []ExplainedEdge{}, Removed: []ComponentEdge{}}, r.Edges)

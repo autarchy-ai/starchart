@@ -1,0 +1,400 @@
+# A comparison classifies component cycles, and the rule for new cycles permits only old debt.
+env GOWORK=off
+env GOPROXY=off
+env GOTOOLCHAIN=local
+env GH_TOKEN=
+env CGO_ENABLED=0
+env GOOS=linux
+env GOARCH=amd64
+env GOFLAGS=
+exitcode 0 starchart inspect -components -json
+! stderr .
+mkdir reports
+cp stdout reports/base.json
+exitcode 0 starchart inspect -components
+! stderr .
+stdout '^cycle \["api","store"\]$'
+
+# The rule permits the unchanged cycle, and the report is the same with and without it.
+exitcode 0 starchart inspect -components -base reports/base.json
+! stderr .
+cmpenv stdout same.txt
+exitcode 0 starchart inspect -components -base reports/base.json -reject-new-cycles
+! stderr .
+cmpenv stdout same.txt
+
+# An independent new cycle gives status 0 by default and status 1 with the rule.
+cp new-audit.txt internal/audit/audit.go
+cp new-jobs.txt internal/jobs/jobs.go
+exitcode 0 starchart inspect -components -base reports/base.json
+! stderr .
+cmpenv stdout new.txt
+exitcode 1 starchart inspect -components -base reports/base.json -reject-new-cycles
+cmpenv stdout new.txt
+cmp stderr rejected.txt
+exitcode 1 starchart inspect -components -base reports/base.json -reject-new-cycles -json
+cmpenv stdout new.json
+cmp stderr rejected.txt
+
+# The new cycle is old debt for the next base report.
+exitcode 0 starchart inspect -components -json
+cp stdout reports/next.json
+exitcode 0 starchart inspect -components -base reports/next.json -reject-new-cycles
+! stderr .
+cp old-audit.txt internal/audit/audit.go
+cp old-jobs.txt internal/jobs/jobs.go
+
+# A new member of the old cycle fails the rule.
+cp larger-audit.txt internal/audit/audit.go
+cp larger-store.txt internal/store/store.go
+exitcode 0 starchart inspect -components -base reports/base.json
+! stderr .
+exitcode 0 starchart inspect -components -json
+cp stdout reports/larger.json
+exitcode 1 starchart inspect -components -base reports/base.json -reject-new-cycles
+cmpenv stdout larger.txt
+cmp stderr rejected.txt
+
+# The return to the smaller cycle is a split, and the rule permits it.
+cp old-audit.txt internal/audit/audit.go
+cp old-store.txt internal/store/store.go
+exitcode 0 starchart inspect -components -base reports/larger.json -reject-new-cycles
+! stderr .
+stdout '^cycleChange "split" cause=null$'
+
+# A resolved cycle passes and keeps the sites of the base report.
+cp resolved-store.txt internal/store/store.go
+exitcode 0 starchart inspect -components -base reports/base.json -reject-new-cycles
+! stderr .
+cmpenv stdout resolved.txt
+cp old-store.txt internal/store/store.go
+
+# An ownership change without a new import can make a cycle. The cause separates it from a code change.
+cp architecture/model.yaml good.yaml
+replace architecture/model.yaml ', example.com/m/internal/queue]' ']'
+replace architecture/model.yaml 'example.com/m/internal/jobs]' 'example.com/m/internal/jobs, example.com/m/internal/queue]'
+exitcode 0 starchart inspect -components -base reports/base.json
+! stderr .
+exitcode 1 starchart inspect -components -base reports/base.json -reject-new-cycles
+cmpenv stdout ownership.txt
+! stdout '^import '
+cmp stderr rejected.txt
+cp good.yaml architecture/model.yaml
+
+# An ownership change without a new cycle passes.
+replace architecture/model.yaml ' example.com/m/internal/audit/log,' ''
+replace architecture/model.yaml 'example.com/m/internal/jobs]' 'example.com/m/internal/jobs, example.com/m/internal/audit/log]'
+exitcode 0 starchart inspect -components -base reports/base.json -reject-new-cycles
+! stderr .
+stdout '^package reassigned "example.com/m/internal/audit/log" from="audit" to="jobs"$'
+stdout '^cycleChange "existing" cause=null$'
+cp good.yaml architecture/model.yaml
+
+# Unusable evidence never passes the rule and gives no report.
+exitcode 0 starchart inspect -components -component api -json
+cp stdout filtered.json
+exitcode 1 starchart inspect -components -base filtered.json -reject-new-cycles
+! stdout .
+cmp stderr filtered.txt
+cp reports/base.json old.json
+replace old.json '"version":"4"' '"version":"3"'
+exitcode 1 starchart inspect -components -base old.json -reject-new-cycles
+! stdout .
+cmp stderr version.txt
+cp reports/base.json hidden.json
+replace hidden.json '"members":["api","store"]' '"members":["api","audit","jobs","store"]'
+exitcode 1 starchart inspect -components -base hidden.json -reject-new-cycles
+! stdout .
+cmp stderr malformed.txt
+exitcode 1 starchart inspect -components -base private-marker.json -reject-new-cycles
+! stdout .
+cmp stderr absent.txt
+env GOARCH=arm64
+exitcode 1 starchart inspect -components -base reports/base.json -reject-new-cycles
+! stdout .
+cmp stderr target.txt
+env GOARCH=
+exitcode 1 starchart inspect -components -base reports/base.json -reject-new-cycles
+! stdout .
+cmp stderr unknown.txt
+
+-- go.mod --
+module example.com/m
+
+go 1.27.0
+-- architecture/model.yaml --
+version: 1
+module: example.com/m
+system: {id: m, name: M, description: A system.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: app, name: App, technology: Go, description: The application.}
+layers:
+  - {id: core, directory: internal, description: The core., uses: [], external: []}
+components:
+  - {id: api, containers: [app], description: The interface., packages: [example.com/m/internal/api, example.com/m/internal/api/types]}
+  - {id: audit, containers: [app], description: The audit., packages: [example.com/m/internal/audit, example.com/m/internal/audit/log, example.com/m/internal/queue]}
+  - {id: jobs, containers: [app], description: The jobs., packages: [example.com/m/internal/jobs]}
+  - {id: store, containers: [app], description: The store., packages: [example.com/m/internal/store]}
+test_modules: []
+rules: []
+-- internal/api/api.go --
+package api
+
+import _ "example.com/m/internal/store"
+-- internal/api/types/types.go --
+package types
+-- internal/audit/audit.go --
+package audit
+
+import _ "example.com/m/internal/queue"
+-- internal/audit/log/log.go --
+package log
+-- internal/jobs/jobs.go --
+package jobs
+-- internal/queue/queue.go --
+package queue
+
+import _ "example.com/m/internal/audit/log"
+-- internal/store/store.go --
+package store
+
+import _ "example.com/m/internal/api/types"
+-- old-audit.txt --
+package audit
+
+import _ "example.com/m/internal/queue"
+-- old-jobs.txt --
+package jobs
+-- old-store.txt --
+package store
+
+import _ "example.com/m/internal/api/types"
+-- new-audit.txt --
+package audit
+
+import (
+	_ "example.com/m/internal/jobs"
+	_ "example.com/m/internal/queue"
+)
+-- new-jobs.txt --
+package jobs
+
+import _ "example.com/m/internal/audit/log"
+-- larger-audit.txt --
+package audit
+
+import (
+	_ "example.com/m/internal/api/types"
+	_ "example.com/m/internal/queue"
+)
+-- larger-store.txt --
+package store
+
+import (
+	_ "example.com/m/internal/api/types"
+	_ "example.com/m/internal/audit/log"
+)
+-- resolved-store.txt --
+package store
+-- rejected.txt --
+starchart inspect: component cycles are new or expanded
+-- filtered.txt --
+starchart inspect: base report is incomplete: component filter
+-- version.txt --
+starchart inspect: base report is incompatible: not component report version 4
+-- malformed.txt --
+starchart inspect: base report is malformed; write it again with starchart inspect -components -json
+-- absent.txt --
+starchart inspect: cannot read base report
+-- target.txt --
+starchart inspect: base report is incompatible: different goarch
+-- unknown.txt --
+starchart inspect: current report is incomplete: unknown goarch
+-- same.txt --
+query "component-comparison" version="3"
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
+testSupport []
+cycleChange "existing" cause=null
+baseCycle ["api","store"]
+path "api" "store"
+  import "example.com/m/internal/api" "example.com/m/internal/store"
+    site "internal/api/api.go":3:10
+path "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/api/types"
+    site "internal/store/store.go":3:10
+currentCycle ["api","store"]
+path "api" "store"
+  import "example.com/m/internal/api" "example.com/m/internal/store"
+    site "internal/api/api.go":3:10
+path "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/api/types"
+    site "internal/store/store.go":3:10
+-- new.txt --
+query "component-comparison" version="3"
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
+testSupport []
+import added "example.com/m/internal/audit" "example.com/m/internal/jobs"
+    site "internal/audit/audit.go":4:4
+import added "example.com/m/internal/jobs" "example.com/m/internal/audit/log"
+    site "internal/jobs/jobs.go":3:10
+edge added "audit" "jobs"
+  import "example.com/m/internal/audit" "example.com/m/internal/jobs"
+    site "internal/audit/audit.go":4:4
+returnPath found=true
+return "jobs" "audit"
+  import "example.com/m/internal/jobs" "example.com/m/internal/audit/log"
+    site "internal/jobs/jobs.go":3:10
+edge added "jobs" "audit"
+  import "example.com/m/internal/jobs" "example.com/m/internal/audit/log"
+    site "internal/jobs/jobs.go":3:10
+returnPath found=true
+return "audit" "jobs"
+  import "example.com/m/internal/audit" "example.com/m/internal/jobs"
+    site "internal/audit/audit.go":4:4
+cycleChange "existing" cause=null
+baseCycle ["api","store"]
+path "api" "store"
+  import "example.com/m/internal/api" "example.com/m/internal/store"
+    site "internal/api/api.go":3:10
+path "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/api/types"
+    site "internal/store/store.go":3:10
+currentCycle ["api","store"]
+path "api" "store"
+  import "example.com/m/internal/api" "example.com/m/internal/store"
+    site "internal/api/api.go":3:10
+path "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/api/types"
+    site "internal/store/store.go":3:10
+cycleChange "new" cause="code"
+currentCycle ["audit","jobs"]
+path "audit" "jobs"
+  import "example.com/m/internal/audit" "example.com/m/internal/jobs"
+    site "internal/audit/audit.go":4:4
+path "jobs" "audit"
+  import "example.com/m/internal/jobs" "example.com/m/internal/audit/log"
+    site "internal/jobs/jobs.go":3:10
+component "audit" base={"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null} current={"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5} trend={"incoming":1,"outgoing":1} ownershipChanged=false incomingAdded=["jobs"] incomingRemoved=[] outgoingAdded=["jobs"] outgoingRemoved=[] groupsAdded=[] groupsRemoved=[]
+component "jobs" base={"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null} current={"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5} trend={"incoming":1,"outgoing":1} ownershipChanged=false incomingAdded=["audit"] incomingRemoved=[] outgoingAdded=["audit"] outgoingRemoved=[] groupsAdded=[] groupsRemoved=[]
+-- new.json --
+{"query":"component-comparison","version":"3","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":[],"packages":{"added":[],"removed":[],"reassigned":[]},"imports":{"added":[{"from":"example.com/m/internal/audit","to":"example.com/m/internal/jobs","sites":[{"file":"internal/audit/audit.go","line":4,"column":4}]},{"from":"example.com/m/internal/jobs","to":"example.com/m/internal/audit/log","sites":[{"file":"internal/jobs/jobs.go","line":3,"column":10}]}],"removed":[]},"edges":{"added":[{"edge":{"from":"audit","to":"jobs","imports":[{"from":"example.com/m/internal/audit","to":"example.com/m/internal/jobs","sites":[{"file":"internal/audit/audit.go","line":4,"column":4}]}]},"returnPath":[{"from":"jobs","to":"audit","imports":[{"from":"example.com/m/internal/jobs","to":"example.com/m/internal/audit/log","sites":[{"file":"internal/jobs/jobs.go","line":3,"column":10}]}]}]},{"edge":{"from":"jobs","to":"audit","imports":[{"from":"example.com/m/internal/jobs","to":"example.com/m/internal/audit/log","sites":[{"file":"internal/jobs/jobs.go","line":3,"column":10}]}]},"returnPath":[{"from":"audit","to":"jobs","imports":[{"from":"example.com/m/internal/audit","to":"example.com/m/internal/jobs","sites":[{"file":"internal/audit/audit.go","line":4,"column":4}]}]}]}],"removed":[]},"cycles":[{"change":"existing","cause":null,"base":[{"members":["api","store"],"path":[{"from":"api","to":"store","imports":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/store","sites":[{"file":"internal/api/api.go","line":3,"column":10}]}]},{"from":"store","to":"api","imports":[{"from":"example.com/m/internal/store","to":"example.com/m/internal/api/types","sites":[{"file":"internal/store/store.go","line":3,"column":10}]}]}]}],"current":{"members":["api","store"],"path":[{"from":"api","to":"store","imports":[{"from":"example.com/m/internal/api","to":"example.com/m/internal/store","sites":[{"file":"internal/api/api.go","line":3,"column":10}]}]},{"from":"store","to":"api","imports":[{"from":"example.com/m/internal/store","to":"example.com/m/internal/api/types","sites":[{"file":"internal/store/store.go","line":3,"column":10}]}]}]}},{"change":"new","cause":"code","base":[],"current":{"members":["audit","jobs"],"path":[{"from":"audit","to":"jobs","imports":[{"from":"example.com/m/internal/audit","to":"example.com/m/internal/jobs","sites":[{"file":"internal/audit/audit.go","line":4,"column":4}]}]},{"from":"jobs","to":"audit","imports":[{"from":"example.com/m/internal/jobs","to":"example.com/m/internal/audit/log","sites":[{"file":"internal/jobs/jobs.go","line":3,"column":10}]}]}]}}],"components":[{"id":"audit","base":{"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null},"current":{"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5},"trend":{"incoming":1,"outgoing":1},"ownershipChanged":false,"incoming":{"added":["jobs"],"removed":[]},"outgoing":{"added":["jobs"],"removed":[]},"groups":{"added":[],"removed":[]}},{"id":"jobs","base":{"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null},"current":{"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5},"trend":{"incoming":1,"outgoing":1},"ownershipChanged":false,"incoming":{"added":["audit"],"removed":[]},"outgoing":{"added":["audit"],"removed":[]},"groups":{"added":[],"removed":[]}}]}
+-- larger.txt --
+query "component-comparison" version="3"
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
+testSupport []
+import added "example.com/m/internal/audit" "example.com/m/internal/api/types"
+    site "internal/audit/audit.go":4:4
+import added "example.com/m/internal/store" "example.com/m/internal/audit/log"
+    site "internal/store/store.go":5:4
+edge added "audit" "api"
+  import "example.com/m/internal/audit" "example.com/m/internal/api/types"
+    site "internal/audit/audit.go":4:4
+returnPath found=true
+return "api" "store"
+  import "example.com/m/internal/api" "example.com/m/internal/store"
+    site "internal/api/api.go":3:10
+return "store" "audit"
+  import "example.com/m/internal/store" "example.com/m/internal/audit/log"
+    site "internal/store/store.go":5:4
+edge added "store" "audit"
+  import "example.com/m/internal/store" "example.com/m/internal/audit/log"
+    site "internal/store/store.go":5:4
+returnPath found=true
+return "audit" "api"
+  import "example.com/m/internal/audit" "example.com/m/internal/api/types"
+    site "internal/audit/audit.go":4:4
+return "api" "store"
+  import "example.com/m/internal/api" "example.com/m/internal/store"
+    site "internal/api/api.go":3:10
+cycleChange "expanded" cause="code"
+baseCycle ["api","store"]
+path "api" "store"
+  import "example.com/m/internal/api" "example.com/m/internal/store"
+    site "internal/api/api.go":3:10
+path "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/api/types"
+    site "internal/store/store.go":3:10
+currentCycle ["api","audit","store"]
+path "audit" "api"
+  import "example.com/m/internal/audit" "example.com/m/internal/api/types"
+    site "internal/audit/audit.go":4:4
+path "api" "store"
+  import "example.com/m/internal/api" "example.com/m/internal/store"
+    site "internal/api/api.go":3:10
+path "store" "audit"
+  import "example.com/m/internal/store" "example.com/m/internal/audit/log"
+    site "internal/store/store.go":5:4
+component "api" base={"incoming":1,"outgoing":1,"groups":2,"outgoingRatio":0.5} current={"incoming":2,"outgoing":1,"groups":2,"outgoingRatio":0.3333333333333333} trend={"incoming":1,"outgoing":0} ownershipChanged=false incomingAdded=["audit"] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=[] groupsAdded=[] groupsRemoved=[]
+component "audit" base={"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null} current={"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5} trend={"incoming":1,"outgoing":1} ownershipChanged=false incomingAdded=["store"] incomingRemoved=[] outgoingAdded=["api"] outgoingRemoved=[] groupsAdded=[] groupsRemoved=[]
+component "store" base={"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5} current={"incoming":1,"outgoing":2,"groups":1,"outgoingRatio":0.6666666666666666} trend={"incoming":0,"outgoing":1} ownershipChanged=false incomingAdded=[] incomingRemoved=[] outgoingAdded=["audit"] outgoingRemoved=[] groupsAdded=[] groupsRemoved=[]
+-- resolved.txt --
+query "component-comparison" version="3"
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
+testSupport []
+import removed "example.com/m/internal/store" "example.com/m/internal/api/types"
+    site "internal/store/store.go":3:10
+edge removed "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/api/types"
+    site "internal/store/store.go":3:10
+cycleChange "resolved" cause=null
+baseCycle ["api","store"]
+path "api" "store"
+  import "example.com/m/internal/api" "example.com/m/internal/store"
+    site "internal/api/api.go":3:10
+path "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/api/types"
+    site "internal/store/store.go":3:10
+component "api" base={"incoming":1,"outgoing":1,"groups":2,"outgoingRatio":0.5} current={"incoming":0,"outgoing":1,"groups":2,"outgoingRatio":1} trend={"incoming":-1,"outgoing":0} ownershipChanged=false incomingAdded=[] incomingRemoved=["store"] outgoingAdded=[] outgoingRemoved=[] groupsAdded=[] groupsRemoved=[]
+component "store" base={"incoming":1,"outgoing":1,"groups":1,"outgoingRatio":0.5} current={"incoming":1,"outgoing":0,"groups":1,"outgoingRatio":0} trend={"incoming":0,"outgoing":-1} ownershipChanged=false incomingAdded=[] incomingRemoved=[] outgoingAdded=[] outgoingRemoved=["api"] groupsAdded=[] groupsRemoved=[]
+-- ownership.txt --
+query "component-comparison" version="3"
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
+testSupport []
+package reassigned "example.com/m/internal/queue" from="audit" to="jobs"
+edge added "audit" "jobs"
+  import "example.com/m/internal/audit" "example.com/m/internal/queue"
+    site "internal/audit/audit.go":3:10
+returnPath found=true
+return "jobs" "audit"
+  import "example.com/m/internal/queue" "example.com/m/internal/audit/log"
+    site "internal/queue/queue.go":3:10
+edge added "jobs" "audit"
+  import "example.com/m/internal/queue" "example.com/m/internal/audit/log"
+    site "internal/queue/queue.go":3:10
+returnPath found=true
+return "audit" "jobs"
+  import "example.com/m/internal/audit" "example.com/m/internal/queue"
+    site "internal/audit/audit.go":3:10
+cycleChange "existing" cause=null
+baseCycle ["api","store"]
+path "api" "store"
+  import "example.com/m/internal/api" "example.com/m/internal/store"
+    site "internal/api/api.go":3:10
+path "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/api/types"
+    site "internal/store/store.go":3:10
+currentCycle ["api","store"]
+path "api" "store"
+  import "example.com/m/internal/api" "example.com/m/internal/store"
+    site "internal/api/api.go":3:10
+path "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/api/types"
+    site "internal/store/store.go":3:10
+cycleChange "new" cause="ownership"
+currentCycle ["audit","jobs"]
+path "audit" "jobs"
+  import "example.com/m/internal/audit" "example.com/m/internal/queue"
+    site "internal/audit/audit.go":3:10
+path "jobs" "audit"
+  import "example.com/m/internal/queue" "example.com/m/internal/audit/log"
+    site "internal/queue/queue.go":3:10
+component "audit" base={"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null} current={"incoming":1,"outgoing":1,"groups":2,"outgoingRatio":0.5} trend=null ownershipChanged=true incomingAdded=["jobs"] incomingRemoved=[] outgoingAdded=["jobs"] outgoingRemoved=[] groupsAdded=[["example.com/m/internal/audit"],["example.com/m/internal/audit/log"]] groupsRemoved=[["example.com/m/internal/audit","example.com/m/internal/audit/log","example.com/m/internal/queue"]]
+component "jobs" base={"incoming":0,"outgoing":0,"groups":1,"outgoingRatio":null} current={"incoming":1,"outgoing":1,"groups":2,"outgoingRatio":0.5} trend=null ownershipChanged=true incomingAdded=["audit"] incomingRemoved=[] outgoingAdded=["audit"] outgoingRemoved=[] groupsAdded=[["example.com/m/internal/queue"]] groupsRemoved=[]
