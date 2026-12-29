@@ -4,11 +4,13 @@ Date: 2026-12-19. Proposal for [issue #118](https://github.com/OpenRAE/go-archch
 
 [Issue #206](https://github.com/autarchy-ai/starchart/issues/206) adds the package groups and the outgoing ratio.
 [Issue #207](https://github.com/autarchy-ai/starchart/issues/207) adds the cycles and the rule for new cycles.
+[Issue #208](https://github.com/autarchy-ai/starchart/issues/208) adds the changed import sites.
 
 ## User journeys
 
 - A reviewer sees one new component dependency in a pull request. They need the import sites and the return path if it closes a cycle.
 - A reviewer compares two components with the same neighbor counts. They need the packages that form separate groups and the components that mainly use others.
+- A reviewer compares two revisions with the same package pairs. They need the import sites that show where a dependency spreads or contracts.
 - A coding agent selects a component before a move. It needs to see which owners depend on it and which owners it uses.
 - A supervising agent compares two revisions. It must distinguish a boundary change from a new import and question a change in build scope.
 - A team has component cycles. It must keep this debt separate from new regressions.
@@ -90,6 +92,15 @@ Report new and removed edges, changed neighbors, changed package groups and a cy
 Report each existing, new, expanded, split and resolved cycle with its members and one path.
 List added, removed and reassigned packages separately.
 
+For a package pair in both reports, give the added and removed import sites and the number of sites in each report.
+Keep this evidence with the imports, separate from the neighbor counts, because more sites add no neighbor.
+
+Do not identify a site by its line alone, because an edit above an import changes the line.
+Match the sites in each file first, so that a line shift is not a change.
+
+Show a move to a different file as one removed site and one added site with equal numbers.
+The report does not join the two sites, because the import path alone does not prove a move.
+
 If a shared package changes owner, show both assignments and withhold the numerical trend for affected components.
 
 Show the ratio of each revision without a trend, because the difference of two ratios hides the changed counts.
@@ -144,4 +155,8 @@ Check the ratio of a source, a sink, a component with both directions and an iso
 Compare an existing, a new, an expanded, a split, a joined and a resolved cycle, with and without the option.
 
 Change ownership alone, then change one import.
+
+Add a site to an existing package pair, remove one site, then remove the final site.
+Shift the lines alone, and move an import to a different file.
+
 Check stable results, incompatible targets, incomplete inputs and a malformed base report.

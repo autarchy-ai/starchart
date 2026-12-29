@@ -3,6 +3,7 @@ package code
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -44,9 +45,12 @@ func TestCompareComponents(t *testing.T) {
 	current := completeReport(owners, []string{"idle"}, "a>b", "b>c", "b>a", "a>b")
 	got := compareReports(t, base, current)
 	want := ComponentComparison{
-		Query: "component-comparison", Version: "3", Scope: current.Scope, Gaps: []string{}, TestSupport: current.TestSupport,
+		Query: "component-comparison", Version: "4", Scope: current.Scope, Gaps: []string{}, TestSupport: current.TestSupport,
 		Packages: PackageChanges{Added: []ComponentAssignment{}, Removed: []ComponentAssignment{}, Reassigned: []ComponentReassignment{}},
-		Imports:  ImportChanges{Added: []ComponentImport{testImport("b", "a", 3)}, Removed: []ComponentImport{testImport("a", "c", 3)}},
+		Imports: ImportChanges{
+			Added: []ComponentImport{testImport("b", "a", 3)}, Removed: []ComponentImport{testImport("a", "c", 3)},
+			Changed: []SiteChange{{From: testModule + "a", To: testModule + "b", Base: 1, Current: 2, Added: componentSites("a.go", [2]int{4, 8}), Removed: []InspectionSite{}}},
+		},
 		Edges: EdgeChanges{
 			Added: []ExplainedEdge{{
 				Edge: testEdge("b", "a", testImport("b", "a", 3)),
@@ -80,19 +84,91 @@ func TestCompareComponents(t *testing.T) {
 	wantDiff(t, "comparison", want, got)
 
 	same := compareReports(t, base, base)
-	if len(same.Imports.Added)+len(same.Imports.Removed)+len(same.Edges.Added)+len(same.Edges.Removed)+len(same.Components) != 0 || same.Components == nil {
+	if len(same.Imports.Added)+len(same.Imports.Removed)+len(same.Imports.Changed)+len(same.Edges.Added)+len(same.Edges.Removed)+len(same.Components) != 0 || same.Components == nil {
 		t.Errorf("equal reports = %+v", same)
+	}
+}
+
+func TestCompareImportSites(t *testing.T) {
+	one, two := componentSites("a/one.go", [2]int{3, 8}), componentSites("a/two.go", [2]int{3, 8})
+	both := slices.Concat(one, two)
+	for name, test := range map[string]struct {
+		base, current, added, removed []InspectionSite
+	}{
+		"second file":      {base: one, current: both, added: two},
+		"one site removed": {base: both, current: one, removed: two},
+		"shift":            {base: both, current: slices.Concat(componentSites("a/one.go", [2]int{9, 8}), componentSites("a/two.go", [2]int{4, 4}))},
+		"shift and new file": {
+			base: one, current: slices.Concat(componentSites("a/one.go", [2]int{9, 8}), two), added: two,
+		},
+		"moved file": {base: one, current: two, added: two, removed: one},
+		"one file grows and one file contracts": {
+			base:    slices.Concat(componentSites("a/one.go", [2]int{3, 8}, [2]int{4, 8}), two),
+			current: slices.Concat(one, componentSites("a/two.go", [2]int{3, 8}, [2]int{4, 8})),
+			added:   componentSites("a/two.go", [2]int{4, 8}),
+			removed: componentSites("a/one.go", [2]int{4, 8}),
+		},
+		// The site on line 4 stays, although a new site precedes it.
+		"repeated in one file": {
+			base:    componentSites("a/one.go", [2]int{4, 8}),
+			current: componentSites("a/one.go", [2]int{3, 8}, [2]int{4, 8}),
+			added:   componentSites("a/one.go", [2]int{3, 8}),
+		},
+		// Two shifted sites leave the last site without a match.
+		"repeated in one shifted file": {
+			base:    componentSites("a/one.go", [2]int{3, 8}, [2]int{4, 8}),
+			current: componentSites("a/one.go", [2]int{6, 8}, [2]int{7, 8}, [2]int{8, 8}),
+			added:   componentSites("a/one.go", [2]int{8, 8}),
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			owners := map[string]string{"a": "a", "a/x": "a", "b": "b"}
+			// The pair inside one component has the same change as the pair on the edge.
+			report := func(sites []InspectionSite) ComponentInspection {
+				return siteReport(owners, nil, map[string][]InspectionSite{"a>b": sites, "a>a/x": sites})
+			}
+			got := compareReports(t, report(test.base), report(test.current))
+			want := ImportChanges{Added: []ComponentImport{}, Removed: []ComponentImport{}, Changed: []SiteChange{}}
+			if len(test.added)+len(test.removed) > 0 {
+				for _, to := range []string{"a/x", "b"} {
+					want.Changed = append(want.Changed, SiteChange{
+						From: testModule + "a", To: testModule + to, Base: len(test.base), Current: len(test.current),
+						Added: append([]InspectionSite{}, test.added...), Removed: append([]InspectionSite{}, test.removed...),
+					})
+				}
+			}
+			wantDiff(t, "imports", want, got.Imports)
+			wantDiff(t, "edges", EdgeChanges{Added: []ExplainedEdge{}, Removed: []ComponentEdge{}}, got.Edges)
+			wantDiff(t, "components", []ComponentChange{}, got.Components)
+		})
+	}
+}
+
+func TestCompareFinalSite(t *testing.T) {
+	owners := map[string]string{"a": "a", "b": "b"}
+	got := compareReports(t, completeReport(owners, nil, "a>b"), completeReport(owners, nil))
+	wantDiff(t, "imports", ImportChanges{
+		Added: []ComponentImport{}, Removed: []ComponentImport{testImport("a", "b", 1)}, Changed: []SiteChange{},
+	}, got.Imports)
+	if len(got.Edges.Removed) != 1 || len(got.Components) != 2 {
+		t.Errorf("final site = %+v", got)
 	}
 }
 
 func TestCompareOwnershipOnly(t *testing.T) {
 	ids := []string{"a", "b", "c", "d", "e"}
-	imports := []string{"a>shared", "a/x>a", "a/x>shared", "c>shared", "shared>d", "e>d"}
+	imports := map[string][]InspectionSite{
+		"a>shared": slices.Concat(componentSites("a/one.go", [2]int{3, 8}), componentSites("a/two.go", [2]int{3, 8})),
+	}
+	for _, imp := range []string{"a/x>a", "a/x>shared", "c>shared", "shared>d", "e>d"} {
+		imports[imp] = componentSites(imp+".go", [2]int{1, 8})
+	}
 	owners := map[string]string{"a": "a", "a/x": "a", "shared": "a", "b": "b", "c": "c", "d": "d", "e": "e"}
-	base := completeReport(owners, ids, imports...)
+	base := siteReport(owners, ids, imports)
 	owners["shared"] = "b"
-	got := compareReports(t, base, completeReport(owners, ids, imports...))
-	wantDiff(t, "imports", ImportChanges{Added: []ComponentImport{}, Removed: []ComponentImport{}}, got.Imports)
+	got := compareReports(t, base, siteReport(owners, ids, imports))
+	wantDiff(t, "imports", ImportChanges{Added: []ComponentImport{}, Removed: []ComponentImport{}, Changed: []SiteChange{}}, got.Imports)
+	wantDiff(t, "sites", imports["a>shared"], got.Edges.Added[0].Edge.Imports[0].Sites)
 	wantDiff(t, "reassigned", []ComponentReassignment{{testModule + "shared", "a", "b"}}, got.Packages.Reassigned)
 
 	// Component e has no import from or to the package, so its counts stay comparable.

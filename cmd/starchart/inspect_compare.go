@@ -140,7 +140,22 @@ func renderImportChanges(w io.Writer, indent string, changes code.ImportChanges)
 			return err
 		}
 	}
+	for _, c := range changes.Changed {
+		if err := renderSiteChange(w, indent, c); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func renderSiteChange(w io.Writer, indent string, c code.SiteChange) error {
+	if err := inspectionLine(w, indent+"import changed %s %s base=%s current=%s\n", c.From, c.To, c.Base, c.Current); err != nil {
+		return err
+	}
+	if err := renderSites(w, "    site added", c.Added); err != nil {
+		return err
+	}
+	return renderSites(w, "    site removed", c.Removed)
 }
 
 func renderCycleChanges(w io.Writer, changes []code.CycleChange) error {

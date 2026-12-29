@@ -86,14 +86,16 @@ func TestComparisonOutput(t *testing.T) {
 	}}
 	explained := code.ExplainedEdge{Edge: edge, ReturnPath: []code.ComponentEdge{edge}}
 	comparison := code.ComponentComparison{
-		Query: "component-comparison", Version: "3",
+		Query: "component-comparison", Version: "4",
 		Packages: code.PackageChanges{
 			Added:      []code.ComponentAssignment{{Package: "p", Component: "a"}},
 			Removed:    []code.ComponentAssignment{{Package: "q", Component: "a"}},
 			Reassigned: []code.ComponentReassignment{{Package: "r", From: "a", To: "b"}},
 		},
-		Imports: code.ImportChanges{Added: edge.Imports, Removed: edge.Imports},
-		Edges:   code.EdgeChanges{Added: []code.ExplainedEdge{explained}, Removed: []code.ComponentEdge{edge}},
+		Imports: code.ImportChanges{Added: edge.Imports, Removed: edge.Imports, Changed: []code.SiteChange{
+			{From: "p", To: "q", Base: 2, Current: 3, Added: edge.Imports[0].Sites, Removed: edge.Imports[0].Sites},
+		}},
+		Edges: code.EdgeChanges{Added: []code.ExplainedEdge{explained}, Removed: []code.ComponentEdge{edge}},
 		Cycles: []code.CycleChange{{
 			Change: "expanded", Cause: new("code"), Base: []code.ComponentCycle{{Members: []string{"b\"\n\x1b"}, Path: []code.ComponentEdge{edge}}},
 			Current: &code.ComponentCycle{Members: []string{"c\"\n\x1b"}, Path: []code.ComponentEdge{edge}},
@@ -109,6 +111,9 @@ func TestComparisonOutput(t *testing.T) {
 		if !strings.Contains(text.String(), line) {
 			t.Errorf("cycles without %q = %q", line, text.String())
 		}
+	}
+	if want := "import changed \"p\" \"q\" base=2 current=3\n    site added \"a\\\"\\n\\u001b.go\":3:8\n    site removed \"a\\\"\\n\\u001b.go\":3:8\n"; !strings.Contains(text.String(), want) {
+		t.Errorf("changed sites = %q", text.String())
 	}
 	for name, render := range map[string]func(io.Writer, bool) error{
 		"comparison":  func(w io.Writer, format bool) error { return renderComparison(w, comparison, format) },

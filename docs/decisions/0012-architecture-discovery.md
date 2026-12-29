@@ -3,6 +3,7 @@
 Date: 2026-12-19. Proposal for [issue #117](https://github.com/OpenRAE/go-archcheck/issues/117).
 
 Record [0023](0023-root-package-ownership.md) replaces the rule for the root package.
+Record [0025](0025-model-generation.md) replaces the manual copy of the candidates.
 
 ## User journeys
 
@@ -85,10 +86,12 @@ Does the source layer need `uses`? Does the component need `depends_on`?
 An external import also needs review of the layer reason and component module grant.
 
 The maintainer starts with the [tutorial](../tutorial.md#create-the-module) and supplies IDs, descriptions, C4 context and containers.
-They copy the selected groups and decide each permission and test exception.
+They select the groups and decide each permission and test exception.
+
+`starchart inspect -generate` makes the model from these decisions.
 They run the [model and code checks](../check-module.md#run-the-check) and follow the existing record process.
 
-Discovery writes only to standard output. It never writes a model, grants access or reserves a number.
+`-suggest` writes only its report to standard output. It never writes a model, grants access or reserves a number.
 The ordinary checker can find more files on other targets.
 
 ## Alternatives and consequences
@@ -103,8 +106,8 @@ The importer rule gives one reason for each package.
 
 Groups of all connected packages are too large, because a `main` package connects most of a module.
 
-A complete YAML generator must guess mandatory container and system data.
-A review list leaves these decisions visible and keeps one [source of intent](0001-one-model-for-structure-and-checks.md).
+A YAML generator without decisions must guess mandatory container and system data.
+Explicit decisions and a review list keep one [source of intent](0001-one-model-for-structure-and-checks.md).
 
 ## Verification
 

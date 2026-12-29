@@ -135,7 +135,7 @@ The command compares the complete reports in this order.
    A package is added, removed or reassigned to a different component.
 2. Compare the package pairs in `edges` and `internal` together, without their owners.
    A pair is an added or a removed import.
-   A new position or one more site for the same pair is not a change.
+   A pair in both reports can have [changed sites](#changed-sites).
 3. Compare the component edges by their two IDs.
    An edge is new or removed.
 4. Find a return path in the current report for each new edge.
@@ -146,6 +146,39 @@ The command compares the complete reports in this order.
 
 An ownership change without a code change gives reassigned packages and no changed imports.
 It can still give new edges, removed edges and return paths.
+
+### Changed sites
+
+A dependency can spread or contract while its package pairs stay the same.
+For each package pair in both reports, the comparison matches the sites in this order:
+
+1. A site with the same file, line and column in both reports is the same site.
+2. In each file, the remaining sites match in line order. Such a match is a shift.
+3. A current site without a match is an added site. A base site without a match is a removed site.
+
+A pair with an added or removed site is a changed import, with its number of sites in each report.
+The difference of the two numbers equals the number of added sites minus the number of removed sites.
+
+| Change in the code | Result |
+| --- | --- |
+| One more file imports the same package | Changed import with one added site and a larger number |
+| One of several sites disappears | Changed import with one removed site and a smaller number |
+| The final site of the pair disappears | Removed import, and no changed import |
+| An import moves in its file | No change |
+| An import moves to a different file of the package, or its file gets a new name | Changed import with one removed site and one added site, and equal numbers |
+| An import moves to a different package | A site or an import disappears from one pair and occurs in the other pair |
+| A package gets a different owner | No change |
+
+A file can import one package more than once with different names.
+If the lines of such a file also shift, the report cannot identify the new site.
+
+It then gives the last sites without a match.
+
+If a file loses one import of a package and gains another import of the same package, the report shows no change.
+The numbers stay correct in each case.
+
+Changed sites are evidence for the imports only.
+They change no edge, neighbor, count of neighbors, ratio, group or trend, and they add no component row.
 
 ### Withheld trends
 
@@ -287,20 +320,22 @@ It checks for cancellation.
 
 ## Reports
 
-`Scope`, `Assignment`, `Edge`, `Pair`, null values, escaping, order and line endings follow the [component report](inspection.md#output).
+`Scope`, `Assignment`, `Edge`, `Pair`, `Site`, null values, escaping, order and line endings follow the [component report](inspection.md#output).
 All fields are mandatory.
 Empty lists are `[]`.
 
-### Component comparison version 3
+### Component comparison version 4
 
 ```text
-Report     = {query: "component-comparison", version: "3", scope: Scope, gaps: [string],
+Report     = {query: "component-comparison", version: "4", scope: Scope, gaps: [string],
               testSupport: [string],
               packages: {added: [Assignment], removed: [Assignment], reassigned: [Reassigned]},
-              imports: {added: [Pair], removed: [Pair]},
+              imports: {added: [Pair], removed: [Pair], changed: [Sites]},
               edges: {added: [Explained], removed: [Edge]},
               cycles: [CycleChange], components: [Change]}
 Reassigned = {package: string, from: string, to: string}
+Sites      = {from: string, to: string, base: integer, current: integer,
+              added: [Site], removed: [Site]}
 Explained  = {edge: Edge, returnPath: [Edge]}
 CycleChange = {change: string, cause: string?, base: [Cycle], current: Cycle?}
 Cycle      = {members: [string], path: [Edge]}
@@ -323,6 +358,9 @@ In `Measures`, `groups` is the number of package groups.
 In `Change`, `groups` gives the packages of each changed group.
 `imports` gives the sites of the imports that join or divide a group.
 
+In `Sites`, `from` and `to` are package paths. `base` and `current` are the numbers of sites in the two reports.
+`changed` has the order of the package pairs, and its sites have the order of file, line and column.
+
 `components` has a row only for a component that has a changed neighbor or group, has an ownership change or occurs in one report.
 All other components have equal measures, neighbors and groups.
 
@@ -331,10 +369,12 @@ All other components have equal measures, neighbors and groups.
 
 Members are in ID order.
 
-Version 2 had no `cycles`. Version 1 had no package groups and no ratio.
+Version 1 had no package groups and no ratio.
+Version 2 had no `changed` list in `imports`.
+Version 3 had no `cycles`.
 
 ```text
-query "component-comparison" version="3"
+query "component-comparison" version="4"
 scope <module> go=<goVersion> goos=<goos> goarch=<goarch> tags=<tags> cgo=<cgo> tests=false
 gaps []
 testSupport <testSupport>
@@ -345,6 +385,9 @@ import added <from> <to>
     site <file>:<line>:<column>
 import removed <from> <to>
     site <file>:<line>:<column>
+import changed <from> <to> base=<base> current=<current>
+    site added <file>:<line>:<column>
+    site removed <file>:<line>:<column>
 edge added <from> <to>
   import <from> <to>
     site <file>:<line>:<column>
@@ -478,6 +521,7 @@ The base report crosses a trust boundary, because a different job or revision wr
 | A model change hides or adds a cycle | The rule applies to both causes, and `packages` shows each changed owner | An ownership change that makes a cycle fails the rule with the cause `ownership` |
 | Unknown settings hide a different build | Complete evidence in both reports and equal scope | Each null field and each different item stops the command |
 | A boundary change looks like a code change | Imports compared without owners, trends withheld | An ownership change alone gives no import change and no trend for affected components |
+| A line shift looks like growth | Sites match in each file before the comparison lists them | A shift alone gives no change, and a shift with a new file gives only the new site |
 | A filter hides evidence | A base report with a filter is incomplete, and a comparison has no filter | A filtered base report stops the command |
 | Report names add terminal lines or leak through errors | JSON fields and fixed messages | Control characters stay escaped, and marker text never reaches standard error |
 

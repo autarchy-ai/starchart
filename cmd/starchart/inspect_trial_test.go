@@ -159,7 +159,7 @@ func TestTrialOutput(t *testing.T) {
 	entries := []code.PolicyEntry{{Field: "layers.uses", ID: hostile, Value: "b"}}
 	findings := []finding.Finding{{Location: hostile, Rule: "layer", Message: hostile, Fix: hostile}}
 	r := code.ComponentTrial{
-		Query: "component-trial", Version: "3",
+		Query: "component-trial", Version: "4",
 		Packages:    code.PackageChanges{Added: []code.ComponentAssignment{{Package: "p", Component: "a"}}},
 		Assumption:  code.TrialAssumption{Omitted: &omitted},
 		Unevaluated: []string{"tests"},

@@ -13,13 +13,14 @@ The [component report](#component-report-version-4) uses the inventory for the m
 [Package impact](package-impact.md) specifies snapshots and the query for changed packages.
 
 [Declaration impact](declaration-impact.md) specifies the evidence for changed declarations.
+[Model generation](model-generation.md) specifies the query that makes a model from decisions.
 
 ## Command interface
 
 The command package selects `inspect` before the ordinary flag check.
 It uses the current directory as the module root.
 
-Only `-components`, `-api`, `-suggest -model path` and `-snapshot REVISION -model path` read an architecture model.
+Only `-components`, `-api`, `-suggest -model path`, `-generate FILE -model path` and `-snapshot REVISION -model path` read an architecture model.
 The [exported API design](exported-api.md#actual-interface) specifies the `-api` query.
 No query reads a design record, a reservation or the Git repository.
 
@@ -29,7 +30,7 @@ The ordinary command and `reserve` keep their flags and exit status.
 The help text is as follows.
 
 ```text
-usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | -type selector -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 Inspect one Go build in the current module.
 With no query, show packages and direct imports.
   -tests               Include separate test variants for inventory, -symbol, -callers, -callees, -path, -suggest or -report.
@@ -47,13 +48,16 @@ With no query, show packages and direct imports.
                        Show each component cycle with one path and its import sites.
   -component ID        With -components, show one component and its incoming and outgoing edges.
   -base FILE           With -components, show the changes since the component report in FILE.
+                       The changes include the import sites that each package pair gained and lost.
                        With -impact, read the base snapshot from FILE.
   -reject-new-cycles   With -components and -base, give status 1 for a new or expanded component cycle.
   -edge FROM:TO        With -components, show one dependency and its shortest return path.
                        With -omit or -model, show this cycle before and after the trial.
   -omit PATH:PATH      With -components, try the build without one package import.
   -suggest             Show candidate layers, component owners and package groups from imports.
+  -generate FILE       Write a model from the decisions in FILE. Write the permission proposals to standard error.
   -model path          With -suggest, compare the packages with a local model.
+                       With -generate, add the decisions to this model.
                        With -snapshot, add the package owners of a local model.
                        With -components, try this model on the same build.
                        With -api, read this model instead of architecture/model.yaml.
@@ -96,6 +100,8 @@ FROM must be in the module.
 TO can also be a direct import of any package in the module, except C.
 The search stops at packages outside the inventory.
 Use -suggest without selectors. Give the model path relative to the module root.
+Use -generate without -tests, -json or another query. It changes no file.
+Send the model to a new file. The shell empties an existing file before the command reads it.
 Use -report with -revision and without -json or another query. It always writes JSON.
 Set GOOS, GOARCH and CGO_ENABLED for -report.
 REV is a full Git object ID. JSON is a -bind value of starchart system for consumer UNIT.
@@ -106,7 +112,7 @@ A gap identifies a limit of the evidence.
 
 General help prints the same first line before the flag list.
 Ordinary error messages stay the same.
-A separate Go `flag.FlagSet` uses `ContinueOnError`, seven Boolean flags and twenty string flags.
+A separate Go `flag.FlagSet` uses `ContinueOnError`, seven Boolean flags and twenty-one string flags.
 
 All Boolean flags start at false.
 Go flag syntax permits any flag order, one or two hyphens, repeated flags and explicit Boolean values with `=`.
@@ -120,7 +126,7 @@ A true `-suggest` selects ownership candidates.
 The command accepts `-suggest` with `-tests`, `-json` and an optional `-model path` or `-model=path`.
 It rejects operands and combinations with an active `-path`, `-components`, `-symbol`, `-callers`, `-callees`, `-to`, `-type` or `-interface`.
 
-An explicit model requires a final true value for `-suggest` or `-components`, or `-snapshot`.
+An explicit model requires `-generate`, `-snapshot`, or a final true value for `-suggest` or `-components`.
 Each model argument must be a nonempty relative path with forward slashes.
 Each segment must match `^[A-Za-z0-9_.-]+$` and must differ from `.` and `..`.
 
@@ -176,10 +182,12 @@ All these cases give status 2.
 Status 0 gives one full report on standard output.
 This includes an empty inventory and a path query without a connection.
 
-The command sends operational errors to standard error.
-Only model findings can give more than one diagnostic line.
+Only `-generate` also writes to standard error with status 0. It writes the list of proposals there.
 
-Except for model findings, each line starts with `starchart inspect: `.
+The command sends operational errors to standard error.
+Only findings can give more than one diagnostic line.
+
+Except for findings and the list of `-generate`, each line starts with `starchart inspect: `.
 The [rule for new cycles](component-comparison.md#rule-for-new-cycles) also gives status 1, after a full report.
 The following errors give status 1.
 
@@ -194,6 +202,8 @@ The following errors give status 1.
 | Unknown target, tags or cgo setting for `-report` | `set GOOS, GOARCH and CGO_ENABLED, clear GOEXPERIMENT, GOFIPS140 and settings such as GOAMD64, and omit -race, -msan, -asan and -compiler from GOFLAGS` |
 | Import report outside the version 1 rules | `a name or size does not fit import report version 1` |
 | Context cancellation | `inspection canceled` |
+| Decisions for `-generate` that are not one YAML document | `cannot parse decisions` |
+| Existing model for `-generate` with a YAML alias | `the model has a YAML alias: write its value in each location` |
 | Report encoding or write error | `cannot write report` |
 
 The command checks the context before output.

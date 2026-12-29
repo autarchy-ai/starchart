@@ -92,9 +92,9 @@ func TestTrialRemainingPair(t *testing.T) {
 	r := runTrial(t, trialBuild("p/client>p/store", "p/client>p/store", "p/jobs>p/store", "p/store>p/types"), apiAndStore(), omit("client", "store"))
 	client := ComponentImport{From: testModule + "p/client", To: testModule + "p/store", Sites: componentSites("p/client.go", [2]int{1, 8}, [2]int{2, 8})}
 	jobs, back := testImport("p/jobs", "p/store", 3), testEdge("store", "api", testImport("p/store", "p/types", 4))
-	wantDiff(t, "header", []string{"component-trial", "3"}, []string{r.Query, r.Version})
+	wantDiff(t, "header", []string{"component-trial", "4"}, []string{r.Query, r.Version})
 	wantDiff(t, "assumption", TrialAssumption{Omitted: &client}, r.Assumption)
-	wantDiff(t, "imports", ImportChanges{Added: []ComponentImport{}, Removed: []ComponentImport{client}}, r.Imports)
+	wantDiff(t, "imports", ImportChanges{Added: []ComponentImport{}, Removed: []ComponentImport{client}, Changed: []SiteChange{}}, r.Imports)
 	wantDiff(t, "edges", EdgeChanges{Added: []ExplainedEdge{}, Removed: []ComponentEdge{}}, r.Edges)
 	wantDiff(t, "support", []SupportChange{{From: "api", To: "store", Added: []ComponentImport{}, Removed: []ComponentImport{client}}}, r.Support)
 	wantDiff(t, "cycle", &TrialCycle{
@@ -142,7 +142,7 @@ func TestTrialOwnerChange(t *testing.T) {
 	r := runTrial(t, build, m, Trial{From: "api", To: "store", Model: proposed, ModelName: "next.yaml"})
 	wantDiff(t, "assumption", TrialAssumption{Model: new("next.yaml")}, r.Assumption)
 	wantDiff(t, "reassigned", []ComponentReassignment{{testModule + "p/shared", "api", "store"}}, r.Packages.Reassigned)
-	wantDiff(t, "imports", ImportChanges{Added: []ComponentImport{}, Removed: []ComponentImport{}}, r.Imports)
+	wantDiff(t, "imports", ImportChanges{Added: []ComponentImport{}, Removed: []ComponentImport{}, Changed: []SiteChange{}}, r.Imports)
 	// The retained dependency gains one pair and loses a different one.
 	wantDiff(t, "support", []SupportChange{{
 		From: "api", To: "store", Added: []ComponentImport{testImport("p/client", "p/shared", 1)}, Removed: []ComponentImport{testImport("p/shared", "p/store", 3)},
