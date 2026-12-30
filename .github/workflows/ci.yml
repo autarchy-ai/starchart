@@ -97,7 +97,8 @@ jobs:
     name: SonarCloud
     needs: check
     # 1442018845 is the ID of autarchy-ai/starchart. A fork has another ID, and a rename keeps it.
-    if: github.repository_id == '1442018845' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+    # The status function is necessary because GitHub otherwise skips this job when the mutation job is skipped.
+    if: github.repository_id == '1442018845' && needs.check.result == 'success' && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

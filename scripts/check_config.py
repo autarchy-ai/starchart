@@ -31,7 +31,8 @@ UPSTREAM = "github.repository_id == '1442018845'"
 # A job condition must be true on each upstream pull request, so the check always gets a real
 # result. The SonarCloud job also skips pull requests from other repositories, which get no token.
 JOB_CONDITIONS = {
-    "SonarCloud": f"{UPSTREAM} && (github.event_name != 'pull_request' || "
+    "SonarCloud": f"{UPSTREAM} && needs.check.result == 'success' && !cancelled() && "
+    "(github.event_name != 'pull_request' || "
     "github.event.pull_request.head.repo.full_name == github.repository)",
     "GitGuardian Security Checks": UPSTREAM,
     "maintainer-gate": UPSTREAM,
