@@ -46,3 +46,16 @@ func FuzzParseSelector(f *testing.F) {
 		}
 	})
 }
+
+func TestInspectionSelectorPath(t *testing.T) {
+	for _, value := range []string{"a", "z", "A", "Z", "0", "9", "example.com/mod/v2", "a._~-b"} {
+		if !InspectionSelectorPath(value) {
+			t.Errorf("InspectionSelectorPath(%q) = false, want true", value)
+		}
+	}
+	for _, value := range []string{"", "-tags", "./a", "/a", "a/", "a//b", "a/...", "a./b", "a`b", "a{b", "a@b", "a[b", "a:b", "a b", "é"} {
+		if InspectionSelectorPath(value) {
+			t.Errorf("InspectionSelectorPath(%q) = true, want false", value)
+		}
+	}
+}

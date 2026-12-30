@@ -99,12 +99,12 @@ mutation: $(GREMLINS)
 	others="$$($(MAKE) --silent shard-exclusions)" && $(MISE) exec -- $(CURDIR)/$(GREMLINS) unleash \
 		--threshold-efficacy 90 --threshold-mcover 90 --output-statuses lct --memory-budget 12G $${others:+--exclude-files "$$others"}
 
-# The patterns of the files that a different mutation job tests. The position of a file in the list
+# One regular expression for the files that a different mutation job tests. The position of a file in the list
 # selects its job, so the jobs together test each file one time. By default, one job tests all files.
 export SHARD ?= 0
 export SHARDS ?= 1
 shard-exclusions:
-	@git ls-files -- '*.go' ':(exclude)*_test.go' | awk '(NR - 1) % ENVIRON["SHARDS"] != ENVIRON["SHARD"] { printf "%s^(.*/)?%s$$", sep, $$0; sep = "," }'
+	@git ls-files -- '*.go' ':(exclude)*_test.go' | awk '(NR - 1) % ENVIRON["SHARDS"] != ENVIRON["SHARD"] { printf "%s%s", (n++ ? "|" : "^("), $$0 } END { if (n) print ")$$" }'
 
 # Each fuzz target of the parsers runs for a short time. A failing input lands in testdata/fuzz,
 # and the fix commits it as a regression seed.
