@@ -36,7 +36,9 @@ jobs:
         run: make mutation
 
   check:
-    name: Check
+    # A push to dev has the same commit as the promotion to main but does not run the mutation tests.
+    # Thus it must not report the required check, which would permit the merge before those tests end.
+    name: ${{ github.event_name == 'push' && 'Check of a push' || 'Check' }}
     needs: mutation
     # Without this condition, GitHub skips this required check when the mutation tests fail or do not run.
     if: always()
