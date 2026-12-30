@@ -31,11 +31,14 @@ UPSTREAM = "github.repository_id == '1442018845'"
 # A job condition must be true on each upstream pull request, so the check always gets a real
 # result. The SonarCloud job also skips pull requests from other repositories, which get no token.
 JOB_CONDITIONS = {
-    "SonarCloud": f"{UPSTREAM} && (github.event_name != 'pull_request' || "
+    "SonarCloud": f"{UPSTREAM} && needs.check.result == 'success' && !cancelled() && "
+    "(github.event_name != 'pull_request' || "
     "github.event.pull_request.head.repo.full_name == github.repository)",
     "GitGuardian Security Checks": UPSTREAM,
     "maintainer-gate": UPSTREAM,
 }
+# A push to dev skips the mutation tests of the promotion, so its job must not report the required check.
+JOB_NAMES = {"Check": "${{ github.event_name == 'push' && 'Check of a push' || 'Check' }}"}
 # The upstream jobs that no branch requires, and the exact condition of each one.
 UPSTREAM_JOBS = {
     ("ground-control-phase-e.yml", "finalize"): f"{UPSTREAM} && (github.event_name == 'workflow_dispatch' "
@@ -87,7 +90,7 @@ def check_producers(root: Path, contexts: set[str], branch: str) -> None:
         )
         assert branch in options.get("branches", [branch]), f"{context} must run for {branch}"
         job = document["jobs"][job_id]
-        assert job.get("name", job_id) == context, f"Producer must report {context}"
+        assert job.get("name", job_id) == JOB_NAMES.get(context, context), f"Producer must report {context}"
         assert job.get("if", ALWAYS) == JOB_CONDITIONS.get(context, ALWAYS), f"{context} must not skip its check"
         assert not job.get("continue-on-error"), f"{context} must block on failure"
         assert not any(step.get("continue-on-error") for step in job["steps"]), (
