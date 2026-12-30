@@ -4,6 +4,7 @@ package code
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -23,7 +24,10 @@ import (
 )
 
 // maxLoadErrors bounds the package errors that Load reports.
-const maxLoadErrors = 10
+const (
+	maxLoadErrors = 10
+	goModFile     = "go.mod"
+)
 
 // A Graph is the Go code of one module, as the checks see it.
 type Graph struct {
@@ -55,7 +59,8 @@ type File struct {
 	Test bool
 	// Imports are the import declarations of the file.
 	Imports []Import
-	// Symbols are the uses of symbols from other packages.
+	// Symbols are the uses of symbols from other packages, in all the loads
+	// that read the file.
 	Symbols []Symbol
 }
 
@@ -66,7 +71,7 @@ type Import struct {
 	// Module is the path of the module of the imported package. It is empty
 	// for a package of the standard library.
 	Module string
-	// Line is the line of the declaration.
+	// Line is the physical line of the declaration in File.Name.
 	Line int
 }
 
@@ -75,7 +80,7 @@ type Import struct {
 type Symbol struct {
 	// Name is "importpath.Name", or the name of a builtin function.
 	Name string
-	// Line is the line of the use.
+	// Line is the physical line of the use in File.Name.
 	Line int
 }
 
@@ -84,8 +89,12 @@ type Symbol struct {
 // packages for the environment of the process. When build constraints
 // exclude a Go file, it loads the packages of the unread files again for each
 // port that includes one of them. The go command selects the files for a port
-// with the effective build settings of the port.
-func Load(dir string) (Graph, error) {
+// with the effective build settings of the port. Cancellation of ctx stops
+// package loading and prevents further target loads.
+func Load(ctx context.Context, dir string) (Graph, error) {
+	if err := contextError(ctx); err != nil {
+		return Graph{}, err
+	}
 	modPath, err := modulePath(dir)
 	if err != nil {
 		return Graph{}, err
@@ -94,34 +103,80 @@ func Load(dir string) (Graph, error) {
 	if err != nil {
 		return Graph{}, fmt.Errorf("resolve %s: %w", dir, err)
 	}
-	b := graphBuilder{root: root, byPath: make(map[string]*Package), read: make(map[string]bool)}
-	if err = b.add(nil, []string{"./..."}); err != nil {
+	root, err = filepath.EvalSymlinks(root)
+	if err != nil {
+		return Graph{}, fmt.Errorf("resolve module directory: %w", err)
+	}
+	if err = checkBuildFlags(ctx, root, nil); err != nil {
 		return Graph{}, err
 	}
-	fsys := os.DirFS(root)
-	missed := unread(fsys, ".", b.read)
-	ps := ports()
-	included, err := includedFiles(root, ps, missed)
+	b := graphBuilder{root: root, byPath: make(map[string]*Package), read: make(map[string]bool)}
+	if err = b.add(ctx, nil, []string{"./..."}); err != nil {
+		return Graph{}, err
+	}
+	missed, err := b.addOtherPorts(ctx, os.DirFS(root))
 	if err != nil {
 		return Graph{}, err
 	}
-	tried := make(map[string]bool)
+	return b.graph(modPath, missed), nil
+}
+
+// contextError returns nil when cancellation is not configured.
+func contextError(ctx context.Context) error {
+	if ctx == nil {
+		return nil
+	}
+	return ctx.Err()
+}
+
+// addOtherPorts loads files excluded by the host and returns the unread paths.
+// It walks fsys, the file system of the module root, one time.
+func (b *graphBuilder) addOtherPorts(ctx context.Context, fsys fs.FS) ([]string, error) {
+	missed := unread(fsys, ".", b.read)
+	ps := ports()
+	included, err := includedFiles(ctx, b.root, ps, missed)
+	if err != nil {
+		return nil, err
+	}
+	err = loadTargets(ctx, ps, included, func(p port, names []string) error {
+		return b.add(ctx, p.env(), dirPatterns(names))
+	})
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(missed, func(name string) bool { return b.read[name] }), nil
+}
+
+// loadTargets calls load for each port that includes a file that no earlier
+// port includes, with those files. Thus each file causes at most one load.
+// The element included[i] holds the files that ps[i] includes. The selection
+// stops when no file remains.
+func loadTargets(ctx context.Context, ps []port, included [][]string, load func(p port, names []string) error) error {
+	remaining := make(map[string]bool)
+	for _, names := range included {
+		for _, name := range names {
+			remaining[name] = true
+		}
+	}
 	for i, p := range ps {
-		matched := slices.DeleteFunc(slices.Clone(included[i]), func(name string) bool {
-			return tried[name] || !slices.Contains(missed, name)
-		})
+		if len(remaining) == 0 {
+			break
+		}
+		if err := contextError(ctx); err != nil {
+			return err
+		}
+		matched := slices.DeleteFunc(slices.Clone(included[i]), func(name string) bool { return !remaining[name] })
 		if len(matched) == 0 {
 			continue
 		}
-		if err := b.add(p.env(), dirPatterns(matched)); err != nil {
-			return Graph{}, fmt.Errorf("for %s/%s: %w", p.goos, p.goarch, err)
+		if err := load(p, matched); err != nil {
+			return fmt.Errorf("for %s/%s: %w", p.goos, p.goarch, err)
 		}
 		for _, name := range matched {
-			tried[name] = true
+			delete(remaining, name)
 		}
-		missed = unread(fsys, ".", b.read)
 	}
-	return b.graph(modPath, missed), nil
+	return contextError(ctx)
 }
 
 // A port is a target operating system and architecture of the go command.
@@ -152,7 +207,10 @@ func ports() []port {
 // forward slashes. It asks the go command for the ports concurrently, with a
 // maximum of GOMAXPROCS queries at a time. For an error, it returns the error
 // of the first port in ps that fails.
-func includedFiles(root string, ps []port, names []string) ([][]string, error) {
+func includedFiles(ctx context.Context, root string, ps []port, names []string) ([][]string, error) {
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
 	names = slices.DeleteFunc(slices.Clone(names), func(name string) bool { return !strings.HasSuffix(name, ".go") })
 	result := make([][]string, len(ps))
 	if len(names) == 0 {
@@ -161,14 +219,32 @@ func includedFiles(root string, ps []port, names []string) ([][]string, error) {
 	errs := make([]error, len(ps))
 	limit := make(chan struct{}, runtime.GOMAXPROCS(0))
 	var wg sync.WaitGroup
+
+	var done <-chan struct{}
+	if ctx != nil {
+		done = ctx.Done()
+	}
+
+schedule:
 	for i, p := range ps {
+		select {
+		case <-done:
+			break schedule
+		case limit <- struct{}{}:
+		}
+		if contextError(ctx) != nil {
+			<-limit
+			break
+		}
 		wg.Go(func() {
-			limit <- struct{}{}
 			defer func() { <-limit }()
-			result[i], errs[i] = p.includes(root, names)
+			result[i], errs[i] = p.includes(ctx, root, names)
 		})
 	}
 	wg.Wait()
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
 	for i, err := range errs {
 		if err != nil {
 			return nil, fmt.Errorf("for %s/%s: %w", ps[i].goos, ps[i].goarch, err)
@@ -183,9 +259,15 @@ func includedFiles(root string, ps []port, names []string) ([][]string, error) {
 // the selection uses the same build settings as that load, such as the tags
 // of GOFLAGS and the architecture feature tags of the port. The cgo build tag
 // is off, so a file that imports "C" is not included.
-func (p port) includes(root string, names []string) ([]string, error) {
+func (p port) includes(ctx context.Context, root string, names []string) ([]string, error) {
+	if err := contextError(ctx); err != nil {
+		return nil, err
+	}
 	patterns := dirPatterns(names)
-	pkgs, err := packages.Load(&packages.Config{Mode: packages.NeedFiles, Dir: root, Env: p.env(), Tests: true}, patterns...)
+	pkgs, err := packages.Load(&packages.Config{Context: ctx, Mode: packages.NeedFiles, Dir: root, Env: p.env(), Tests: true}, patterns...)
+	if contextError(ctx) != nil {
+		return nil, contextError(ctx)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list the files of %s: %w", strings.Join(patterns, " "), err)
 	}
@@ -219,7 +301,12 @@ func dirPatterns(names []string) []string {
 
 // env returns the environment of the go command for a load of the port.
 func (p port) env() []string {
-	return append(os.Environ(), "GOOS="+p.goos, "GOARCH="+p.goarch, "CGO_ENABLED=0")
+	return append(os.Environ(), p.settings()...)
+}
+
+// settings returns the environment entries that select the port without cgo.
+func (p port) settings() []string {
+	return []string{"GOOS=" + p.goos, "GOARCH=" + p.goarch, "CGO_ENABLED=0"}
 }
 
 // modulePath reads the module path from the go.mod file in dir. It reads the
@@ -229,40 +316,65 @@ func modulePath(dir string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("open the module directory: %w", err)
 	}
-	content, err := root.ReadFile("go.mod")
+	content, err := root.ReadFile(goModFile)
 	if err = errors.Join(err, root.Close()); err != nil {
 		return "", fmt.Errorf("read the go.mod file: %w", err)
 	}
-	mod := modfile.ModulePath(content)
-	if mod == "" {
+	mod, err := modfile.Parse(goModFile, content, nil)
+	if err != nil {
+		return "", fmt.Errorf("parse the go.mod file: %w", err)
+	}
+	if mod.Module == nil || mod.Module.Mod.Path == "" {
 		return "", fmt.Errorf("the go.mod file in %s states no module path", dir)
 	}
-	return mod, nil
+	return mod.Module.Mod.Path, nil
 }
 
-// load loads the packages of the module in dir that match the patterns, with
-// their test variants. A nil env is the environment of the process. It fails
-// when a package has an error.
-func load(dir string, env []string, patterns []string, mode packages.LoadMode) ([]*packages.Package, error) {
-	roots, err := packages.Load(&packages.Config{Mode: mode, Dir: dir, Env: env, Tests: true}, patterns...)
+// load shares the Go load and package-error boundary between checking and inspection.
+func load(config *packages.Config, patterns ...string) ([]*packages.Package, error) {
+	if err := contextError(config.Context); err != nil {
+		return nil, err
+	}
+	roots, err := packages.Load(config, patterns...)
+	if ctxErr := contextError(config.Context); ctxErr != nil {
+		return nil, ctxErr
+	}
+	if err != nil && toolchainFailure(err) {
+		return nil, ErrToolchain
+	}
 	if err == nil {
 		err = packageErrors(roots)
 	}
 	if err != nil {
-		return nil, fmt.Errorf("load the packages in %s: %w", dir, err)
+		return nil, fmt.Errorf("load the packages in %s: %w", config.Dir, err)
 	}
 	return roots, nil
 }
 
 // packageErrors joins the errors of the packages and of their imports. It
 // reports maxLoadErrors of them, and then the number of the others. The go
-// command reports a pattern that matches no package as an error of a
-// package with no files, which is not an error here.
+// command reports a pattern that matches no package or a package whose files
+// are all excluded as an error of a package with no files. These are not errors
+// here, unless an excluded package is imported: excluded files stay unread,
+// but an import of a package with no files is invalid.
 func packageErrors(roots []*packages.Package) error {
+	imported := make(map[*packages.Package]bool)
+	packages.Visit(roots, func(p *packages.Package) bool {
+		for _, dep := range p.Imports {
+			imported[dep] = true
+		}
+		return true
+	}, nil)
 	var errs []error
 	packages.Visit(roots, nil, func(p *packages.Package) {
+		if p.Module != nil && p.Module.Error != nil {
+			errs = append(errs, errors.New(p.Module.Error.Err))
+		}
+		if p.Module != nil && p.Module.Replace != nil && p.Module.Replace.Error != nil {
+			errs = append(errs, errors.New(p.Module.Replace.Error.Err))
+		}
 		for _, e := range p.Errors {
-			if len(p.GoFiles) == 0 && len(p.CompiledGoFiles) == 0 && strings.Contains(e.Msg, "matched no packages") {
+			if emptyPackageError(p, e, imported[p]) {
 				continue
 			}
 			errs = append(errs, e)
@@ -272,6 +384,13 @@ func packageErrors(roots []*packages.Package) error {
 		errs = append(errs[:maxLoadErrors], fmt.Errorf("and %d more errors", len(errs)-maxLoadErrors))
 	}
 	return errors.Join(errs...)
+}
+
+// emptyPackageError identifies errors for empty packages that can stay unread.
+func emptyPackageError(p *packages.Package, e packages.Error, imported bool) bool {
+	return len(p.GoFiles) == 0 && len(p.CompiledGoFiles) == 0 &&
+		(strings.Contains(e.Msg, "matched no packages") ||
+			!imported && e.Kind == packages.ListError && strings.HasPrefix(e.Msg, "build constraints exclude all Go files in "))
 }
 
 // modulePaths maps the import path of each package in the import graph of the
@@ -289,6 +408,8 @@ func modulePaths(roots []*packages.Package) map[string]string {
 
 // A graphBuilder merges the packages of one or more loads of a module into one
 // Package for each import path. The first load that reads a file gives it.
+// Each later load of the file adds only the symbol uses that are new, because
+// the other files of a build can change the object that a name refers to.
 type graphBuilder struct {
 	byPath map[string]*Package
 	read   map[string]bool
@@ -296,46 +417,74 @@ type graphBuilder struct {
 }
 
 // add loads the packages of the module that match the patterns with the
-// environment env, and adds the files that no earlier load read. A nil env is
-// the environment of the process.
-func (b *graphBuilder) add(env, patterns []string) error {
-	deps, err := load(b.root, env, patterns, packages.NeedName|packages.NeedImports|packages.NeedDeps|packages.NeedModule)
+// environment env. It adds the files that no earlier load read, and the new
+// symbol uses of the other files. A nil env is the environment of the process.
+func (b *graphBuilder) add(ctx context.Context, env, patterns []string) error {
+	deps, err := load(&packages.Config{Context: ctx, Dir: b.root, Env: env, Tests: true, Mode: packages.NeedName | packages.NeedImports | packages.NeedDeps | packages.NeedModule}, patterns...)
 	if err != nil {
 		return err
 	}
-	roots, err := load(b.root, env, patterns, packages.NeedName|packages.NeedFiles|packages.NeedSyntax|packages.NeedTypes|
-		packages.NeedTypesInfo|packages.NeedModule|packages.NeedForTest)
+	roots, err := load(&packages.Config{Context: ctx, Dir: b.root, Env: env, Tests: true, Mode: packages.NeedName | packages.NeedFiles | packages.NeedSyntax | packages.NeedTypes |
+		packages.NeedTypesInfo | packages.NeedModule | packages.NeedForTest}, patterns...)
 	if err != nil {
 		return err
 	}
-	b.addRoots(roots, modulePaths(deps))
-	return nil
+	return b.addRoots(roots, modulePaths(deps))
 }
 
 // addRoots merges the package variants that go/packages returns for tests.
 // A test variant belongs to the package that it tests. A file outside the
 // module root, such as the generated main file of a test binary, is not part
 // of the graph.
-func (b *graphBuilder) addRoots(roots []*packages.Package, modules map[string]string) {
+func (b *graphBuilder) addRoots(roots []*packages.Package, modules map[string]string) error {
+	companions := make(map[string]bool, len(roots))
 	for _, p := range roots {
-		owner := cmp.Or(p.ForTest, p.PkgPath)
-		for _, syntax := range p.Syntax {
-			abs := p.Fset.File(syntax.FileStart).Name()
-			name, ok := strings.CutPrefix(abs, b.root+string(filepath.Separator))
-			if !ok {
-				continue
-			}
-			name = filepath.ToSlash(name)
-			if b.read[name] {
-				continue
-			}
-			b.read[name] = true
-			gp := b.byPath[owner]
-			if gp == nil {
-				gp = &Package{Path: owner}
-				b.byPath[owner] = gp
-			}
-			gp.Files = append(gp.Files, fileOf(p, syntax, name, modules))
+		companions[p.PkgPath+"\x00"+p.Dir] = true
+	}
+	for _, p := range roots {
+		if syntheticTest(p, true, companions) {
+			continue
+		}
+		if err := b.addPackage(p, modules); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *graphBuilder) addPackage(p *packages.Package, modules map[string]string) error {
+	owner := cmp.Or(p.ForTest, p.PkgPath)
+	for _, syntax := range p.Syntax {
+		abs := p.Fset.File(syntax.FileStart).Name()
+		name, ok := strings.CutPrefix(abs, b.root+string(filepath.Separator))
+		if !ok {
+			continue
+		}
+		if _, err := sourcePath(b.root, abs); err != nil {
+			return err
+		}
+		name = filepath.ToSlash(name)
+		file := fileOf(p, syntax, name, modules)
+		gp := b.byPath[owner]
+		if gp == nil {
+			gp = &Package{Path: owner}
+			b.byPath[owner] = gp
+		}
+		if i := slices.IndexFunc(gp.Files, func(f File) bool { return f.Name == name }); i >= 0 {
+			gp.Files[i].addSymbols(file.Symbols)
+			continue
+		}
+		b.read[name] = true
+		gp.Files = append(gp.Files, file)
+	}
+	return nil
+}
+
+// addSymbols adds the symbol uses that the file does not have.
+func (f *File) addSymbols(symbols []Symbol) {
+	for _, s := range symbols {
+		if !slices.Contains(f.Symbols, s) {
+			f.Symbols = append(f.Symbols, s)
 		}
 	}
 }
@@ -381,7 +530,7 @@ func unread(fsys fs.FS, dir string, read map[string]bool) []string {
 
 // isModule reports whether directory dir of fsys holds a go.mod file.
 func isModule(fsys fs.FS, dir string) bool {
-	_, err := fs.Stat(fsys, path.Join(dir, "go.mod"))
+	_, err := fs.Stat(fsys, path.Join(dir, goModFile))
 	return err == nil
 }
 
@@ -392,13 +541,13 @@ func fileOf(p *packages.Package, syntax *ast.File, name string, modules map[stri
 		f.Imports = append(f.Imports, Import{
 			Path:   importPath,
 			Module: modules[importPath],
-			Line:   p.Fset.Position(spec.Pos()).Line,
+			Line:   p.Fset.PositionFor(spec.Pos(), false).Line,
 		})
 	}
 	ast.Inspect(syntax, func(n ast.Node) bool {
 		if ident, ok := n.(*ast.Ident); ok {
 			if symbol := symbolName(p.TypesInfo.Uses[ident], p.Types); symbol != "" {
-				f.Symbols = append(f.Symbols, Symbol{Name: symbol, Line: p.Fset.Position(ident.Pos()).Line})
+				f.Symbols = append(f.Symbols, Symbol{Name: symbol, Line: p.Fset.PositionFor(ident.Pos(), false).Line})
 			}
 		}
 		return true
@@ -425,4 +574,17 @@ func symbolName(obj types.Object, self *types.Package) string {
 		}
 	}
 	return ""
+}
+
+// sourcePath accepts only source whose physical path stays within the module.
+func sourcePath(root, name string) (string, error) {
+	physical, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return "", errors.New("cannot resolve module source")
+	}
+	rel, err := filepath.Rel(root, physical)
+	if err != nil || !filepath.IsLocal(rel) {
+		return "", errors.New("source is outside the module")
+	}
+	return filepath.ToSlash(rel), nil
 }

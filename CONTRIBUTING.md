@@ -1,6 +1,6 @@
-# Contribute to go-archcheck
+# Contribute to Starchart
 
-go-archcheck holds the architecture of the projects that use it, so its behavior must stay exact and predictable.
+Starchart holds the architecture of the projects that use it, so its behavior must stay exact and predictable.
 Contributions are welcome when they keep the checker generic, tested and documented.
 
 ## Choose the route
@@ -21,21 +21,55 @@ Contributions are welcome when they keep the checker generic, tested and documen
 
 ## Check a change
 
-`make ci-check` runs every check that CI runs: lint, security, tests, mutation testing, fuzzing, regression proof, the self-check, prose and the configuration checks.
+`make ci-check` runs these checks: lint, security, tests, fuzzing, regression proof, the self-check, component metrics, prose and the configuration checks.
+CI runs them for each pull request.
+
+The race detector and mutation testing run in CI only for the pull request from `dev` to `main`. Their targets are `make race` and `make mutation`.
+
+CI divides the mutation tests between parallel jobs, and each job must reach the two limits.
+A manual run of the `CI` workflow also runs the mutation tests.
+
+The tests must pass without and with target settings in your environment.
+To run the shuffled tests in the two environments on Linux amd64, use these commands:
+
+```sh
+env -u GOOS -u GOARCH -u CGO_ENABLED mise exec -- go test -count=1 -shuffle=on ./...
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 mise exec -- go test -count=1 -shuffle=on ./...
+```
+
 `make hygiene` runs the file hygiene, workflow and secret hooks on every file.
 Run `make help` for the individual checks.
 
 To check only the changed documents, give their paths: `make prose PROSE_PATHS="README.md docs/model.md"`.
+
+## Examine the architecture of a change
+
+These commands use local files only. The Make targets build Starchart from your checkout.
+
+1. Before you move code or change an exported declaration, [trace the change](docs/check-module.md#before-a-change).
+   The report shows owners, importers, candidate tests and uses.
+   To try a removed import or a different owner, [try the change](docs/check-module.md#try-a-change-before-an-edit) first.
+2. Run `make metrics` to see the changed component dependencies and new cycles of your working tree.
+   This report sets no limit, but an incomplete report fails.
+3. Commit the change, then run `make impact`. It compares two commits and does not include other changes.
+
+   Use the report to put review and tests in order. Do not use it to omit tests.
+4. Run `make views`, then open `.cache/architecture.html` in a browser to see the architecture.
+   For other tools, `.cache/architecture.json` has the same data. See the [view guide](docs/architecture-views.md).
+
+`make metrics` and `make impact` start from the merge base with `origin/dev`.
+Set `BASE_REV` to use a different base, for example `BASE_REV=HEAD~2 make impact`.
 
 ## Follow the standards
 
 - Write Go in the Google Go style. golangci-lint and the OpenRÆ `raesvet` analyzers enforce it.
 - Keep statement coverage at or above 90% for each package.
 - Keep the mutation test efficacy and the mutant coverage at or above 90%. `make mutation` checks them with Gremlins.
-- Test the command contract with the testscript files in `cmd/archcheck/testdata/script`, and give each new parser a fuzz target.
+- Test the command contract with the testscript files in `cmd/starchart/testdata/script`, and give each new parser a fuzz target.
 - Name a regression test `TestRegression...` in a `*_regression_test.go` file. It must fail on the base revision.
 - Add a design record in `architecture/designs` for each structural change of `architecture/model.yaml`.
-- Reserve the number of each new design record with `archcheck reserve`. `make arch` fails on a record without its tag.
+- Use the GitHub issue number as the number of each new design record. For example, issue 133 uses `0133-slug.md`.
+  Add a maximum of one new design record for each issue. The record needs no tag and no token.
 - Use a standard or widely used library before custom code, and record the reason for custom code.
 - Write documentation in ASD-STE100 Simplified Technical English. `make prose` checks it with Vale and with the ste-cli checks of [doc-tools](https://github.com/OpenRAE/doc-tools).
   The `Makefile` pins the doc-tools release and its SHA-256. A passing check does not prove full ASD-STE100 conformance.
@@ -65,7 +99,7 @@ Decision record [0010](docs/decisions/0010-sync-pull-requests-merge-commit.md) s
 
 ## Upstream jobs
 
-These checks run only in `OpenRAE/go-archcheck`, because they need its secrets or its maintainer:
+These checks run only in `autarchy-ai/starchart`, because they need its secrets or its maintainer:
 
 - The `SonarCloud` job analyzes the code and waits for the quality gate.
 - The `GitGuardian Security Checks` job scans the commits of each pull request for secrets.

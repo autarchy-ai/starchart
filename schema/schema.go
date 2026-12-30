@@ -1,5 +1,5 @@
-// Package schema holds the JSON schema of the architecture model, version 1,
-// and validates a decoded model against it. The schema states the structure
+// Package schema holds the JSON schemas of the architecture model, versions 1
+// and 2, and validates a decoded model against them. Each schema states the structure
 // of the model, and the checker adds the semantic rules that the schema
 // cannot express.
 package schema
@@ -13,20 +13,110 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
 )
 
-// modelSchema is the JSON schema of the model. Editors can use the same file
+// modelSchema is the JSON schema of the version 1 model. Editors can use the same file
 // through its identifier.
 //
 //go:embed model.schema.json
 var modelSchema []byte
 
+// modelV2Schema is the JSON schema of the version 2 model.
+//
+//go:embed model-v2.schema.json
+var modelV2Schema []byte
+
+//go:embed decisions.schema.json
+var decisionsSchema []byte
+
+//go:embed system.schema.json
+var systemSchema []byte
+
+//go:embed import-report.schema.json
+var importReportSchema []byte
+
+// Cached schemas are immutable after compilation and safe for concurrent validation.
+//
+//nolint:gochecknoglobals // Compile each embedded schema once for the process.
+var moduleCompiled = sync.OnceValues(func() (*jsonschema.Schema, error) { return compile(modelSchema) })
+
+//nolint:gochecknoglobals // Compile each embedded schema once for the process.
+var moduleV2Compiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileAt(modelV2Schema, modelV2ID)
+})
+
+//nolint:gochecknoglobals // Compile each embedded schema once for the process.
+var decisionsCompiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileAt(decisionsSchema, "https://github.com/autarchy-ai/starchart/schema/decisions.schema.json")
+})
+
+//nolint:gochecknoglobals // Compile each embedded schema once for the process.
+var systemCompiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileAt(systemSchema, "https://github.com/autarchy-ai/starchart/schema/system.schema.json")
+})
+
+//nolint:gochecknoglobals // Compile each embedded schema once for the process.
+var reportCompiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileAt(importReportSchema, "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json")
+})
+
+// ValidateDecisions validates the decisions that add entries to a model.
+func ValidateDecisions(document any) ([]Violation, error) {
+	return validateCached(document, decisionsCompiled)
+}
+
+// ValidateSystem validates the separate system document.
+func ValidateSystem(document any) ([]Violation, error) {
+	return validateCached(document, systemCompiled)
+}
+
+// ValidateImportReport validates a versioned import report.
+func ValidateImportReport(document any) ([]Violation, error) {
+	return validateCached(document, reportCompiled)
+}
+
+// ValidateResolution reuses the report selection contract for CI bindings.
+func ValidateResolution(document any) ([]Violation, error) {
+	return validatePart(document, reportCompiled, func(report *jsonschema.Schema) *jsonschema.Schema {
+		return report.Properties["imports"].Items2020.Properties["resolution"]
+	})
+}
+
+// ValidateLayerDirectory applies the constraint of layers[].directory
+// in the schema of the model version to one value.
+func ValidateLayerDirectory(version int, directory string) ([]Violation, error) {
+	return validatePart(directory, compiledFor(version), func(model *jsonschema.Schema) *jsonschema.Schema {
+		return model.Properties["layers"].Items2020.Properties["directory"]
+	})
+}
+
+// ValidateComponentPackage applies the constraint of components[].packages[]
+// in the schema of the model version to one value.
+func ValidateComponentPackage(version int, pattern string) ([]Violation, error) {
+	return validatePart(pattern, compiledFor(version), func(model *jsonschema.Schema) *jsonschema.Schema {
+		return model.Properties["components"].Items2020.Properties["packages"].Items2020
+	})
+}
+
+// compiledFor returns the schema of a model version. The schema of version 1
+// applies when the version is not 2.
+func compiledFor(version any) func() (*jsonschema.Schema, error) {
+	if fmt.Sprint(version) == "2" {
+		return moduleV2Compiled
+	}
+	return moduleCompiled
+}
+
 // id is the identifier of the schema, as its $id states.
-const id = "https://github.com/OpenRAE/go-archcheck/schema/model.schema.json"
+const id = "https://github.com/autarchy-ai/starchart/schema/model.schema.json"
+
+// modelV2ID is the identifier of the version 2 schema. The decisions schema refers to it.
+const modelV2ID = "https://github.com/autarchy-ai/starchart/schema/model-v2.schema.json"
 
 // A Violation is one value of a model that breaks the schema.
 type Violation struct {
@@ -37,15 +127,27 @@ type Violation struct {
 	Message string
 }
 
-// Validate validates a model document against the schema. The document is
-// the result of decoding a YAML or JSON model into maps with string keys,
-// slices and scalars. Validate returns the violations in JSON pointer order, or
+// versionLocation is the JSON pointer of the version of a model.
+const versionLocation = "/version"
+
+// Validate validates a model document against the schema of its version. The
+// schema of version 1 applies when the version is not 2. The document is the
+// result of decoding a YAML or JSON model into maps with string keys, slices
+// and scalars. Validate returns the violations in JSON pointer order, or
 // an error when the document has a value that JSON cannot hold.
 func Validate(document any) ([]Violation, error) {
-	sch, err := compile(modelSchema)
-	if err != nil {
-		return nil, err
+	fields, _ := document.(map[string]any)
+	violations, err := validateCached(document, compiledFor(fields["version"]))
+	for i := range violations {
+		if violations[i].Location == versionLocation {
+			// One schema names only its own version.
+			violations[i].Message = "value must be the integer 1 or 2"
+		}
 	}
+	return violations, err
+}
+
+func validate(document any, sch *jsonschema.Schema) ([]Violation, error) {
 	data, err := json.Marshal(document)
 	if err != nil {
 		return nil, fmt.Errorf("convert the model to JSON: %w", err)
@@ -68,15 +170,20 @@ func Validate(document any) ([]Violation, error) {
 // compile compiles the schema in data under the identifier of the model
 // schema.
 func compile(data []byte) (*jsonschema.Schema, error) {
+	return compileAt(data, id)
+}
+
+func compileAt(data []byte, identifier string) (*jsonschema.Schema, error) {
 	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("read the model schema: %w", err)
 	}
 	c := jsonschema.NewCompiler()
-	if err = c.AddResource(id, doc); err != nil {
+	c.UseLoader(offlineLoader{})
+	if err = c.AddResource(identifier, doc); err != nil {
 		return nil, fmt.Errorf("add the model schema: %w", err)
 	}
-	sch, err := c.Compile(id)
+	sch, err := c.Compile(identifier)
 	if err != nil {
 		return nil, fmt.Errorf("compile the model schema: %w", err)
 	}
@@ -97,4 +204,27 @@ func collect(e *jsonschema.ValidationError, p *message.Printer, violations *[]Vi
 		location = "/" + strings.Join(e.InstanceLocation, "/")
 	}
 	*violations = append(*violations, Violation{Location: location, Message: e.ErrorKind.LocalizedString(p)})
+}
+
+// offlineLoader forbids file and network resolution outside embedded resources.
+type offlineLoader struct{}
+
+func (offlineLoader) Load(url string) (any, error) {
+	if url == modelV2ID {
+		return jsonschema.UnmarshalJSON(bytes.NewReader(modelV2Schema))
+	}
+	return nil, errors.New("external schema loading is disabled")
+}
+
+func validateCached(document any, compiled func() (*jsonschema.Schema, error)) ([]Violation, error) {
+	return validatePart(document, compiled, func(sch *jsonschema.Schema) *jsonschema.Schema { return sch })
+}
+
+// validatePart validates document against the part of a compiled schema that part selects.
+func validatePart(document any, compiled func() (*jsonschema.Schema, error), part func(*jsonschema.Schema) *jsonschema.Schema) ([]Violation, error) {
+	sch, err := compiled()
+	if err != nil {
+		return nil, err
+	}
+	return validate(document, part(sch))
 }

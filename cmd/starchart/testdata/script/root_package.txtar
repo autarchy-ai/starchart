@@ -1,0 +1,431 @@
+# A version 2 model can assign the module root package to its own layer and component
+# without owning child directories or nested modules.
+env GOWORK=off
+env GOPROXY=off
+env GOTOOLCHAIN=local
+env GH_TOKEN=
+env GITHUB_TOKEN=
+env CGO_ENABLED=0
+env GOOS=linux
+env GOARCH=amd64
+env GOFLAGS=
+
+# 1. Model validation passes.
+exitcode 0 starchart -code=false
+stdout '^starchart: no findings$'
+! stderr .
+
+# 2. Code check reports the prohibited root import with the correct owner and site,
+# and keeps the nested module outside the check.
+exitcode 1 starchart
+! stdout .
+stderr 'm.go:3: layer-use: layer "root" imports "example.com/m/api" of layer "api", which it does not use'
+stderr 'm.go:3: component-dependency: component "root" imports "example.com/m/api" of component "api", but the model does not list that dependency'
+stderr '^starchart: 2 findings$'
+! stderr nested
+
+# 3. Suggestions assign root and api, include external root tests, and exclude the nested module.
+exitcode 0 starchart inspect -suggest -model architecture/model.yaml
+! stderr .
+stdout '^assignment "example.com/m" "root" "root"$'
+stdout '^assignment "example.com/m/api" "api" "api"$'
+! stdout '^(ownership-gap|candidate|unresolved) '
+! stdout nested
+
+exitcode 0 starchart inspect -suggest -tests -model architecture/model.yaml
+! stderr .
+stdout '^assignment "example.com/m" "root" "root"$'
+stdout '^assignment "example.com/m/api" "api" "api"$'
+stdout '^package "example.com/m_test" "m_test" "external" "example.com/m"$'
+! stdout '^(ownership-gap|candidate|unresolved) '
+! stdout nested
+
+# 4. Component comparison records the root-to-api edge and shows its removal at m.go 3:10.
+exitcode 0 starchart inspect -components -json
+! stderr .
+mkdir reports
+cp stdout reports/base.json
+cp m-clean.txt m.go
+exitcode 0 starchart inspect -components -base reports/base.json
+! stderr .
+stdout '^edge removed "root" "api"$'
+stdout '^  import "example.com/m" "example.com/m/api"$'
+stdout '^    site "m\.go":3:10$'
+cp m-import.txt m.go
+
+# 5. Trials with -omit and -model remove both findings at m.go:3.
+exitcode 0 starchart inspect -components -omit example.com/m:example.com/m/api
+! stderr .
+stdout '^finding removed "m\.go:3" "component-dependency" '
+stdout '^finding removed "m\.go:3" "layer-use" '
+! stdout '^finding added '
+
+exitcode 0 starchart inspect -components -model granted.yaml
+! stderr .
+stdout '^finding removed "m\.go:3" "component-dependency" '
+stdout '^finding removed "m\.go:3" "layer-use" '
+! stdout '^finding added '
+
+# 6. The granted model passes the ordinary check.
+exitcode 0 starchart -model granted.yaml
+stdout '^starchart: no findings$'
+! stderr .
+
+# 7. View JSON includes directory "." and the root component layer.
+exitcode 0 starchart view -format json
+! stderr .
+stdout '"directory":"\."'
+stdout '"layer":"root"'
+
+# 8. Moving from version 1 to version 2 with a root owner requires a new design record.
+exitcode 1 starchart -code=false -base-model v1-base.yaml -base-designs base-designs.txt
+! stdout .
+stderr 'design-record'
+cp design-record-2.md architecture/designs/0002-root.md
+exitcode 0 starchart -code=false -base-model v1-base.yaml -base-designs base-designs.txt
+stdout '^starchart: no findings$'
+! stderr .
+
+# 9. Invalid models fail before the Go package load, even when source does not compile.
+cp m-broken.txt m.go
+exitcode 1 starchart -model invalid-wildcard.yaml
+! stdout .
+stderr 'the packages of component "root" must sit in exactly one layer'
+! stderr 'missing'
+
+exitcode 1 starchart -model invalid-dup-layer.yaml
+! stdout .
+stderr 'layers "root" and "root-two" overlap'
+! stderr 'missing'
+
+exitcode 1 starchart -model invalid-dup-owner.yaml
+! stdout .
+stderr 'package patterns "example.com/m" and "example.com/m" overlap'
+! stderr 'missing'
+
+exitcode 1 starchart -model invalid-v1-dot.yaml
+! stdout .
+stderr 'invalid-v1-dot.yaml: model:'
+! stderr 'missing'
+cp m-import.txt m.go
+
+# 10. A model with only the root layer leaves child packages unowned.
+exitcode 1 starchart -model only-root.yaml
+! stdout .
+stderr 'api/api.go: layer: package "example.com/m/api" sits in no layer directory'
+
+-- go.mod --
+module example.com/m
+
+go 1.27.0
+
+require example.com/m/nested v1.0.0
+
+replace example.com/m/nested => ./nested
+-- m.go --
+package m
+
+import _ "example.com/m/api"
+-- m-import.txt --
+package m
+
+import _ "example.com/m/api"
+-- m-clean.txt --
+package m
+-- m-broken.txt --
+package m
+
+var _ = missing
+-- m_test.go --
+package m_test
+
+import _ "testing"
+-- api/api.go --
+package api
+-- nested/go.mod --
+module example.com/m/nested
+
+go 1.27.0
+-- nested/n.go --
+package nested
+-- architecture/designs/0001-start.md --
+---
+design: 1
+issue: 1
+title: Start
+---
+-- base-designs.txt --
+0001-start.md
+-- design-record-2.md --
+---
+design: 2
+issue: 2
+title: Own the root package
+---
+-- architecture/model.yaml --
+version: 2
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A library module.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: library
+    name: Library
+    technology: Go
+    description: The library.
+layers:
+  - id: root
+    directory: .
+    description: The root package.
+    uses: []
+    external: []
+  - id: api
+    directory: api
+    description: The child package.
+    uses: []
+    external: []
+components:
+  - id: root
+    containers: [library]
+    description: The root component.
+    packages: [example.com/m]
+    depends_on: []
+  - id: api
+    containers: [library]
+    description: The child component.
+    packages: [example.com/m/api]
+    depends_on: []
+test_modules: []
+rules: []
+-- granted.yaml --
+version: 2
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A library module.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: library
+    name: Library
+    technology: Go
+    description: The library.
+layers:
+  - id: root
+    directory: .
+    description: The root package.
+    uses: [api]
+    external: []
+  - id: api
+    directory: api
+    description: The child package.
+    uses: []
+    external: []
+components:
+  - id: root
+    containers: [library]
+    description: The root component.
+    packages: [example.com/m]
+    depends_on: [api]
+  - id: api
+    containers: [library]
+    description: The child component.
+    packages: [example.com/m/api]
+    depends_on: []
+test_modules: []
+rules: []
+-- v1-base.yaml --
+version: 1
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A library module.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: library
+    name: Library
+    technology: Go
+    description: The library.
+layers:
+  - id: api
+    directory: api
+    description: The child package.
+    uses: []
+    external: []
+components:
+  - id: api
+    containers: [library]
+    description: The child component.
+    packages: [example.com/m/api]
+    depends_on: []
+test_modules: []
+rules: []
+-- only-root.yaml --
+version: 2
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A library module.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: library
+    name: Library
+    technology: Go
+    description: The library.
+layers:
+  - id: root
+    directory: .
+    description: The root package.
+    uses: []
+    external: []
+components:
+  - id: root
+    containers: [library]
+    description: The root component.
+    packages: [example.com/m]
+    depends_on: []
+test_modules: []
+rules: []
+-- invalid-wildcard.yaml --
+version: 2
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A library module.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: library
+    name: Library
+    technology: Go
+    description: The library.
+layers:
+  - id: root
+    directory: .
+    description: The root package.
+    uses: []
+    external: []
+  - id: api
+    directory: api
+    description: The child package.
+    uses: []
+    external: []
+components:
+  - id: root
+    containers: [library]
+    description: The root component.
+    packages: [example.com/m/...]
+    depends_on: []
+test_modules: []
+rules: []
+-- invalid-dup-layer.yaml --
+version: 2
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A library module.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: library
+    name: Library
+    technology: Go
+    description: The library.
+layers:
+  - id: root
+    directory: .
+    description: The root package.
+    uses: []
+    external: []
+  - id: root-two
+    directory: .
+    description: A second root layer.
+    uses: []
+    external: []
+components:
+  - id: root
+    containers: [library]
+    description: The root component.
+    packages: [example.com/m]
+    depends_on: []
+test_modules: []
+rules: []
+-- invalid-dup-owner.yaml --
+version: 2
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A library module.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: library
+    name: Library
+    technology: Go
+    description: The library.
+layers:
+  - id: root
+    directory: .
+    description: The root package.
+    uses: []
+    external: []
+components:
+  - id: root
+    containers: [library]
+    description: The root component.
+    packages: [example.com/m]
+    depends_on: []
+  - id: root-two
+    containers: [library]
+    description: A second root owner.
+    packages: [example.com/m]
+    depends_on: []
+test_modules: []
+rules: []
+-- invalid-v1-dot.yaml --
+version: 1
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A library module.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: library
+    name: Library
+    technology: Go
+    description: The library.
+layers:
+  - id: root
+    directory: .
+    description: The root package.
+    uses: []
+    external: []
+components:
+  - id: root
+    containers: [library]
+    description: The root component.
+    packages: [example.com/m]
+    depends_on: []
+test_modules: []
+rules: []

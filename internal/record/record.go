@@ -3,7 +3,6 @@
 package record
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,34 +11,38 @@ import (
 	"slices"
 	"strings"
 
-	"go.yaml.in/yaml/v3"
-
-	"github.com/OpenRAE/go-archcheck/internal/finding"
-	"github.com/OpenRAE/go-archcheck/internal/model"
+	"github.com/autarchy-ai/starchart/internal/finding"
+	"github.com/autarchy-ai/starchart/internal/model"
 )
 
 // namePattern matches the file name of a design record: a four-digit number,
 // a slug of lowercase words joined by hyphens, and the .md extension.
 var namePattern = regexp.MustCompile(`^([0-9]{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$`)
 
+// frontMatterPattern matches the front matter at the start of a design record:
+// a block between two "---" lines. Each line ends with LF or CRLF, and the
+// closing line can also end the file.
+var frontMatterPattern = regexp.MustCompile(`(?s)\A---\r?\n(.*?)\r?\n---(?:\r?\n|\z)`)
+
 // frontMatter is the metadata block at the start of a design record.
 type frontMatter struct {
-	Design int    `yaml:"design"`
-	Issue  int    `yaml:"issue"`
-	Title  string `yaml:"title"`
+	Design int
+	Issue  int
+	Title  string
 }
 
 // Fixes of the record findings.
 const (
 	recordFix      = "Name the record NNNN-slug.md, and start it with front matter that states its design number, its issue and its title."
-	reservationFix = "Reserve the design number for the issue of the record with archcheck reserve, and fetch the reservation tags before the check."
+	reservationFix = "Use the issue number as the design number. If the project reserves numbers, use starchart reserve and fetch the tags before the check."
 )
 
 // Check returns the defects of the design records in dir of fsys. Each
 // record is a Markdown file that starts with front matter between two "---"
 // lines, with its number, its issue and its title. With reservations that
-// are not nil, each record with valid front matter also needs a reservation
-// of its number for its issue; ParseReservations reads them.
+// are not nil, each record with valid front matter also needs the number of
+// its issue or a reservation of its number for its issue; ParseReservations
+// reads them.
 func Check(fsys fs.FS, dir string, reservations map[int]int) ([]finding.Finding, error) {
 	names, err := Names(fsys, dir)
 	if err != nil {
@@ -66,14 +69,14 @@ func Check(fsys fs.FS, dir string, reservations map[int]int) ([]finding.Finding,
 		if err != nil {
 			return nil, err
 		}
-		meta, ok := parseFrontMatter(content)
+		meta, defects := parseFrontMatter(content)
+		for _, defect := range defects {
+			add(defect, recordFix)
+		}
 		switch {
-		case !ok:
-			add("the record has no valid front matter", recordFix)
+		case len(defects) > 0:
 		case meta.Design != number:
 			add(fmt.Sprintf("the front matter states design %d, but the file name states %d", meta.Design, number), recordFix)
-		case meta.Issue <= 0 || strings.TrimSpace(meta.Title) == "":
-			add("the front matter needs an issue number and a title", recordFix)
 		default:
 			if defect := reservationDefect(reservations, number, meta.Issue); defect != "" {
 				add(defect, reservationFix)
@@ -107,54 +110,71 @@ func Names(fsys fs.FS, dir string) ([]string, error) {
 	return names, nil
 }
 
-// parseFrontMatter decodes the front matter at the start of content.
-func parseFrontMatter(content []byte) (frontMatter, bool) {
-	rest, ok := bytes.CutPrefix(content, []byte("---\n"))
+// parseFrontMatter decodes the front matter at the start of content. It
+// returns the defects of the front matter, or the front matter if it has none.
+func parseFrontMatter(content []byte) (frontMatter, []string) {
+	invalid := []string{"the record has no valid front matter"}
+	match := frontMatterPattern.FindSubmatch(content)
+	if match == nil {
+		return frontMatter{}, invalid
+	}
+	// The fields have the type any because a decode into an int or a string
+	// converts other YAML types, and gives a missing field the zero value.
+	var raw struct {
+		Design any `yaml:"design"`
+		Issue  any `yaml:"issue"`
+		Title  any `yaml:"title"`
+	}
+	if err := model.DecodeYAML(match[1], &raw); err != nil {
+		return frontMatter{}, invalid
+	}
+	var defects []string
+	design, ok := raw.Design.(int)
 	if !ok {
-		return frontMatter{}, false
+		defects = append(defects, "the front matter needs an integer in the design field")
 	}
-	block, _, ok := bytes.Cut(rest, []byte("\n---\n"))
-	if !ok {
-		return frontMatter{}, false
+	issue, ok := raw.Issue.(int)
+	if !ok || issue <= 0 {
+		defects = append(defects, "the front matter needs a positive integer in the issue field")
 	}
-	var meta frontMatter
-	if err := model.DecodeYAML(block, &meta); err != nil {
-		return frontMatter{}, false
+	title, ok := raw.Title.(string)
+	if !ok || strings.TrimSpace(title) == "" {
+		defects = append(defects, "the front matter needs a string that is not blank in the title field")
 	}
-	return meta, true
+	if len(defects) > 0 {
+		return frontMatter{}, defects
+	}
+	return frontMatter{Design: design, Issue: issue, Title: title}, nil
 }
 
 // CheckChange returns a finding when the structure of the model changed
-// between base and head, and no record name is new in head. base and head
+// between base and head, and no design number is new in head. base and head
 // are the models at the base revision and in the change; baseNames and
-// headNames are the record file names at the same revisions.
-func CheckChange(base, head *model.Model, baseNames, headNames []string, location string) ([]finding.Finding, error) {
-	same, err := sameStructure(base, head)
-	if err != nil {
-		return nil, err
-	}
-	if same || slices.ContainsFunc(headNames, func(name string) bool { return !slices.Contains(baseNames, name) }) {
-		return nil, nil
+// headNames are the record file names at the same revisions. A name that
+// states no design number does not count.
+func CheckChange(base, head *model.Model, baseNames, headNames []string, location string) []finding.Finding {
+	if base.SameStructure(head) || addsNumber(baseNames, headNames) {
+		return nil
 	}
 	return []finding.Finding{{
 		Location: location,
 		Rule:     finding.Record,
-		Message:  "the change alters the structure of the model, but it adds no design record",
-		Fix:      "Add a design record that states the reasons for the structural change, in the same change.",
-	}}, nil
+		Message:  "the change alters the structure of the model, but it adds no design record with a new number",
+		Fix:      "Add a design record with a new design number that states the reasons for the structural change, in the same change.",
+	}}
 }
 
-// sameStructure reports whether two models have the same structure. It
-// compares the YAML encodings of their structures, which follow the field
-// order of the types, so descriptive text and formatting do not matter.
-func sameStructure(a, b *model.Model) (bool, error) {
-	ya, err := yaml.Marshal(a.Structure())
-	if err != nil {
-		return false, fmt.Errorf("encode the base model: %w", err)
+// addsNumber reports whether headNames has a design number that baseNames does
+// not have.
+func addsNumber(baseNames, headNames []string) bool {
+	used := make(map[int]bool, len(baseNames))
+	for _, name := range baseNames {
+		if number, ok := Number(name); ok {
+			used[number] = true
+		}
 	}
-	yb, err := yaml.Marshal(b.Structure())
-	if err != nil {
-		return false, fmt.Errorf("encode the model: %w", err)
-	}
-	return bytes.Equal(ya, yb), nil
+	return slices.ContainsFunc(headNames, func(name string) bool {
+		number, ok := Number(name)
+		return ok && !used[number]
+	})
 }

@@ -1,0 +1,21 @@
+# General help includes all subcommands.
+exitcode 2 starchart -h
+stderr 'starchart inspect \[-tests\] \[-json\] \[-symbol selector \| \(-callers selector \| -callees selector\) \[-to selector\] \| \[-type selector\] -interface selector \| -path FROM TO \| -components \[-component ID \| -base FILE \[-reject-new-cycles\] \| \[-edge FROM:TO\] \[-omit PATH:PATH \| -model path\]\] \| -suggest \[-model path\] \| -generate FILE \[-model path\] \| -snapshot REVISION \[-model path\] \| -impact -base FILE \(-package PATH \| -symbol selector \| -head FILE -revisions BASE:HEAD -changes FILE\) \| -report UNIT -revision REV \[-bind JSON\]\.\.\. \| -api ID \[-model path\]\]'
+stderr 'starchart system'
+stderr 'starchart reserve'
+stderr 'usage: starchart view'
+stderr 'Check Go packages. Version 2 path and method rules use only the active build.'
+
+# A usage error prints the usage and fails.
+exitcode 2 starchart extra
+stderr '^usage: starchart'
+stderr 'starchart system'
+stderr 'starchart reserve'
+stderr 'usage: starchart view'
+stderr 'starchart inspect \[-tests\] \[-json\]'
+exitcode 2 starchart -base-model base.yaml
+stderr '^usage: starchart'
+stderr 'starchart system'
+stderr 'starchart reserve'
+exitcode 2 starchart -unknown
+stderr 'flag provided but not defined: -unknown'

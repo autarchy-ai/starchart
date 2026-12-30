@@ -1,0 +1,6 @@
+baseline
+
+# A module that meets its model has no findings, and the command succeeds.
+exitcode 0 starchart
+stdout '^starchart: no findings$'
+! stderr .

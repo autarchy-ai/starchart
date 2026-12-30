@@ -12,10 +12,39 @@ permissions:
   contents: read
 
 jobs:
+  # Each mutant runs the tests of its package again, so one runner cannot test all files in six hours.
+  mutation:
+    name: Mutation tests
+    if: github.event_name == 'workflow_dispatch' || (github.base_ref == 'main' && github.head_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install pinned tools
+        uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
+        with:
+          version: 2026.10.0
+      - name: Mutation tests of the files of this job
+        env:
+          SHARD: ${{ strategy.job-index }}
+          SHARDS: ${{ strategy.job-total }}
+        run: make mutation
+
   check:
     name: Check
+    needs: mutation
+    # Without this condition, GitHub skips this required check when the mutation tests fail or do not run.
+    if: always()
     runs-on: ubuntu-latest
     steps:
+      - name: Require the mutation tests, which only a promotion and a manual run start
+        if: needs.mutation.result != 'success' && needs.mutation.result != 'skipped'
+        run: exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -24,7 +53,16 @@ jobs:
         uses: jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78 # v5.3.0
         with:
           version: 2026.10.0
-          install: false
+      - name: Cache the Go modules, builds and hook environments
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/.cache/pre-commit
+            ~/.cache/uv
+          key: check-${{ runner.os }}-${{ hashFiles('mise.lock', 'go.sum', 'tools/go.sum', 'uv.lock', '.pre-commit-config.yaml') }}
+          restore-keys: check-${{ runner.os }}-
       - run: make tools
       - name: File hygiene, workflow and secret checks
         run: make hygiene
@@ -37,6 +75,9 @@ jobs:
           # checks into dev, so it compares with itself. Other pull requests compare with their base.
           BASE_REV: ${{ (github.base_ref == 'main' && github.head_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository) && github.sha || github.event.pull_request.base.sha || github.sha }}
         run: make ci-check
+      - name: Race detector of a promotion from dev to main
+        if: github.base_ref == 'main' && github.head_ref == 'dev' && github.event.pull_request.head.repo.full_name == github.repository
+        run: make race
       - name: Keep the coverage profile for SonarCloud
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -53,7 +94,7 @@ jobs:
   sonar:
     name: SonarCloud
     needs: check
-    # 1442018845 is the ID of OpenRAE/go-archcheck. A fork has another ID, and a rename keeps it.
+    # 1442018845 is the ID of autarchy-ai/starchart. A fork has another ID, and a rename keeps it.
     if: github.repository_id == '1442018845' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     steps:

@@ -3,8 +3,11 @@
   "packages": {
     ".": {
       "release-type": "go",
-      "package-name": "go-archcheck",
-      "include-component-in-tag": false
+      "package-name": "starchart",
+      "include-component-in-tag": false,
+      "extra-files": [
+        "producers/starchart_python.py"
+      ]
     }
   }
 }

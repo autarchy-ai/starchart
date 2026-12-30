@@ -34,19 +34,23 @@ const (
 	ComponentDependency = "component-dependency"
 	// ComponentModule marks an import of a module that the component does not list.
 	ComponentModule = "component-module"
+	// ExportedAPI marks an exported API that differs from its declared interface.
+	ExportedAPI = "exported-api"
+	// UnusedDependency marks a component dependency or an external entry that no import uses.
+	UnusedDependency = "unused-dependency"
 )
 
 // A Finding is one way in which the model, the design records or the code
 // breaks a rule.
 type Finding struct {
 	// Location is "file:line", or a file or directory when no line applies.
-	Location string
+	Location string `json:"location"`
 	// Rule is the identifier of the broken rule.
-	Rule string
+	Rule string `json:"rule"`
 	// Message states the problem.
-	Message string
+	Message string `json:"message"`
 	// Fix states the change that corrects the problem.
-	Fix string
+	Fix string `json:"fix"`
 }
 
 // String formats the finding as two lines: the location, the rule and the

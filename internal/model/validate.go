@@ -10,7 +10,8 @@ import (
 
 	"golang.org/x/mod/module"
 
-	"github.com/OpenRAE/go-archcheck/internal/finding"
+	"github.com/autarchy-ai/starchart/internal/finding"
+	"github.com/autarchy-ai/starchart/schema"
 )
 
 // Validate returns the defects of a model that meets the schema. It checks
@@ -26,6 +27,7 @@ func Validate(m *Model, location string) []finding.Finding {
 	v.checkComponents()
 	v.checkTestLists()
 	v.checkRules()
+	v.checkAPIConfigurations()
 	return finding.Sort(v.findings)
 }
 
@@ -194,14 +196,11 @@ func (v *validator) checkComponent(c Component, containers, components map[strin
 }
 
 // checkLayerOf checks that the packages of a component sit in one layer, and
-// that a component in an isolated layer depends on no component of that layer.
+// that this layer permits each dependency on a component with a known layer.
 func (v *validator) checkLayerOf(c Component) {
-	layer, ok := v.componentLayer(c)
+	layer, ok := ComponentLayer(v.model, c)
 	if !ok {
 		v.addf("the packages of component %q must sit in exactly one layer", c.ID)
-		return
-	}
-	if !layer.Isolated {
 		return
 	}
 	for _, d := range c.DependsOn {
@@ -209,17 +208,28 @@ func (v *validator) checkLayerOf(c Component) {
 		if !found {
 			continue
 		}
-		if l, ok := v.componentLayer(other); ok && l.ID == layer.ID {
-			v.addf("component %q depends on %q in isolated layer %q", c.ID, d, layer.ID)
+		target, known := ComponentLayer(v.model, other)
+		switch {
+		case !known:
+			continue
+		case target.ID == layer.ID:
+			if layer.Isolated {
+				v.addf("component %q depends on %q in isolated layer %q", c.ID, d, layer.ID)
+			}
+		case !slices.Contains(layer.Uses, target.ID):
+			v.addf("component %q depends on %q, but layer %q does not use layer %q", c.ID, d, layer.ID, target.ID)
 		}
 	}
 }
 
-// componentLayer returns the one layer that holds every package of c.
-func (v *validator) componentLayer(c Component) (Layer, bool) {
+// ComponentLayer returns the one layer that holds every package of c.
+func ComponentLayer(m *Model, c Component) (Layer, bool) {
 	var found *Layer
 	for _, p := range c.Packages {
-		l, ok := LayerOf(v.model, strings.TrimSuffix(p, "/..."))
+		if p == m.Module+"/..." {
+			return Layer{}, false
+		}
+		l, ok := LayerOf(m, strings.TrimSuffix(p, "/..."))
 		if !ok || (found != nil && found.ID != l.ID) {
 			return Layer{}, false
 		}
@@ -285,22 +295,25 @@ func (v *validator) checkRules() {
 		ids[r.ID] = true
 		v.checkScope(r, layers)
 		v.checkForbids(r)
+		v.checkPermits(r)
 	}
 }
 
-// checkScope checks the layers and the excepted components of a rule.
-func (v *validator) checkScope(r Rule, layers map[string]bool) {
-	for _, id := range r.Scope.Layers {
-		if !layers[id] {
-			v.addf("rule %q names unknown layer %q", r.ID, id)
+// checkAPIConfigurations checks the identifiers, because each one selects the
+// interface file of one build.
+func (v *validator) checkAPIConfigurations() {
+	ids := map[string]bool{}
+	for _, c := range v.model.APIConfigurations {
+		if ids[c.ID] {
+			v.addf("API configuration identifier %q is used more than once", c.ID)
 		}
-	}
-	for _, id := range r.ExceptComponents {
-		if _, ok := v.component(id); !ok {
-			v.addf("rule %q names unknown component %q", r.ID, id)
-		}
+		ids[c.ID] = true
 	}
 }
+
+// ellipsis is the wildcard of a package pattern. Go accepts it inside an import
+// path, where a version 2 selector would match only that literal path.
+const ellipsis = "..."
 
 func (v *validator) checkForbids(r Rule) {
 	for _, p := range r.ForbidImports {
@@ -313,9 +326,42 @@ func (v *validator) checkForbids(r Rule) {
 			v.addf("rule %q has invalid symbol %q", r.ID, s)
 		}
 	}
+	v.checkRulePatterns(r, "forbid_reachable", r.ForbidReachable)
+	for _, m := range r.ForbidMethods {
+		v.checkMethod(r, m)
+	}
+}
+
+// checkMethod checks the parts of a method selector. A type can be
+// unexported, because an exported function can return it.
+func (v *validator) checkMethod(r Rule, m Method) {
+	if module.CheckImportPath(m.Package) != nil || strings.Contains(m.Package, ellipsis) {
+		v.addf("rule %q has invalid forbid_methods package %q", r.ID, m.Package)
+	}
+	if !token.IsIdentifier(m.Receiver) || m.Receiver == "_" {
+		v.addf("rule %q has invalid forbid_methods receiver %q", r.ID, m.Receiver)
+	}
+	if !token.IsIdentifier(m.Name) || !token.IsExported(m.Name) {
+		v.addf("rule %q has invalid forbid_methods method %q", r.ID, m.Name)
+	}
+}
+
+// ValidLayerDirectory reports whether a layer of a model with the version can
+// declare the directory.
+func ValidLayerDirectory(version int, directory string) (bool, error) {
+	violations, err := schema.ValidateLayerDirectory(version, directory)
+	return err == nil && len(violations) == 0, err
+}
+
+// ValidComponentPackage reports whether a component of a model with the
+// version can declare the exact import path.
+func ValidComponentPackage(version int, path string) (bool, error) {
+	violations, err := schema.ValidateComponentPackage(version, path)
+	return err == nil && len(violations) == 0 && module.CheckImportPath(path) == nil, err
 }
 
 // LayerOf returns the layer that owns the package with the import path pkg.
+// A layer with directory "." owns only the root package of the module.
 func LayerOf(m *Model, pkg string) (Layer, bool) {
 	rel, ok := relativeDir(m.Module, pkg)
 	if !ok {
@@ -337,13 +383,6 @@ func relativeDir(mod, pkg string) (string, bool) {
 	}
 	rel, ok := strings.CutPrefix(pkg, mod+"/")
 	return path.Clean(rel), ok
-}
-
-// overlap reports whether two package patterns can match the same package.
-func overlap(a, b string) bool {
-	baseA, subA := strings.CutSuffix(a, "/...")
-	baseB, subB := strings.CutSuffix(b, "/...")
-	return baseA == baseB || subA && Within(baseB, baseA) || subB && Within(baseA, baseB)
 }
 
 // validSymbol reports whether s is a builtin function, or "importpath.Name"

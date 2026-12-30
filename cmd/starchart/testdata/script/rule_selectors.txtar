@@ -1,0 +1,346 @@
+# Two services can use only the public storage API. The administration can use
+# each storage package. The test file of the orders has an exception from one
+# rule only.
+exitcode 1 starchart
+! stdout .
+cmp stderr want.txt
+
+# A contradiction or an unsupported expression stops the check before the load,
+# which would fail here.
+cp testdata/broken.txt service/orders/broken.go
+exitcode 1 starchart -model invalid.yaml
+! stdout .
+cmp stderr want-invalid.txt
+exitcode 1 starchart -model unsupported.yaml
+! stdout .
+stderr 'the value at "/rules/0/scope" breaks the schema: additional properties ''any'' not allowed'
+! stderr 'check the Go build'
+exitcode 1 starchart
+stderr 'undefined: missing'
+rm service/orders/broken.go
+
+# The repaired services meet the rules.
+cp testdata/orders.txt service/orders/o.go
+cp testdata/billing.txt service/billing/b.go
+rm service/orders/o_test.go
+exec starchart
+stdout '^starchart: no findings$'
+! stderr .
+
+-- go.mod --
+module example.com/m
+
+go 1.27
+-- architecture/model.yaml --
+version: 2
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A system.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: app
+    name: App
+    technology: Go
+    description: The application.
+layers:
+  - id: service
+    directory: service
+    description: The services.
+    uses: [storage]
+    external: []
+  - id: storage
+    directory: storage
+    description: The storage.
+    uses: []
+    external: []
+components:
+  - id: orders
+    containers: [app]
+    description: The orders.
+    packages: [example.com/m/service/orders]
+    depends_on: [storage]
+  - id: billing
+    containers: [app]
+    description: The bills.
+    packages: [example.com/m/service/billing]
+    depends_on: [storage]
+  - id: admin
+    containers: [app]
+    description: The administration.
+    packages: [example.com/m/service/admin]
+    depends_on: [storage]
+  - id: storage
+    containers: [app]
+    description: The storage.
+    packages: [example.com/m/storage/...]
+test_modules: []
+rules:
+  - id: storage-boundary
+    description: The order and billing services use only the public storage API.
+    scope:
+      components: [orders, billing]
+      test_files: false
+    forbid_imports: [example.com/m/storage/...]
+    forbid_reachable: [example.com/m/storage/...]
+    permit_packages: [example.com/m/storage/api]
+    forbid_methods:
+      - package: example.com/m/storage/api
+        receiver: Client
+        method: Purge
+    fix: Use a permitted operation of the public storage API.
+  - id: service-disk
+    description: No service other than the administration uses the disk.
+    scope:
+      layers: [service]
+      packages: [example.com/m/service/...]
+      test_files: true
+    forbid_imports: [example.com/m/storage/disk]
+    except_packages: [example.com/m/service/admin]
+    except_test_components: [orders]
+    fix: Use the public storage API.
+  - id: no-exit
+    description: A service does not stop the process.
+    scope:
+      layers: [service]
+      test_files: true
+    forbid_symbols: [os.Exit]
+    fix: Return an error.
+-- invalid.yaml --
+version: 2
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A system.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: app
+    name: App
+    technology: Go
+    description: The application.
+layers:
+  - id: service
+    directory: service
+    description: The services.
+    uses: [storage]
+    external: []
+  - id: storage
+    directory: storage
+    description: The storage.
+    uses: []
+    external: []
+components:
+  - id: orders
+    containers: [app]
+    description: The orders.
+    packages: [example.com/m/service/orders]
+    depends_on: [storage]
+  - id: billing
+    containers: [app]
+    description: The bills.
+    packages: [example.com/m/service/billing]
+    depends_on: [storage]
+  - id: admin
+    containers: [app]
+    description: The administration.
+    packages: [example.com/m/service/admin]
+    depends_on: [storage]
+  - id: storage
+    containers: [app]
+    description: The storage.
+    packages: [example.com/m/storage/...]
+test_modules: []
+rules:
+  - id: storage-boundary
+    description: The order and billing services use only the public storage API.
+    scope:
+      layers: [storage]
+      components: [orders, storage]
+      packages: [example.com/m/st...ore]
+      test_files: false
+    forbid_imports: [example.com/m/storage/...]
+    permit_packages: [example.com/m/storage/...]
+    fix: Use a permitted operation of the public storage API.
+  - id: no-common-package
+    description: No package is in both lists.
+    scope:
+      layers: [storage]
+      components: [orders]
+      test_files: false
+    forbid_symbols: [os.Exit]
+    fix: Return an error.
+  - id: all-excluded
+    description: No package remains.
+    scope:
+      components: [orders]
+      test_files: false
+    forbid_symbols: [os.Exit]
+    except_packages: [example.com/m/service/...]
+    fix: Return an error.
+-- unsupported.yaml --
+version: 2
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A system.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: app
+    name: App
+    technology: Go
+    description: The application.
+layers:
+  - id: service
+    directory: service
+    description: The services.
+    uses: [storage]
+    external: []
+  - id: storage
+    directory: storage
+    description: The storage.
+    uses: []
+    external: []
+components:
+  - id: orders
+    containers: [app]
+    description: The orders.
+    packages: [example.com/m/service/orders]
+    depends_on: [storage]
+  - id: billing
+    containers: [app]
+    description: The bills.
+    packages: [example.com/m/service/billing]
+    depends_on: [storage]
+  - id: admin
+    containers: [app]
+    description: The administration.
+    packages: [example.com/m/service/admin]
+    depends_on: [storage]
+  - id: storage
+    containers: [app]
+    description: The storage.
+    packages: [example.com/m/storage/...]
+test_modules: []
+rules:
+  - id: nested
+    description: The format has no nested expression.
+    scope:
+      any:
+        - layers: [service]
+      test_files: false
+    forbid_symbols: [os.Exit]
+    fix: Return an error.
+-- architecture/designs/0001-start.md --
+---
+design: 1
+issue: 1
+title: Start
+---
+-- storage/api/a.go --
+package api
+
+import "example.com/m/storage/disk"
+
+// Client reads and removes values.
+type Client struct{ d disk.Disk }
+
+// Get reads a value.
+func (*Client) Get() {}
+
+// Purge removes all values.
+func (*Client) Purge() {}
+
+// Cache holds values in memory.
+type Cache struct{}
+
+// Purge removes all values from the memory.
+func (Cache) Purge() {}
+-- storage/disk/d.go --
+package disk
+
+// Disk holds values.
+type Disk struct{}
+-- service/orders/o.go --
+package orders
+
+import "example.com/m/storage/api"
+
+// Clean returns the operations that remove values.
+func Clean(c *api.Client, m api.Cache) []func() {
+	m.Purge()
+	c.Get()
+	return []func(){c.Purge, m.Purge}
+}
+-- service/orders/o_test.go --
+package orders
+
+import (
+	"os"
+	"testing"
+
+	_ "example.com/m/storage/disk"
+)
+
+func TestClean(t *testing.T) { os.Exit(1) }
+-- service/billing/b.go --
+package billing
+
+import _ "example.com/m/storage/disk"
+-- service/admin/a.go --
+package admin
+
+import (
+	"example.com/m/storage/api"
+	_ "example.com/m/storage/disk"
+)
+
+// Clean removes all values.
+func Clean(c *api.Client) { c.Purge() }
+-- testdata/broken.txt --
+package orders
+
+var _ = missing
+-- testdata/orders.txt --
+package orders
+
+import "example.com/m/storage/api"
+
+// Clean removes the values in memory.
+func Clean(m api.Cache) { m.Purge() }
+-- testdata/billing.txt --
+package billing
+
+import _ "example.com/m/storage/api"
+-- want.txt --
+service/billing/b.go:3: service-disk: import of "example.com/m/storage/disk" breaks the rule: No service other than the administration uses the disk.
+	fix: Use the public storage API.
+service/billing/b.go:3: storage-boundary: import of "example.com/m/storage/disk" breaks the rule: The order and billing services use only the public storage API.
+	fix: Use a permitted operation of the public storage API.
+service/billing/b.go:3: storage-boundary: path example.com/m/service/billing -> example.com/m/storage/disk at service/billing/b.go:3:10 breaks the rule: The order and billing services use only the public storage API.
+	fix: Use a permitted operation of the public storage API.
+service/orders/o.go:9: storage-boundary: use of example.com/m/storage/api.Client.Purge at service/orders/o.go:9:20 breaks the rule: The order and billing services use only the public storage API.
+	fix: Use a permitted operation of the public storage API.
+service/orders/o_test.go:10: no-exit: use of os.Exit breaks the rule: A service does not stop the process.
+	fix: Return an error.
+starchart: 5 findings
+-- want-invalid.txt --
+invalid.yaml: model: rule "all-excluded" never applies to scope entry "orders", because its exceptions or its test_files value exclude each package
+	fix: Correct the model in a design step, and record the reason in a design record.
+invalid.yaml: model: rule "storage-boundary" permits all of its prohibited pattern "example.com/m/storage/..."
+	fix: Correct the model in a design step, and record the reason in a design record.
+invalid.yaml: model: scope entry "orders" of rule "no-common-package" has no package in common with the other selectors
+	fix: Correct the model in a design step, and record the reason in a design record.
+invalid.yaml: model: scope entry "storage" of rule "no-common-package" has no package in common with the other selectors
+	fix: Correct the model in a design step, and record the reason in a design record.
+invalid.yaml: model: scope.packages pattern "example.com/m/st...ore" of rule "storage-boundary" is not an import path in module "example.com/m"
+	fix: Correct the model in a design step, and record the reason in a design record.
+starchart: 5 findings

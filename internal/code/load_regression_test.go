@@ -3,13 +3,157 @@ package code
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
+	"github.com/google/go-cmp/cmp/cmpopts"
 
-	"github.com/OpenRAE/go-archcheck/internal/finding"
-	"github.com/OpenRAE/go-archcheck/internal/model"
+	"github.com/autarchy-ai/starchart/internal/finding"
+	"github.com/autarchy-ai/starchart/internal/model"
 )
+
+// TestRegressionLoadKeepsFindingsWithExcludedCgo checks that an excluded cgo
+// file does not prevent checks of the other files, even in a separate package.
+func TestRegressionLoadKeepsFindingsWithExcludedCgo(t *testing.T) {
+	if testing.Short() {
+		t.Skip("loads packages with the go command")
+	}
+	t.Setenv("GOOS", "linux")
+	t.Setenv("GOARCH", "amd64")
+	t.Setenv("CGO_ENABLED", "0")
+	for _, name := range []string{"internal/core/host/c_windows.go", "internal/core/cgo/c_windows.go"} {
+		t.Run(name, func(t *testing.T) {
+			checkExcludedCgoFindings(t, name)
+		})
+	}
+}
+
+func checkExcludedCgoFindings(t *testing.T, name string) {
+	t.Helper()
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"go.mod":                             "module example.com/shop\n\ngo 1.27.0\n",
+		"internal/core/host/host.go":         "package host\n\nimport \"os\"\n\nvar _ = os.Getenv(\"A\")\n",
+		"internal/core/host/host_windows.go": "package host\n\nimport \"os\"\n\nvar _ = os.Getenv(\"B\")\n",
+		name:                                 "package " + filepath.Base(filepath.Dir(name)) + "\n\nimport \"C\"\n",
+	})
+	g, err := Load(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if diff := cmp.Diff([]string{name}, g.Unread); diff != "" {
+		t.Errorf("Unread mismatch (-want +got):\n%s", diff)
+	}
+	m := &model.Model{
+		Version: 1,
+		Module:  "example.com/shop",
+		Layers:  []model.Layer{{ID: "core", Directory: "internal/core"}},
+		Rules: []model.Rule{{
+			ID: "no-env", Description: "No environment.", Fix: "Pass values.",
+			Scope: model.Scope{Layers: []string{"core"}}, ForbidSymbols: []string{"os.Getenv"},
+		}},
+	}
+	want := map[string][]string{
+		finding.UnreadPath: {name},
+		"no-env":           {"internal/core/host/host.go:5", "internal/core/host/host_windows.go:5"},
+	}
+	findings := Check(m, "model.yaml", g)
+	got := make(map[string][]string)
+	for _, f := range findings {
+		got[f.Rule] = append(got[f.Rule], f.Location)
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("findings mismatch (-want +got):\n%s", diff)
+	}
+	// Exercise an explicit port load as well: file selection can skip
+	// the empty package before Load reaches this step.
+	b := graphBuilder{root: dir, byPath: make(map[string]*Package), read: make(map[string]bool)}
+	if err := b.add(t.Context(), port{goos: "windows", goarch: "amd64"}.env(), dirPatterns([]string{"internal/core/host/host.go", name})); err != nil {
+		t.Fatalf("add() error = %v", err)
+	}
+	portFindings := Check(m, "model.yaml", b.graph(m.Module, unread(os.DirFS(dir), ".", b.read)))
+	if diff := cmp.Diff(findings, portFindings); diff != "" {
+		t.Errorf("port findings mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestLoadWithExcludedCgoKeepsErrors(t *testing.T) {
+	if testing.Short() {
+		t.Skip("loads packages with the go command")
+	}
+	t.Setenv("GOOS", "linux")
+	t.Setenv("GOARCH", "amd64")
+	t.Setenv("CGO_ENABLED", "0")
+	for _, target := range []string{"host", "windows"} {
+		checkExcludedCgoErrors(t, target)
+	}
+}
+
+func checkExcludedCgoErrors(t *testing.T, target string) {
+	t.Helper()
+	for _, tc := range []struct {
+		name, source, message string
+	}{
+		{"syntax", "package broken\n\nfunc f() {\n", "expected"},
+		{"type", "package broken\n\nvar x int = \"text\"\n", "cannot use"},
+		{"import", "package broken\n\nimport _ \"example.com/broken/missing\"\n", "example.com/broken/missing"},
+	} {
+		t.Run(target+"/"+tc.name, func(t *testing.T) {
+			name := "broken/broken.go"
+			if target == "windows" {
+				name = "broken/broken_windows.go"
+			}
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{
+				"go.mod":           "module example.com/broken\n\ngo 1.27.0\n",
+				"host/host.go":     "package host\n",
+				"cgo/c_windows.go": "package cgo\n\nimport \"C\"\n",
+				name:               tc.source,
+			})
+			_, err := Load(t.Context(), dir)
+			if err == nil || !strings.Contains(err.Error(), filepath.Base(name)) || !strings.Contains(err.Error(), tc.message) {
+				t.Fatalf("Load() error = %v, want %s error for %s", err, tc.name, name)
+			}
+			if target == "windows" && !strings.Contains(err.Error(), "for windows/amd64") {
+				t.Errorf("Load() error = %v, want windows/amd64 context", err)
+			}
+		})
+	}
+}
+
+func TestLoadImportedExcludedCgo(t *testing.T) {
+	if testing.Short() {
+		t.Skip("loads packages with the go command")
+	}
+	t.Setenv("GOOS", "linux")
+	t.Setenv("GOARCH", "amd64")
+	t.Setenv("CGO_ENABLED", "0")
+	for _, target := range []string{"host", "windows"} {
+		t.Run(target, func(t *testing.T) {
+			name := "consumer/consumer.go"
+			if target == "windows" {
+				name = "consumer/consumer_windows.go"
+			}
+			dir := t.TempDir()
+			writeFiles(t, dir, map[string]string{
+				"go.mod":           "module example.com/shop\n\ngo 1.27.0\n",
+				"host/host.go":     "package host\n",
+				"cgo/c_windows.go": "package cgo\n\nimport \"C\"\n",
+				name:               "package consumer\n\nimport _ \"example.com/shop/cgo\"\n",
+			})
+			// An excluded dependency makes the consumer invalid. Its import
+			// error must remain visible, even for a blank import.
+			_, err := Load(t.Context(), dir)
+			if err == nil || !strings.Contains(err.Error(), "build constraints exclude all Go files") {
+				t.Fatalf("Load() error = %v, want an error for the excluded dependency", err)
+			}
+			if target == "windows" && !strings.Contains(err.Error(), "for windows/amd64") {
+				t.Errorf("Load() error = %v, want windows/amd64 context", err)
+			}
+		})
+	}
+}
 
 // TestRegressionLoadReadsFilesOfOtherPorts checks that Load reads the Go files
 // that build constraints exclude for the host, on every host.
@@ -30,7 +174,7 @@ func TestRegressionLoadReadsFilesOfOtherPorts(t *testing.T) {
 		"plan9/plan9_plan9.go": "package plan9\n",
 	}
 	writeFiles(t, dir, files)
-	g, err := Load(dir)
+	g, err := Load(t.Context(), dir)
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -50,6 +194,61 @@ func TestRegressionLoadReadsFilesOfOtherPorts(t *testing.T) {
 	}
 	if diff := cmp.Diff([]string{"p/ignored.go"}, g.Unread); diff != "" {
 		t.Errorf("Unread mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestRegressionLoadKeepsSymbolsOfSharedFiles checks that Load keeps each
+// symbol use of a file that several ports share. The name panic of the shared
+// file is a package function on Linux and the builtin function on Windows.
+func TestRegressionLoadKeepsSymbolsOfSharedFiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("loads packages with the go command")
+	}
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"go.mod":                        "module example.com/shop\n\ngo 1.27.0\n",
+		"internal/core/shared.go":       "package core\n\nimport \"os\"\n\nfunc stop() {\n\tpanic(os.Getenv(\"A\"))\n}\n",
+		"internal/core/stop_linux.go":   "package core\n\nfunc panic(string) {}\n",
+		"internal/core/stop_windows.go": "package core\n",
+	})
+	m := &model.Model{
+		Version: 1,
+		Module:  "example.com/shop",
+		Layers:  []model.Layer{{ID: "core", Directory: "internal/core"}},
+		Rules: []model.Rule{{
+			ID: "no-panic", Description: "No panic.", Fix: "Return an error.",
+			Scope: model.Scope{Layers: []string{"core"}}, ForbidSymbols: []string{"panic"},
+		}},
+	}
+	t.Setenv("GOARCH", "amd64")
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			t.Setenv("GOOS", goos)
+			g, err := Load(t.Context(), dir)
+			if err != nil {
+				t.Fatalf("Load() error = %v", err)
+			}
+			want := []Package{{Path: "example.com/shop/internal/core", Files: []File{
+				{
+					Name:    "internal/core/shared.go",
+					Imports: []Import{{Path: "os", Line: 3}},
+					Symbols: []Symbol{{Name: "os.Getenv", Line: 6}, {Name: "panic", Line: 6}},
+				},
+				{Name: "internal/core/stop_linux.go"},
+				{Name: "internal/core/stop_windows.go"},
+			}}}
+			byName := cmpopts.SortSlices(func(x, y Symbol) bool { return x.Name < y.Name })
+			if diff := cmp.Diff(want, g.Packages, byName); diff != "" {
+				t.Errorf("packages mismatch (-want +got):\n%s", diff)
+			}
+			var got []string
+			for _, f := range Check(m, "model.yaml", g) {
+				got = append(got, f.Rule+" "+f.Location)
+			}
+			if diff := cmp.Diff([]string{"no-panic internal/core/shared.go:6"}, got); diff != "" {
+				t.Errorf("findings mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
@@ -74,7 +273,7 @@ func TestRegressionLoadUsesEffectiveBuildTagsForOtherPorts(t *testing.T) {
 		"internal/core/pay/nofeature.go": "//go:build windows && !feature\n\npackage pay" + getenv,
 		"internal/core/pay/v4.go":        "//go:build windows && amd64.v4\n\npackage pay" + getenv,
 	})
-	g, err := Load(dir)
+	g, err := Load(t.Context(), dir)
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -116,7 +315,7 @@ func TestRegressionLoadQualifiesUnsafeBuiltins(t *testing.T) {
 		"p/q.go":   "package p\n\nimport u \"unsafe\"\n\nvar _ = u.Alignof(1)\n",
 		"p/len.go": "package p\n\nvar _ = len(\"a\")\n",
 	})
-	g, err := Load(dir)
+	g, err := Load(t.Context(), dir)
 	if err != nil {
 		t.Fatalf("Load() error = %v", err)
 	}
@@ -133,6 +332,54 @@ func TestRegressionLoadQualifiesUnsafeBuiltins(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("symbols mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestRegressionLoadUsesPhysicalPositions checks that import and symbol
+// findings name physical source lines, also with a line directive.
+func TestRegressionLoadUsesPhysicalPositions(t *testing.T) {
+	if testing.Short() {
+		t.Skip("loads packages with the go command")
+	}
+	dir := t.TempDir()
+	writeFiles(t, dir, map[string]string{
+		"go.mod":                     "module example.com/shop\n\ngo 1.27.0\n",
+		"internal/core/directive.go": "package core\n//line generated.go:400\nimport \"os\"\nvar _ = os.Getenv(\"A\")\n",
+		"internal/core/plain.go":     "package core\n\nimport \"os\"\nvar _ = os.Getenv(\"A\")\n",
+	})
+	g, err := Load(t.Context(), dir)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	want := Graph{
+		Module: "example.com/shop",
+		Packages: []Package{{Path: "example.com/shop/internal/core", Files: []File{
+			{Name: "internal/core/directive.go", Imports: []Import{{Path: "os", Line: 3}}, Symbols: []Symbol{{Name: "os.Getenv", Line: 4}}},
+			{Name: "internal/core/plain.go", Imports: []Import{{Path: "os", Line: 3}}, Symbols: []Symbol{{Name: "os.Getenv", Line: 4}}},
+		}}},
+	}
+	if diff := cmp.Diff(want, g); diff != "" {
+		t.Errorf("graph mismatch (-want +got):\n%s", diff)
+	}
+	m := &model.Model{
+		Version: 1,
+		Module:  "example.com/shop",
+		Layers:  []model.Layer{{ID: "core", Directory: "internal/core"}},
+		Rules: []model.Rule{
+			{ID: "no-os", Description: "No OS imports.", Fix: "Pass values.", Scope: model.Scope{Layers: []string{"core"}}, ForbidImports: []string{"os"}},
+			{ID: "no-env", Description: "No environment.", Fix: "Pass values.", Scope: model.Scope{Layers: []string{"core"}}, ForbidSymbols: []string{"os.Getenv"}},
+		},
+	}
+	got := make(map[string][]string)
+	for _, f := range Check(m, "model.yaml", g) {
+		got[f.Rule] = append(got[f.Rule], f.Location)
+	}
+	wantLocations := map[string][]string{
+		"no-os":  {"internal/core/directive.go:3", "internal/core/plain.go:3"},
+		"no-env": {"internal/core/directive.go:4", "internal/core/plain.go:4"},
+	}
+	if diff := cmp.Diff(wantLocations, got); diff != "" {
+		t.Errorf("finding locations mismatch (-want +got):\n%s", diff)
 	}
 }
 

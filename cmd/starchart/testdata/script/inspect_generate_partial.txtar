@@ -1,0 +1,229 @@
+# Decisions extend a partial model and keep its content.
+env GOWORK=off
+env CGO_ENABLED=0
+env GOOS=linux
+env GOARCH=amd64
+env GOFLAGS=
+env GH_TOKEN=
+env GITHUB_TOKEN=
+
+# 1. The result has each existing entry, and it withholds the permissions of an existing layer.
+exitcode 0 starchart inspect -generate add.yaml -model architecture/model.yaml
+cp stdout next.yaml
+cmp stdout want-withheld.yaml
+stderr '^proposal "components.depends_on" "store" "price"\n  import "example.com/shop/internal/price" at "internal/store/store.go":6$'
+stderr '^proposal "layers.uses" "storage" "price"\n  import "example.com/shop/internal/price" at "internal/store/store.go":6$'
+exitcode 1 starchart -model next.yaml
+stderr '^internal/store/store.go:6: component-dependency: '
+stderr '^internal/store/store.go:6: layer-use: '
+stderr '^starchart: 2 findings$'
+
+# 2. The approval of the two entries makes the check pass.
+exitcode 0 starchart inspect -generate approve.yaml -model next.yaml
+! stderr '^(proposal|unresolved) '
+cp stdout last.yaml
+grep 'uses: \[log-format, price\]' last.yaml
+grep 'depends_on: \[format, price\]' last.yaml
+exitcode 0 starchart -model last.yaml
+
+# 3. A conflict gives findings and no model.
+exitcode 1 starchart inspect -generate conflict-id.yaml -model architecture/model.yaml
+! stdout .
+stderr '^generated model: model: identifier "store" is used more than once$'
+exitcode 1 starchart inspect -generate conflict-packages.yaml -model architecture/model.yaml
+! stdout .
+stderr 'overlap$'
+exitcode 1 starchart inspect -generate conflict-relationship.yaml -model architecture/model.yaml
+! stdout .
+stderr '^conflict-relationship.yaml: model: the relationship from "buyer" to "shop" is declared more than once$'
+exitcode 1 starchart inspect -generate conflict-system.yaml -model architecture/model.yaml
+! stdout .
+stderr '^conflict-system.yaml: model: the model already has a system$'
+exitcode 1 starchart inspect -generate unknown-field.yaml -model architecture/model.yaml
+! stdout .
+stderr '^unknown-field.yaml: model: the value at "/layers/0" breaks the schema: '
+
+# 4. No command changed the model.
+cmp architecture/model.yaml model-copy.yaml
+
+-- go.mod --
+module example.com/shop
+
+go 1.27.0
+-- internal/format/format.go --
+package format
+-- internal/price/price.go --
+package price
+-- internal/store/store.go --
+package store
+
+import (
+	_ "example.com/shop/internal/format"
+
+	_ "example.com/shop/internal/price"
+)
+-- architecture/model.yaml --
+# The architecture of the shop.
+version: 2
+module: example.com/shop
+system: {id: shop, name: Shop, description: "Sells: items."}
+people:
+  - {id: buyer, name: Buyer, description: Buys items.}
+external_systems: []
+relationships:
+  - {from: buyer, to: shop, description: Orders items., technology: HTTPS}
+containers:
+  - {id: program, name: Program, technology: Go, description: The shop.}
+layers:
+  # Keeps the items.
+  - id: storage
+    directory: internal/store
+    description: Keeps the items.
+    uses: [log-format] # Approved.
+    external: []
+  - id: log-format
+    directory: internal/format
+    description: Formats the log.
+    uses: []
+    external: []
+components:
+  - id: store
+    containers: [program]
+    description: Keeps the items.
+    packages: [example.com/shop/internal/store]
+    depends_on: [format]
+  - id: format
+    containers: [program]
+    description: Formats the log.
+    packages: [example.com/shop/internal/format]
+test_modules: [example.com/assert]
+rules:
+  - id: no-env
+    description: No environment.
+    scope: {components: [store], test_files: false}
+    forbid_symbols: [os.Getenv]
+    fix: Pass the value.
+    except_packages: [example.com/shop/internal/store/config]
+-- model-copy.yaml --
+# The architecture of the shop.
+version: 2
+module: example.com/shop
+system: {id: shop, name: Shop, description: "Sells: items."}
+people:
+  - {id: buyer, name: Buyer, description: Buys items.}
+external_systems: []
+relationships:
+  - {from: buyer, to: shop, description: Orders items., technology: HTTPS}
+containers:
+  - {id: program, name: Program, technology: Go, description: The shop.}
+layers:
+  # Keeps the items.
+  - id: storage
+    directory: internal/store
+    description: Keeps the items.
+    uses: [log-format] # Approved.
+    external: []
+  - id: log-format
+    directory: internal/format
+    description: Formats the log.
+    uses: []
+    external: []
+components:
+  - id: store
+    containers: [program]
+    description: Keeps the items.
+    packages: [example.com/shop/internal/store]
+    depends_on: [format]
+  - id: format
+    containers: [program]
+    description: Formats the log.
+    packages: [example.com/shop/internal/format]
+test_modules: [example.com/assert]
+rules:
+  - id: no-env
+    description: No environment.
+    scope: {components: [store], test_files: false}
+    forbid_symbols: [os.Getenv]
+    fix: Pass the value.
+    except_packages: [example.com/shop/internal/store/config]
+-- want-withheld.yaml --
+# The architecture of the shop.
+version: 2
+module: example.com/shop
+system: {id: shop, name: Shop, description: "Sells: items."}
+people:
+  - {id: buyer, name: Buyer, description: Buys items.}
+external_systems: []
+relationships:
+  - {from: buyer, to: shop, description: Orders items., technology: HTTPS}
+containers:
+  - {id: program, name: Program, technology: Go, description: The shop.}
+layers:
+  # Keeps the items.
+  - id: storage
+    directory: internal/store
+    description: Keeps the items.
+    uses: [log-format] # Approved.
+    external: []
+  - id: log-format
+    directory: internal/format
+    description: Formats the log.
+    uses: []
+    external: []
+  - id: price
+    directory: internal/price
+    description: Gives the price.
+    uses: []
+    external: []
+components:
+  - id: store
+    containers: [program]
+    description: Keeps the items.
+    packages: [example.com/shop/internal/store]
+    depends_on: [format]
+  - id: format
+    containers: [program]
+    description: Formats the log.
+    packages: [example.com/shop/internal/format]
+  - id: price
+    containers: [program]
+    description: Gives the price.
+    packages: [example.com/shop/internal/price]
+test_modules: [example.com/assert]
+rules:
+  - id: no-env
+    description: No environment.
+    scope: {components: [store], test_files: false}
+    forbid_symbols: [os.Getenv]
+    fix: Pass the value.
+    except_packages: [example.com/shop/internal/store/config]
+-- add.yaml --
+version: 1
+layers:
+  - {id: price, directory: internal/price, description: Gives the price.}
+components:
+  - {id: price, containers: [program], description: Gives the price., candidate: internal/price}
+-- approve.yaml --
+version: 1
+permissions:
+  - {field: layers.uses, id: storage, value: price}
+  - {field: components.depends_on, id: store, value: price}
+-- conflict-id.yaml --
+version: 1
+people:
+  - {id: store, name: Store, description: A person.}
+-- conflict-packages.yaml --
+version: 1
+components:
+  - {id: other, containers: [program], description: Other., group: example.com/shop/internal/store}
+-- conflict-relationship.yaml --
+version: 1
+relationships:
+  - {from: buyer, to: shop, description: Returns items.}
+-- conflict-system.yaml --
+version: 1
+system: {id: other, name: Other, description: Other.}
+-- unknown-field.yaml --
+version: 1
+layers:
+  - {id: price, directory: internal/price, description: Gives the price., uses: [storage]}

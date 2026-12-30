@@ -1,12 +1,16 @@
 package model
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 // FuzzParse checks that Parse never panics, and that it returns exactly one
 // of a model, schema findings or an error. A model then passes Validate and
 // Structure without a panic.
 func FuzzParse(f *testing.F) {
-	for _, seed := range []string{validYAML, "", "version: 1\n", "---\n---\n", "version: .inf\n", "[1, 2]\n"} {
+	for _, seed := range []string{validYAML, versionTwoYAML(), selectorYAML(), "version: 2\n", "", "version: 1\n", "---\n---\n", "version: .inf\n", "[1, 2]\n"} {
 		f.Add([]byte(seed))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {
@@ -25,7 +29,76 @@ func FuzzParse(f *testing.F) {
 				t.Fatalf("Parse() returned a model with findings %v", findings)
 			}
 			_ = Validate(m, "model.yaml")
-			_ = m.Structure()
+			_ = m.SameStructure(m)
+		}
+	})
+}
+
+func FuzzParseSystem(f *testing.F) {
+	for _, n := range []int{ModelLimit, ModelLimit + 1} {
+		f.Add([]byte(systemFixture + strings.Repeat(" ", n-len(systemFixture))))
+	}
+	f.Add([]byte(systemFixture))
+	f.Add([]byte("version: &v '1'\nunits: *v\n"))
+	f.Add([]byte("{\"version\":\"1\",\"version\":\"1\"}"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		m, err := ParseSystem(data)
+		if err != nil && m != nil {
+			t.Fatal("invalid policy returned a usable model")
+		}
+	})
+}
+func FuzzParseImportReport(f *testing.F) {
+	for _, n := range []int{ReportLimit, ReportLimit + 1} {
+		f.Add([]byte(reportFixture + strings.Repeat(" ", n-len(reportFixture))))
+	}
+	f.Add([]byte(reportFixture))
+	f.Add([]byte("{\"unit\":\"a\",\"\\u0075nit\":\"b\"}"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		r, err := ParseImportReport(data)
+		if err != nil && r != nil {
+			t.Fatal("invalid report returned usable evidence")
+		}
+	})
+}
+func FuzzParseBinding(f *testing.F) {
+	for _, n := range []int{BindingLimit, BindingLimit + 1} {
+		f.Add([]byte(bindingFixture + strings.Repeat(" ", n-len(bindingFixture))))
+	}
+	f.Add([]byte(bindingFixture))
+	f.Add([]byte("{}"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		b, err := ParseBinding(data)
+		if err != nil && b != nil {
+			t.Fatal("invalid binding returned usable evidence")
+		}
+	})
+}
+
+// FuzzParseDecisions checks that ParseDecisions returns exactly one result, and
+// that a new model keeps the text of each accepted decision.
+func FuzzParseDecisions(f *testing.F) {
+	for _, seed := range []string{decisionsYAML, "version: 1\n", "", "version: 2\n", "---\n---\n", "version: &v 1\npeople: *v\n", "version: 1\nsystem: {id: a, name: \"\\ta\\nb\", description: '# a'}\n"} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		d, findings, err := ParseDecisions(data, "decisions.yaml")
+		if results := map[bool]int{true: 1}; results[err != nil]+results[d != nil]+results[len(findings) > 0] != 1 {
+			t.Fatalf("ParseDecisions() = %v, %v, %v, want one result", d, findings, err)
+		}
+		if d == nil || d.System == nil {
+			return
+		}
+		document, err := NewDocument("example.com/m", *d.System)
+		if err == nil {
+			document, err = Extend(document, d)
+		}
+		if err != nil {
+			t.Fatalf("write accepted decisions: %v", err)
+		}
+		var m Model
+		if err := DecodeYAML(document, &m); err != nil || m.System != *d.System || !slices.Equal(m.People, d.People) || !slices.Equal(m.Relationships, d.Relationships) {
+			t.Fatalf("model = %+v, %v, want the decisions %+v", m, err, d)
 		}
 	})
 }

@@ -1,0 +1,7 @@
+baseline
+replace architecture/model.yaml 'version: 1' 'version: 3'
+
+# A model that breaks the schema fails at the JSON pointer of the value.
+exitcode 1 starchart
+stderr '^architecture/model.yaml: model: the value at "/version" breaks the schema: value must be the integer 1 or 2$'
+stderr '^starchart: 1 finding$'

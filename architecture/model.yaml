@@ -1,16 +1,16 @@
-# The architecture model of go-archcheck, which the checker also checks.
-version: 1
-module: github.com/OpenRAE/go-archcheck
+# The architecture model of Starchart, which the checker also checks.
+version: 2
+module: github.com/autarchy-ai/starchart
 
 system:
-  id: archcheck
-  name: go-archcheck
-  description: Checks a Go module against its architecture model and its design records.
+  id: starchart
+  name: Starchart
+  description: Checks Go module architecture, design records and system interface permissions. Shows the declared architecture, package owners, ownership candidates and imports for one Go build. Generates a model from explicit decisions. Traces package and declaration changes between two revisions. Supplies import reports for Python packages.
 
 people:
   - id: developer
     name: Developer
-    description: Runs the checker on a Go module, on a workstation or in CI.
+    description: Runs the checker on a Go module and the producer on a Python package, on a workstation or in CI.
 
 external_systems:
   - id: go-command
@@ -33,38 +33,50 @@ relationships:
     to: github
     description: Reserves design numbers with
     technology: HTTPS
+  - from: developer
+    to: python-producer
+    description: Runs
+    technology: Command line
+  - from: checker
+    to: python-producer
+    description: Reads import reports from
+    technology: JSON file
 
 containers:
   - id: checker
-    name: archcheck
+    name: starchart
     technology: Go
-    description: The archcheck command.
+    description: The starchart command for checks, package inspection, reservations and local architecture reports.
+  - id: python-producer
+    name: starchart_python.py
+    technology: Python
+    description: Writes one import report for a Python package with the Grimp library.
 
 layers:
   - id: command
-    directory: cmd/archcheck
-    description: The archcheck main package, which reads the flags, prints the findings and reserves design numbers.
+    directory: cmd/starchart
+    description: Reads flags and files, runs module and system checks, prints results and inspection reports, reserves design numbers and renders local architecture reports.
     uses: [code, record, model, finding]
     external: []
   - id: code
     directory: internal/code
-    description: Loads the packages of a module and checks them against a model.
+    description: Loads Go packages for model checks, for path and method rules in the active build, for exported APIs in declared builds, and for inspection of one build. Groups packages by directory, owner and imports. Traces changed packages to owners, importers and tests, and changed declarations to their uses. Tries an import removal or a second model on one build. Proposes the permissions of a generated model. Maps one build and caller bindings to an import report. Compares local import reports with system permissions.
     uses: [model, finding]
     external:
       - path: golang.org/x/tools/go/packages
         reason: The standard loader of Go packages with their types and test variants.
+      - path: golang.org/x/tools/go/types/typeutil
+        reason: StaticCallee identifies direct calls to Go functions and concrete methods.
       - path: golang.org/x/mod/modfile
         reason: Reads the module path from the go.mod file.
   - id: record
     directory: internal/record
     description: Checks the design records, their reservations and the record rule for structural changes.
     uses: [model, finding]
-    external:
-      - path: go.yaml.in/yaml/v3
-        reason: Encodes model structures for the comparison of two models.
+    external: []
   - id: model
     directory: internal/model
-    description: Reads an architecture model and checks the rules that its schema cannot express.
+    description: Reads models of each version and import reports and checks their semantic rules. Adds decisions to a model document. Compares the structures of two models.
     uses: [schema, finding]
     external:
       - path: go.yaml.in/yaml/v3
@@ -73,7 +85,7 @@ layers:
         reason: Validates module and import paths.
   - id: schema
     directory: schema
-    description: The JSON schema of the model format and the validation of a model against it.
+    description: Validates module models of versions 1 and 2, system models and import reports against their JSON schemas.
     uses: []
     external:
       - path: github.com/santhosh-tekuri/jsonschema/v6
@@ -91,37 +103,36 @@ layers:
 components:
   - id: command
     containers: [checker]
-    description: Reads the flags, runs the checks, prints the findings and reserves design numbers.
-    packages: [github.com/OpenRAE/go-archcheck/cmd/archcheck]
+    description: Reads flags and files. Runs checks and prints findings. Shows package and component reports. Writes a generated model to standard output. Reserves design numbers. Shows the model with optional build evidence in HTML or JSON.
+    packages: [github.com/autarchy-ai/starchart/cmd/starchart]
     depends_on: [code, record, model, finding]
   - id: code
     containers: [checker]
-    description: Loads the packages of a module and checks them against a model.
-    packages: [github.com/OpenRAE/go-archcheck/internal/code]
+    description: Loads Go packages for model checks. Applies path and method rules to the active build. Compares exported APIs with declared interfaces for each declared build. Gives inventory, declaration, type, implementation, direct call, shortest import path and import rule evidence for one build. Groups packages into ownership candidates by directory and by imports, and compares the two results. Measures component dependencies, cycles and connected package groups from production imports and compares them with a base report. Compares one build before and after a trial import removal or ownership change. Makes a model from selected candidates and approved permissions. Captures revision snapshots and traces changed packages to owners, importers and tests, and changed declarations to their uses. Maps one build and caller bindings to an import report. Compares local import reports with system permissions.
+    packages: [github.com/autarchy-ai/starchart/internal/code]
     depends_on: [model, finding]
     modules: [golang.org/x/tools, golang.org/x/mod]
   - id: record
     containers: [checker]
     description: Checks the design records and the record rule for structural changes.
-    packages: [github.com/OpenRAE/go-archcheck/internal/record]
+    packages: [github.com/autarchy-ai/starchart/internal/record]
     depends_on: [model, finding]
-    modules: [go.yaml.in/yaml/v3]
   - id: model
     containers: [checker]
-    description: Reads a model and checks its semantic rules.
-    packages: [github.com/OpenRAE/go-archcheck/internal/model]
+    description: Reads models of each version and import reports and checks their semantic rules. Adds decisions to a model document. Compares the structures of two models.
+    packages: [github.com/autarchy-ai/starchart/internal/model]
     depends_on: [schema, finding]
     modules: [go.yaml.in/yaml/v3, golang.org/x/mod]
   - id: schema
     containers: [checker]
-    description: Validates a model against the JSON schema of the format.
-    packages: [github.com/OpenRAE/go-archcheck/schema]
+    description: Validates module models of versions 1 and 2, system models and import reports against their JSON schemas.
+    packages: [github.com/autarchy-ai/starchart/schema]
     depends_on: []
     modules: [github.com/santhosh-tekuri/jsonschema/v6, golang.org/x/text]
   - id: finding
     containers: [checker]
     description: The finding type that every check returns.
-    packages: [github.com/OpenRAE/go-archcheck/internal/finding]
+    packages: [github.com/autarchy-ai/starchart/internal/finding]
     depends_on: []
 
 test_modules:
@@ -136,7 +147,7 @@ rules:
       Root contexts, process exit and process arguments belong to the main
       package only.
     scope:
-      layers: [code, record, model, finding]
+      layers: [code, record, model, schema, finding]
       test_files: false
     forbid_symbols: [context.Background, context.TODO, os.Exit, os.Args]
     fix: Take the context or the arguments as a parameter from the main package.
@@ -146,8 +157,56 @@ rules:
       The checker starts no processes itself. The packages loader runs the go
       command.
     scope:
-      layers: [command, code, record, model, finding]
+      layers: [command, code, record, model, schema, finding]
       test_files: true
     forbid_imports: [os/exec]
     forbid_symbols: [os.StartProcess]
     fix: Use a library, or let golang.org/x/tools/go/packages run the go command.
+
+  - id: no-file-changes
+    description: >-
+      Starchart creates, changes and deletes no files. It writes only to the
+      standard streams.
+    scope:
+      layers: [command, code, record, model, schema, finding]
+      test_files: false
+    forbid_imports: [io/ioutil, syscall]
+    forbid_symbols:
+      - os.Chmod
+      - os.Chown
+      - os.Chtimes
+      - os.CopyFS
+      - os.Create
+      - os.CreateTemp
+      - os.Lchown
+      - os.Link
+      - os.Mkdir
+      - os.MkdirAll
+      - os.MkdirTemp
+      - os.NewFile
+      - os.OpenFile
+      - os.Remove
+      - os.RemoveAll
+      - os.Rename
+      - os.Symlink
+      - os.Truncate
+      - os.WriteFile
+    forbid_methods:
+      - {package: os, receiver: Root, method: Chmod}
+      - {package: os, receiver: Root, method: Chown}
+      - {package: os, receiver: Root, method: Chtimes}
+      - {package: os, receiver: Root, method: Create}
+      - {package: os, receiver: Root, method: Lchown}
+      - {package: os, receiver: Root, method: Link}
+      - {package: os, receiver: Root, method: Mkdir}
+      - {package: os, receiver: Root, method: MkdirAll}
+      - {package: os, receiver: Root, method: OpenFile}
+      - {package: os, receiver: Root, method: Remove}
+      - {package: os, receiver: Root, method: RemoveAll}
+      - {package: os, receiver: Root, method: Rename}
+      - {package: os, receiver: Root, method: Symlink}
+      - {package: os, receiver: Root, method: WriteFile}
+      - {package: os, receiver: File, method: Chmod}
+      - {package: os, receiver: File, method: Chown}
+      - {package: os, receiver: File, method: Truncate}
+    fix: Write the result to an io.Writer that the caller supplies.

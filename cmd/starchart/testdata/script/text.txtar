@@ -1,0 +1,34 @@
+baseline
+cp env.txt internal/core/core.go
+replace architecture/model.yaml 'version: 1' 'version: 2'
+cp architecture/model.yaml blank.yaml
+replace architecture/model.yaml 'external: []' 'external: [{path: example.com/money, reason: The core calculates prices.}]'
+replace architecture/model.yaml 'fix: Pass the value in.' 'fix: "Pass the value in.\nRead it in the command.\n"'
+replace blank.yaml 'external: []' 'external: [{path: example.com/money, reason: "   "}]'
+replace blank.yaml 'fix: Pass the value in.' 'fix: "   "'
+
+# A rule with visible text gives a readable message.
+exitcode 1 starchart
+! stdout .
+cmp stderr want.txt
+
+# A version 2 model rejects a fix and a reason that are only white space.
+exitcode 1 starchart -model blank.yaml
+! stdout .
+stderr '^blank.yaml: model: the value at "/layers/0/external/0/reason" breaks the schema: '
+stderr '^blank.yaml: model: the value at "/rules/0/fix" breaks the schema: '
+stderr '^starchart: 2 findings$'
+
+-- env.txt --
+package core
+
+import "os"
+
+// Name returns the name of the core.
+func Name() string { return os.Getenv("NAME") }
+-- want.txt --
+architecture/model.yaml: unused-dependency: layer "core" lists "example.com/money" in external, but no package of the layer imports it
+	fix: Remove the entry in a design step, or add the import that it permits.
+internal/core/core.go:6: no-env: use of os.Getenv breaks the rule: The core reads no environment variable.
+	fix: Pass the value in.\nRead it in the command.
+starchart: 2 findings

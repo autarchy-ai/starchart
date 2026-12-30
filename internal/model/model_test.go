@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 
-	"github.com/OpenRAE/go-archcheck/internal/finding"
+	"github.com/autarchy-ai/starchart/internal/finding"
 )
 
 // validYAML is a small model that has no defect.
@@ -121,7 +121,7 @@ func TestParseSchema(t *testing.T) {
 		location string
 	}{
 		{"unknown field", "version: 1\n", "version: 1\nunknown: true\n", `""`},
-		{"version", "version: 1", "version: 2", `"/version"`},
+		{"version", "version: 1", "version: 3", `"/version"`},
 		{"version type", "version: 1", "version: one", `"/version"`},
 		{"module pattern", "module: example.com/shop", "module: Example.com/Shop!", `"/module"`},
 		{"system text", "  name: Shop\n", "  name: \"\"\n", `"/system/name"`},
@@ -163,7 +163,7 @@ func TestParseSchema(t *testing.T) {
 }
 
 func TestParseSchemaFindingFields(t *testing.T) {
-	_, findings, err := Parse([]byte(strings.Replace(validYAML, "version: 1", "version: 2", 1)), "arch/model.yaml")
+	_, findings, err := Parse([]byte(strings.Replace(validYAML, "version: 1", "version: 3", 1)), "arch/model.yaml")
 	if err != nil || len(findings) != 1 {
 		t.Fatalf("Parse() = %v, %v, want one finding", findings, err)
 	}
@@ -183,28 +183,6 @@ func TestDecodeYAML(t *testing.T) {
 		if err := DecodeYAML([]byte(data), &v); err == nil {
 			t.Errorf("DecodeYAML(%q) error = nil, want an error", data)
 		}
-	}
-}
-
-func TestStructureDropsText(t *testing.T) {
-	a := mustParse(t, validYAML)
-	b := mustParse(t, strings.NewReplacer(
-		"Sells things.", "Sells goods.",
-		"Money values.", "Amounts.",
-		"No processes.", "Never start processes.",
-		"Use an adapter job.", "Use a job.",
-		"technology: HTTPS", "technology: TLS",
-		"The cart.", "The basket.",
-	).Replace(validYAML))
-	if diff := cmp.Diff(a.Structure(), b.Structure()); diff != "" {
-		t.Errorf("Structure() differs after text changes (-a +b):\n%s", diff)
-	}
-	if a.Structure().Layers[1].External[0].Reason != "" {
-		t.Errorf("Structure() keeps an external reason")
-	}
-	c := mustParse(t, strings.Replace(validYAML, "uses: [core]\n    isolated", "uses: []\n    isolated", 1))
-	if cmp.Equal(a.Structure(), c.Structure()) {
-		t.Errorf("Structure() hides a change of layer uses")
 	}
 }
 
@@ -274,5 +252,77 @@ func TestLayerOf(t *testing.T) {
 		if ok != tc.ok || l.ID != tc.layer {
 			t.Errorf("LayerOf(%q) = %q, %t, want %q, %t", tc.pkg, l.ID, ok, tc.layer, tc.ok)
 		}
+	}
+	m.Layers = append(m.Layers, Layer{ID: "root", Directory: "."})
+	for _, tc := range []struct {
+		pkg   string
+		layer string
+		ok    bool
+	}{
+		{"example.com/shop", "root", true},
+		{"example.com/shop/internal/core", "core", true},
+		{"example.com/shop/internal/other", "", false},
+	} {
+		l, ok := LayerOf(m, tc.pkg)
+		if ok != tc.ok || l.ID != tc.layer {
+			t.Errorf("LayerOf(%q) with root layer = %q, %t, want %q, %t", tc.pkg, l.ID, ok, tc.layer, tc.ok)
+		}
+	}
+}
+
+func TestModuleAndSystemVersionsRemainSeparate(t *testing.T) {
+	m, findings, err := Parse([]byte(`version: "1"`), "model.yaml")
+	if err != nil || m != nil || len(findings) == 0 {
+		t.Fatalf("module schema accepted system document version: %v %v %v", m, findings, err)
+	}
+}
+
+// versionTwoYAML returns validYAML with each version 2 prohibition.
+func versionTwoYAML() string {
+	return strings.Replace(strings.Replace(validYAML, "version: 1", "version: 2", 1),
+		"    fix: Use an adapter job.\n", `    forbid_reachable: [example.com/shop/internal/adapter/...]
+    forbid_methods:
+      - package: net/http
+        receiver: Client
+        method: Do
+    except_components: [cart]
+    fix: Use an adapter job.
+`, 1)
+}
+
+func TestParseVersionTwo(t *testing.T) {
+	m := mustParse(t, versionTwoYAML())
+	if diff := cmp.Diff([]string{"example.com/shop/internal/adapter/..."}, m.Rules[0].ForbidReachable); diff != "" {
+		t.Errorf("ForbidReachable (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff([]Method{{Package: "net/http", Receiver: "Client", Name: "Do"}}, m.Rules[0].ForbidMethods); diff != "" {
+		t.Errorf("ForbidMethods (-want +got):\n%s", diff)
+	}
+	if got := Validate(m, "model.yaml"); len(got) != 0 {
+		t.Errorf("Validate() = %v, want no findings", got)
+	}
+}
+
+// selectorYAML returns versionTwoYAML with each selector, exception and permission.
+func selectorYAML() string {
+	return strings.Replace(versionTwoYAML(), "    except_components: [cart]\n", `    except_components: [cart]
+    except_packages: [example.com/shop/internal/core/old/...]
+    except_test_components: [cart]
+    permit_packages: [example.com/shop/internal/adapter/api]
+`, 1)
+}
+
+func TestParseRuleSelectors(t *testing.T) {
+	data := strings.Replace(selectorYAML(), "      layers: [core, adapter]\n", "      components: [cart]\n      packages: [example.com/shop/internal/core/...]\n", 1)
+	r := mustParse(t, data).Rules[0]
+	want := Rule{
+		Scope:                Scope{Components: []string{"cart"}, Packages: []string{"example.com/shop/internal/core/..."}, TestFiles: r.Scope.TestFiles},
+		ExceptPackages:       []string{"example.com/shop/internal/core/old/..."},
+		ExceptTestComponents: []string{"cart"},
+		PermitPackages:       []string{"example.com/shop/internal/adapter/api"},
+	}
+	got := Rule{Scope: r.Scope, ExceptPackages: r.ExceptPackages, ExceptTestComponents: r.ExceptTestComponents, PermitPackages: r.PermitPackages}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("selectors (-want +got):\n%s", diff)
 	}
 }

@@ -1,0 +1,124 @@
+baseline
+cp go.mod.txt go.mod
+cp model.yaml architecture/model.yaml
+
+# The check names the owner and the entry of each permission without a use.
+exitcode 1 starchart
+! stdout .
+cmp stderr want.txt
+
+# Version 2 has the same check.
+replace architecture/model.yaml 'version: 1' 'version: 2'
+exitcode 1 starchart
+cmp stderr want.txt
+
+# A check without the code has no evidence of a use.
+exitcode 0 starchart -code=false
+stdout '^starchart: no findings$'
+
+# A test file is a use of an external entry, but not of a component.
+cp core_test.go.txt internal/core/core_test.go
+exitcode 1 starchart
+cmp stderr want_component.txt
+
+# One production file for a different port is a sufficient use.
+cp other.go.txt internal/core/core_plan9.go
+exitcode 0 starchart
+stdout '^starchart: no findings$'
+rm internal/core/core_plan9.go
+
+# An unread file can contain the use, so the check reports only that file.
+cp ignored.go.txt internal/core/ignored.go
+exitcode 1 starchart
+stderr '^internal/core/ignored.go: unread-path: '
+stderr '^starchart: 1 finding$'
+rm internal/core/ignored.go
+
+# The model passes after the removal of the entry. The test file needs no entry.
+replace architecture/model.yaml 'depends_on: [store]' 'depends_on: []'
+exitcode 0 starchart
+stdout '^starchart: no findings$'
+
+-- go.mod.txt --
+module example.com/m
+
+go 1.27
+
+require example.org/money v0.0.0
+
+replace example.org/money => ./money
+-- money/go.mod --
+module example.org/money
+
+go 1.27
+-- money/money.go --
+package money
+-- internal/store/store.go --
+package store
+-- core_test.go.txt --
+package core
+
+import (
+	_ "example.com/m/internal/store"
+	_ "example.org/money"
+)
+-- other.go.txt --
+package core
+
+import _ "example.com/m/internal/store"
+-- ignored.go.txt --
+//go:build ignore
+
+package core
+
+import _ "example.com/m/internal/store"
+-- model.yaml --
+version: 1
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A system.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: app
+    name: App
+    technology: Go
+    description: The application.
+layers:
+  - id: core
+    directory: internal/core
+    description: The core.
+    uses: [store]
+    external: [{path: example.org/money/..., reason: The core calculates prices.}]
+  - id: store
+    directory: internal/store
+    description: The store.
+    uses: []
+    external: []
+components:
+  - id: core
+    containers: [app]
+    description: The core.
+    packages: [example.com/m/internal/core]
+    depends_on: [store]
+    modules: [example.org/money]
+  - id: store
+    containers: [app]
+    description: The store.
+    packages: [example.com/m/internal/store]
+    depends_on: []
+test_modules: []
+rules: []
+-- want.txt --
+architecture/model.yaml: unused-dependency: component "core" lists "store" in depends_on, but no production file of the component imports it
+	fix: Remove the entry in a design step, or add the import that it permits.
+architecture/model.yaml: unused-dependency: layer "core" lists "example.org/money/..." in external, but no package of the layer imports it
+	fix: Remove the entry in a design step, or add the import that it permits.
+starchart: 2 findings
+-- want_component.txt --
+architecture/model.yaml: unused-dependency: component "core" lists "store" in depends_on, but no production file of the component imports it
+	fix: Remove the entry in a design step, or add the import that it permits.
+starchart: 1 finding

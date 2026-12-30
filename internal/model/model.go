@@ -1,9 +1,11 @@
-// Package model reads and validates an architecture model.
+// Package model reads and validates module models, system policies and import reports.
+// System policies keep cross-unit permissions separate from local module checks.
 //
 // A model describes one Go module: its C4 context and containers, the layers
 // that own its directories, the components that own its packages, and the
-// rules that forbid imports and symbols in parts of the code. The format is
-// version 1, which docs/model.md describes.
+// rules that forbid imports, symbols, import paths and methods in parts of the
+// code. It can also declare the builds with declared Go interfaces. The format
+// has versions 1 and 2, which docs/model.md describes.
 package model
 
 import (
@@ -14,8 +16,8 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/OpenRAE/go-archcheck/internal/finding"
-	"github.com/OpenRAE/go-archcheck/schema"
+	"github.com/autarchy-ai/starchart/internal/finding"
+	"github.com/autarchy-ai/starchart/schema"
 )
 
 // Model is the architecture model of a Go module.
@@ -43,8 +45,11 @@ type Model struct {
 	// TestSupport are the packages that only test files and other test
 	// support packages can import.
 	TestSupport []string `yaml:"test_support"`
-	// Rules forbid imports and symbols in parts of the code.
+	// Rules forbid imports, symbols, import paths and methods in parts of the code.
 	Rules []Rule `yaml:"rules"`
+	// APIConfigurations are the builds whose exported APIs have declared
+	// interfaces. Only version 2 has them.
+	APIConfigurations []APIConfiguration `yaml:"api_configurations"`
 }
 
 // An Element is the system, a person or an external system.
@@ -70,7 +75,8 @@ type Container struct {
 	Description string `yaml:"description"`
 }
 
-// A Layer owns one directory of the module and every package below it.
+// A Layer owns one directory of the module and every package below it, except
+// the directory ".", which owns only the package at the module root.
 type Layer struct {
 	ID          string `yaml:"id"`
 	Directory   string `yaml:"directory"`
@@ -106,7 +112,9 @@ type Component struct {
 	Modules []string `yaml:"modules"`
 }
 
-// A Rule forbids imports and symbols in a scope of the code.
+// A Rule forbids imports, symbols, import paths and methods in a scope of the
+// code. Version 1 has only the import and symbol prohibitions, the layers of
+// the scope and the excepted components.
 type Rule struct {
 	ID          string `yaml:"id"`
 	Description string `yaml:"description"`
@@ -116,18 +124,62 @@ type Rule struct {
 	ForbidImports []string `yaml:"forbid_imports"`
 	// ForbidSymbols are "importpath.Name" symbols or builtin function names.
 	ForbidSymbols []string `yaml:"forbid_symbols"`
+	// ForbidReachable are package patterns in the module that no package in
+	// scope can reach through imports of the active build.
+	ForbidReachable []string `yaml:"forbid_reachable"`
+	// ForbidMethods are the methods that no file in scope can use in the
+	// active build.
+	ForbidMethods []Method `yaml:"forbid_methods"`
+	// PermitPackages are the import patterns that ForbidImports and
+	// ForbidReachable of this rule do not include. A forbidden path cannot go
+	// through them.
+	PermitPackages []string `yaml:"permit_packages"`
 	// Fix states how to correct a finding of the rule.
 	Fix string `yaml:"fix"`
 	// ExceptComponents are the components that the rule does not apply to.
 	ExceptComponents []string `yaml:"except_components"`
+	// ExceptPackages are the package patterns that the rule does not apply to.
+	ExceptPackages []string `yaml:"except_packages"`
+	// ExceptTestComponents are the components whose test files and test
+	// support packages the rule does not apply to.
+	ExceptTestComponents []string `yaml:"except_test_components"`
 }
 
-// A Scope selects the code that a rule applies to.
+// A Method identifies one exported method by the named type that declares it.
+type Method struct {
+	// Package is the exact import path of the package that declares the type.
+	Package string `yaml:"package"`
+	// Receiver is the name of the type, without a pointer or type arguments.
+	Receiver string `yaml:"receiver"`
+	// Name is the name of the method.
+	Name string `yaml:"method"`
+}
+
+// String returns the method as "importpath.Receiver.Name".
+func (m Method) String() string { return m.Package + "." + m.Receiver + "." + m.Name }
+
+// A Scope selects the code that a rule applies to. A package must match one
+// entry of each list that is not empty.
 type Scope struct {
 	// Layers are the layers whose packages the rule applies to.
 	Layers []string `yaml:"layers"`
+	// Components are the components whose packages the rule applies to.
+	Components []string `yaml:"components"`
+	// Packages are the package patterns that the rule applies to.
+	Packages []string `yaml:"packages"`
 	// TestFiles makes the rule apply to test files and test support packages.
 	TestFiles bool `yaml:"test_files"`
+}
+
+// An APIConfiguration is one Go build. A file declares the interface of each
+// package in that build.
+type APIConfiguration struct {
+	// ID is also the name of the interface file, without its extension.
+	ID     string `yaml:"id"`
+	GOOS   string `yaml:"goos"`
+	GOARCH string `yaml:"goarch"`
+	// Tags are the build tags.
+	Tags []string `yaml:"tags"`
 }
 
 // Parse decodes a model and validates it against the JSON schema of the
@@ -135,13 +187,19 @@ type Scope struct {
 // with location as the path of the model file. It returns an error when the
 // data is not one YAML document.
 func Parse(data []byte, location string) (*Model, []finding.Finding, error) {
+	return parseDocument[Model](data, location, "model", modelFix, schema.Validate)
+}
+
+// parseDocument decodes one YAML document into a T after the schema check of
+// validate. The name of the format and the fix are for its diagnostics.
+func parseDocument[T any](data []byte, location, format, fix string, validate func(any) ([]schema.Violation, error)) (*T, []finding.Finding, error) {
 	var document any
 	if err := DecodeYAML(data, &document); err != nil {
-		return nil, nil, fmt.Errorf("decode the model: %w", err)
+		return nil, nil, fmt.Errorf("decode the %s: %w", format, err)
 	}
-	violations, err := schema.Validate(document)
+	violations, err := validate(document)
 	if err != nil {
-		return nil, nil, fmt.Errorf("validate the model: %w", err)
+		return nil, nil, fmt.Errorf("validate the %s: %w", format, err)
 	}
 	if len(violations) > 0 {
 		findings := make([]finding.Finding, len(violations))
@@ -150,16 +208,16 @@ func Parse(data []byte, location string) (*Model, []finding.Finding, error) {
 				Location: location,
 				Rule:     finding.Model,
 				Message:  fmt.Sprintf("the value at %q breaks the schema: %s", v.Location, v.Message),
-				Fix:      modelFix,
+				Fix:      fix,
 			}
 		}
 		return nil, findings, nil
 	}
-	var m Model
-	if err := DecodeYAML(data, &m); err != nil {
-		return nil, nil, fmt.Errorf("decode the model: %w", err)
+	var parsed T
+	if err := DecodeYAML(data, &parsed); err != nil {
+		return nil, nil, fmt.Errorf("decode the %s: %w", format, err)
 	}
-	return &m, nil, nil
+	return &parsed, nil, nil
 }
 
 // DecodeYAML decodes one YAML document into v. Fields that a struct in v
@@ -175,51 +233,4 @@ func DecodeYAML(data []byte, v any) error {
 		return errors.New("decode the YAML document: more than one document")
 	}
 	return nil
-}
-
-// Structure returns a copy of the model without its descriptive text: names,
-// descriptions, technologies, reasons and fix messages. Two models with the
-// same structure differ only in text, so a change between them needs no
-// design record.
-func (m *Model) Structure() *Model {
-	s := *m
-	s.System = Element{ID: m.System.ID}
-	s.People = elementIDs(m.People)
-	s.ExternalSystems = elementIDs(m.ExternalSystems)
-	s.Relationships = make([]Relationship, len(m.Relationships))
-	for i, r := range m.Relationships {
-		s.Relationships[i] = Relationship{From: r.From, To: r.To}
-	}
-	s.Containers = make([]Container, len(m.Containers))
-	for i, c := range m.Containers {
-		s.Containers[i] = Container{ID: c.ID}
-	}
-	s.Layers = make([]Layer, len(m.Layers))
-	for i, l := range m.Layers {
-		l.Description = ""
-		l.External = make([]External, len(m.Layers[i].External))
-		for j, e := range m.Layers[i].External {
-			l.External[j] = External{Path: e.Path}
-		}
-		s.Layers[i] = l
-	}
-	s.Components = make([]Component, len(m.Components))
-	for i, c := range m.Components {
-		c.Description = ""
-		s.Components[i] = c
-	}
-	s.Rules = make([]Rule, len(m.Rules))
-	for i, r := range m.Rules {
-		r.Description, r.Fix = "", ""
-		s.Rules[i] = r
-	}
-	return &s
-}
-
-func elementIDs(elements []Element) []Element {
-	ids := make([]Element, len(elements))
-	for i, e := range elements {
-		ids[i] = Element{ID: e.ID}
-	}
-	return ids
 }
