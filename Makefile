@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help tools hygiene lint security test race mutation fuzz regression arch base-tree metrics impact views prose config ci-check
+.PHONY: help tools hygiene lint security test race mutation shard-exclusions fuzz regression arch base-tree metrics impact views prose config ci-check
 
 # The targets write to .cache. A tracked symbolic link there can move a write out of the checkout.
 ifneq ($(shell git ls-files -- ':(icase).cache'),)
@@ -93,9 +93,18 @@ race:
 	$(GO) test -race -shuffle=on ./...
 
 # Mutation testing fails when the test efficacy or the mutant coverage is below 90%.
-# CI runs it only for the pull request from dev to main.
+# CI runs it only for the pull request from dev to main and for a manual run.
+# The default memory budget of 1 GiB permits only one test run at a time.
 mutation: $(GREMLINS)
-	$(MISE) exec -- $(CURDIR)/$(GREMLINS) unleash --threshold-efficacy 90 --threshold-mcover 90 --output-statuses lct
+	others="$$($(MAKE) --silent shard-exclusions)" && $(MISE) exec -- $(CURDIR)/$(GREMLINS) unleash \
+		--threshold-efficacy 90 --threshold-mcover 90 --output-statuses lct --memory-budget 12G $${others:+--exclude-files "$$others"}
+
+# The patterns of the files that a different mutation job tests. The position of a file in the list
+# selects its job, so the jobs together test each file one time. By default, one job tests all files.
+export SHARD ?= 0
+export SHARDS ?= 1
+shard-exclusions:
+	@git ls-files -- '*.go' ':(exclude)*_test.go' | awk '(NR - 1) % ENVIRON["SHARDS"] != ENVIRON["SHARD"] { printf "%s^(.*/)?%s$$", sep, $$0; sep = "," }'
 
 # Each fuzz target of the parsers runs for a short time. A failing input lands in testdata/fuzz,
 # and the fix commits it as a regression seed.

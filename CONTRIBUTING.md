@@ -25,6 +25,8 @@ Contributions are welcome when they keep the checker generic, tested and documen
 CI runs them for each pull request.
 
 The race detector and mutation testing run in CI only for the pull request from `dev` to `main`. Their targets are `make race` and `make mutation`.
+CI divides the mutation tests between parallel jobs, and each job must reach the two limits.
+A manual run of the `CI` workflow also runs the mutation tests.
 
 The tests must pass without and with target settings in your environment.
 To run the shuffled tests in the two environments on Linux amd64, use these commands:
