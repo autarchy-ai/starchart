@@ -102,7 +102,7 @@ A symbolic link in a package gives an error, because Grimp follows links out of 
 | `unit`, `revision` | The command flags. |
 | `scope` | The interpreter version and platform of the producer process. `tests` is true. |
 | `coverage` | The file comparison in [Coverage](#coverage). |
-| `source` | The Grimp importer. |
+| `source` | The Grimp importer, or its package for a [numbered module](#numbered-modules). |
 | `target` | The Grimp target after it resolves relative imports. |
 | `site` | The Grimp line, with the file and column of the import statement. |
 | `resolution` | `kind: python`, the package root, the detail and the provider revision. |
@@ -126,6 +126,18 @@ The Python version that runs the producer must support the syntax of the source.
 The package root is the unit package or the provider package that contains the target.
 For other targets, it is the target itself.
 Only provider targets have a revision in the resolution.
+
+### Numbered modules
+
+The name of a Django migration file can start with a digit, for example `migrations/0001_initial.py`.
+Grimp reads the file and resolves its imports, but version 1 has no valid name for the module.
+
+The producer gives the package of the file as the source, for example `shop.migrations`.
+The site gives the file.
+The target and detail rules stay the same.
+
+This rule applies only to a `.py` file in the graph.
+The file name before `.py` must match `[0-9][A-Za-z0-9_]*`, and its package must have a valid version 1 name.
 
 ## Target detail
 
@@ -162,7 +174,8 @@ The producer ignores only the cache files of Python in `__pycache__`.
 Two files can also have the same module name, for example `x.py` and `x/__init__.py`.
 
 The producer compares the importable files of the unit package with the graph.
-Each file without its own valid module in the graph gives the `unscanned-file` gap.
+Each file without its own module in the graph gives the `unscanned-file` gap.
+A module name that is not valid in version 1 also gives this gap, except for a [numbered module](#numbered-modules).
 
 A directory that the producer cannot read gives an error.
 An import statement gives the `unsupported-import` gap in two cases:
@@ -200,6 +213,7 @@ CI controls the checkouts and flags, and supplies independent expectations and b
 
 ## Alternatives
 
+- A numbered name in `source` changes the version 1 name rules. Earlier checkers then reject the report.
 - A parser without Grimp duplicates module discovery and import resolution.
 - A Python package adds a build and a second release. One file needs neither.
 - A Go command that starts Python breaks the process rule of the [model](model.yaml).
