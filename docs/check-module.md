@@ -485,6 +485,43 @@ The rule has these limits:
 - A renamed component in an old cycle is a new member, so it fails the rule.
 - The rule examines one build. It does not find a cycle in files for a different target.
 
+### Propose component ownership changes
+
+Use `-propose` to evaluate moves of packages or connected groups from one component to each other component.
+The command keeps permissions fixed and changes no file.
+
+1. Set `GOOS`, `GOARCH` and `CGO_ENABLED` for the build.
+
+   ```sh
+   export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
+   ```
+
+2. Propose moves for the component.
+
+   ```sh
+   starchart inspect -components -propose api
+   ```
+
+3. Read `useful`, each `move` line, each `grant` line and each `rejected` line.
+   - A move with `useful=true` removes or divides a cycle, or removes a component finding. It adds no new cycle, finding or grant, and drops no model rule.
+   - Each `grant` line lists an extra permission that the move needs across all loaded files, including test files and other targets.
+   - Each `rejected` line gives the reason that a layer or schema rule forbids the move.
+
+4. To review a permitted move, write its proposed model to a new file.
+
+   ```sh
+   starchart inspect -components -propose api -select group:example.com/m/internal/format:store > proposed.yaml
+   ```
+
+5. Try the proposed model on the same build and run the ordinary check on it.
+
+   ```sh
+   starchart inspect -components -model proposed.yaml
+   starchart -model proposed.yaml
+   ```
+
+6. If you adopt the change, follow the [design record procedure](#reserve-a-design-number) before you replace `architecture/model.yaml`.
+
 ### Try a change before an edit
 
 Use a trial to see if a removed import or a different owner removes a component cycle.

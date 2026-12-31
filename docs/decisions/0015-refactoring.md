@@ -2,9 +2,12 @@
 
 Date: 2026-12-19. Proposal for [issue #120](https://github.com/OpenRAE/go-archcheck/issues/120).
 
+Record [0026](0026-component-moves.md) adds proposals for ownership changes.
+
 ## User journeys
 
 - A maintainer selects a component cycle and asks which package imports support each edge. They need all the sites to inspect before a change.
+- A maintainer selects a component to separate a responsibility. They need the moves that the model permits and the effect of each move.
 - A coding agent tries the removal of one package dependency. It needs to know if another import still closes the cycle.
 - A supervising agent compares two ownership plans for the same source. It checks new violations as well as improvements before it approves a move.
 - CI checks a proposed model against a fixed build. An invalid model or stale selection must fail the experiment without changing the ordinary check.
@@ -36,6 +39,11 @@ Show the number of sites to inspect. A low count gives no estimate of repair cos
 For example, packages `a/client` and `a/jobs` both import `b/store`.
 Removing the first dependency leaves the second in place.
 If B still reaches A, the component cycle remains.
+
+For a change of ownership, select a component.
+`-propose` evaluates each move of a package or a connected group to another component.
+
+`-select` writes the model of one move. Use that model as the proposed model of a trial.
 
 ### Test one hypothesis
 
