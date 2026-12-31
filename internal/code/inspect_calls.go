@@ -37,7 +37,7 @@ func inspectCallsWithLoader(ctx context.Context, dir string, tests bool, query C
 			return CallInspection{}, err
 		}
 	}
-	g, typed, err := b.callGraph(ctx)
+	g, err := b.callGraph(ctx)
 	if err != nil {
 		return CallInspection{}, err
 	}
@@ -45,7 +45,7 @@ func inspectCallsWithLoader(ctx context.Context, dir string, tests bool, query C
 	if query.Callers {
 		r.Query = "callers"
 	}
-	if !typed {
+	if len(g.untyped) > 0 {
 		r.Gaps = append(r.Gaps, "syntax")
 	}
 	if slices.ContainsFunc(slices.Concat(selected, others), func(d selectedDeclaration) bool { return d.report.Site == nil }) {
@@ -103,20 +103,28 @@ type callGraph struct {
 
 	callees, callers   map[*types.Func][]functionUse
 	direct, unresolved []functionUse
+	directByPkg        map[InspectionSelector][]functionUse
+	unresolvedByPkg    map[InspectionSelector][]functionUse
+	unresolvedByCaller map[*types.Func][]functionUse
+	untyped            map[InspectionSelector]bool
 }
 
-// callGraph scans the original source of each package variant. It returns
-// false when a file has no typed original syntax.
-func (b inspectionBuild) callGraph(ctx context.Context) (*callGraph, bool, error) {
+// callGraph scans the original source of each package variant. Any package
+// variant with a file that lacks typed original syntax is recorded in untyped.
+func (b inspectionBuild) callGraph(ctx context.Context) (*callGraph, error) {
 	g := &callGraph{
-		packageCopies: newPackageCopies(b.graph),
-		callees:       map[*types.Func][]functionUse{}, callers: map[*types.Func][]functionUse{},
+		packageCopies:      newPackageCopies(b.graph),
+		callees:            map[*types.Func][]functionUse{},
+		callers:            map[*types.Func][]functionUse{},
+		directByPkg:        map[InspectionSelector][]functionUse{},
+		unresolvedByPkg:    map[InspectionSelector][]functionUse{},
+		unresolvedByCaller: map[*types.Func][]functionUse{},
+		untyped:            map[InspectionSelector]bool{},
 	}
-	complete := true
 	var uses []functionUse
 	for _, entry := range b.entries {
 		if err := ctx.Err(); err != nil {
-			return nil, false, err
+			return nil, err
 		}
 		var scanner *referenceScanner
 		scanner = newReferenceScanner(b, entry, func(obj types.Object) func(InspectionReference) {
@@ -130,15 +138,17 @@ func (b inspectionBuild) callGraph(ctx context.Context) (*callGraph, bool, error
 		})
 		typed, err := scanner.scanFiles(ctx)
 		if err != nil {
-			return nil, false, err
+			return nil, err
 		}
-		complete = complete && typed
+		if !typed {
+			g.untyped[scanner.identity.Selector()] = true
+		}
 	}
 	if err := b.addCallees(ctx, g.packages, uses); err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	g.add(uses)
-	return g, complete, nil
+	return g, nil
 }
 
 // addCallees gives each use the declaration of its callee.
@@ -192,17 +202,26 @@ func (b inspectionBuild) calleeDeclaration(owners map[*types.Package]*packages.P
 func (g *callGraph) add(uses []functionUse) {
 	slices.SortFunc(uses, func(a, b functionUse) int { return compareCall(a.call, b.call) })
 	for _, use := range uses {
+		pkg := use.call.Package.Selector()
 		if use.call.Use != callUse {
 			g.unresolved = append(g.unresolved, use)
+			g.unresolvedByPkg[pkg] = append(g.unresolvedByPkg[pkg], use)
+			if use.caller != nil {
+				g.unresolvedByCaller[use.caller] = append(g.unresolvedByCaller[use.caller], use)
+			}
 			continue
 		}
 		g.direct = append(g.direct, use)
+		g.directByPkg[pkg] = append(g.directByPkg[pkg], use)
 		if use.caller != nil {
 			g.callees[use.caller] = append(g.callees[use.caller], use)
 			g.callers[use.callee] = append(g.callers[use.callee], use)
 		}
 	}
 	for _, calls := range g.callees {
+		slices.SortStableFunc(calls, func(a, b functionUse) int { return compareCallee(a.call.Callee, b.call.Callee) })
+	}
+	for _, calls := range g.directByPkg {
 		slices.SortStableFunc(calls, func(a, b functionUse) int { return compareCallee(a.call.Callee, b.call.Callee) })
 	}
 }

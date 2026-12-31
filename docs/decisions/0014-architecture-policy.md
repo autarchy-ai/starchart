@@ -3,6 +3,7 @@
 Date: 2026-12-19. Decision for [issue #119](https://github.com/OpenRAE/go-archcheck/issues/119). See the [detailed design](../../architecture/architecture-policy.md).
 
 Record [0024](0024-combined-rule-selectors.md) extends the rule scope, the exceptions and the path search.
+Record [0026](0026-required-intermediaries.md) adds call paths and required intermediaries.
 
 ## User journeys
 

@@ -10,7 +10,9 @@ import (
 // of a model, schema findings or an error. A model then passes Validate and
 // Structure without a panic.
 func FuzzParse(f *testing.F) {
-	for _, seed := range []string{validYAML, versionTwoYAML(), selectorYAML(), "version: 2\n", "", "version: 1\n", "---\n---\n", "version: .inf\n", "[1, 2]\n"} {
+	v3 := strings.Replace(versionTwoYAML(), "version: 2", "version: 3", 1)
+	v3 = strings.Replace(v3, "forbid_reachable:", "forbid_call_paths: [example.com/shop/internal/adapter/...]\n    forbid_reachable:", 1)
+	for _, seed := range []string{validYAML, versionTwoYAML(), v3, selectorYAML(), "version: 2\n", "version: 3\n", "", "version: 1\n", "---\n---\n", "version: .inf\n", "[1, 2]\n"} {
 		f.Add([]byte(seed))
 	}
 	f.Fuzz(func(t *testing.T, data []byte) {

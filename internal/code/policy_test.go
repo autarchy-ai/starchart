@@ -48,11 +48,11 @@ func methodRule(id string, tests bool, methods ...model.Method) model.Rule {
 // finding, in the order that the command prints them.
 func requireActive(t *testing.T, dir string, m *model.Model, want ...string) {
 	t.Helper()
-	findings, err := CheckActive(t.Context(), dir, m)
+	got, err := CheckActive(t.Context(), dir, m)
 	if err != nil {
 		t.Fatal(err)
 	}
-	requireFindings(t, findings, want...)
+	requireFindings(t, got.Findings, want...)
 }
 
 func requireFindings(t *testing.T, findings []finding.Finding, want ...string) {
@@ -85,7 +85,7 @@ func TestCheckActiveNoProhibitions(t *testing.T) {
 		t.Error("the check loaded packages without a new prohibition")
 		return nil, nil
 	})
-	if err != nil || len(got) != 0 {
+	if err != nil || len(got.Findings) != 0 || len(got.Unresolved) != 0 {
 		t.Errorf("CheckActive() = %v, %v, want no findings", got, err)
 	}
 }
@@ -163,12 +163,14 @@ func TestCheckActiveScope(t *testing.T) {
 
 func TestCheckActiveCancellationRetry(t *testing.T) {
 	dir := pathFixture(t, map[string]string{
-		"service/s.go": "package service\nimport \"example.com/m/store\"\nvar _ = store.Client.Delete\n",
+		"service/s.go": "package service\nimport \"example.com/m/store\"\nvar _ = store.Client.Delete\nfunc run(c store.Client) { c.Delete() }\n",
 		"store/s.go":   "package store\ntype Client struct{}\nfunc (Client) Delete() {}\n",
 	})
 	rule := reachRule("both", false, policyModule+"/store")
+	rule.ForbidCallPaths = []string{policyModule + "/store"}
 	rule.ForbidMethods = []model.Method{{Package: policyModule + "/store", Receiver: "Client", Name: "Delete"}}
 	m := policyModel(rule)
+	m.Version = 3
 	roots, err := load(&packages.Config{Context: t.Context(), Dir: dir, Mode: packages.LoadAllSyntax | packages.NeedModule | packages.NeedForTest}, "./...")
 	if err != nil {
 		t.Fatal(err)
@@ -176,11 +178,11 @@ func TestCheckActiveCancellationRetry(t *testing.T) {
 	completed := false
 	for at := 1; at < 1000 && !completed; at++ {
 		got, err := checkActiveWithLoader(&checkpointContext{remaining: at, done: make(chan struct{})}, dir, m, graphLoader(roots))
-		if err != nil && (!errors.Is(err, context.Canceled) || got != nil) {
+		if err != nil && (!errors.Is(err, context.Canceled) || len(got.Findings) != 0 || len(got.Unresolved) != 0) {
 			t.Fatalf("checkpoint %d = %v, %v, want only context.Canceled", at, got, err)
 		}
 		completed = err == nil
-		if completed && len(got) != 2 {
+		if completed && len(got.Findings) != 4 {
 			t.Fatalf("checkpoint %d = %v, want the complete result", at, got)
 		}
 	}
@@ -190,6 +192,8 @@ func TestCheckActiveCancellationRetry(t *testing.T) {
 	requireActive(t, dir, m,
 		"service/s.go:2 both path example.com/m/service -> example.com/m/store at service/s.go:2:8",
 		"service/s.go:3 both use of example.com/m/store.Client.Delete at service/s.go:3:22",
+		"service/s.go:4 both call path example.com/m/service.run -> example.com/m/store.Client.Delete at service/s.go:4:30",
+		"service/s.go:4 both use of example.com/m/store.Client.Delete at service/s.go:4:30",
 	)
 }
 
@@ -224,7 +228,7 @@ func TestCheckActiveDependencyEvidence(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			loader := serviceLoader(func(service *packages.Package) { tc.change(service.Imports["bytes"]) })
 			got, err := checkActiveWithLoader(t.Context(), dir, m, loader)
-			if !errors.Is(err, tc.err) || len(got) != tc.want {
+			if !errors.Is(err, tc.err) || len(got.Findings) != tc.want {
 				t.Errorf("CheckActive() = %v, %v, want %d findings and error %v", got, err, tc.want, tc.err)
 			}
 		})
@@ -258,7 +262,7 @@ func TestCheckActiveIncompleteEvidence(t *testing.T) {
 				dir = t.TempDir()
 			}
 			got, err := checkActiveWithLoader(t.Context(), dir, m, serviceLoader(tc.change))
-			if !errors.Is(err, tc.want) || err.Error() != tc.want.Error() || got != nil {
+			if !errors.Is(err, tc.want) || err.Error() != tc.want.Error() || len(got.Findings) != 0 || len(got.Unresolved) != 0 {
 				t.Errorf("CheckActive() = %v, %v, want only %v", got, err, tc.want)
 			}
 		})
@@ -479,7 +483,7 @@ func TestPolicyMethodCgoSyntaxGap(t *testing.T) {
 	requireActive(t, dir, policyModel(rule), "service/s.go:3 r use of example.com/m/store.A.Delete at service/s.go:3:25")
 	rule.Scope.Layers = []string{"service", "store"}
 	got, err := CheckActive(t.Context(), dir, policyModel(rule))
-	if !errors.Is(err, ErrInspectionIncomplete) || got != nil {
+	if !errors.Is(err, ErrInspectionIncomplete) || len(got.Findings) != 0 || len(got.Unresolved) != 0 {
 		t.Errorf("CheckActive() = %v, %v, want only %v", got, err, ErrInspectionIncomplete)
 	}
 	rule.ForbidMethods, rule.ForbidReachable = nil, []string{policyModule + "/store"}

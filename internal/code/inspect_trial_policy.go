@@ -105,6 +105,7 @@ func restrictions(m, other *model.Model) []PolicyEntry {
 		l.add("rules.forbid_imports", rule.ID, rule.ForbidImports...)
 		l.add("rules.forbid_symbols", rule.ID, rule.ForbidSymbols...)
 		l.add("rules.forbid_reachable", rule.ID, rule.ForbidReachable...)
+		l.add("rules.forbid_call_paths", rule.ID, rule.ForbidCallPaths...)
 		for _, method := range rule.ForbidMethods {
 			l.add("rules.forbid_methods", rule.ID, method.String())
 		}

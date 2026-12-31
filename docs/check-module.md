@@ -666,7 +666,8 @@ You can also use the [tutorial model](tutorial.md#create-the-module) as a starti
 Set `module` to the module path in `go.mod`.
 Give each package a layer directory that contains it.
 
-In version 2, a layer with `directory: .` owns only the package at the module root, and a component owns it with the exact module path.
+In versions 2 and 3, a layer with `directory: .` owns only the root package.
+A component owns it with the exact module path.
 Child directories need their own layers.
 
 ### Own the root package
@@ -709,7 +710,7 @@ See the [command reference](model.md#command) for other paths, base revision inp
 
 ## Forbid paths and methods
 
-Model version 2 can forbid an indirect import path or the use of one method.
+Model versions 2 and 3 can forbid an indirect import path or the use of one method.
 
 ### Change the model to version 2
 
@@ -728,7 +729,7 @@ An older Starchart release rejects a version 2 model. Update the command in CI b
 ### Permit only a public package
 
 Use this procedure to make some components use one public package of a subsystem.
-It needs a version 2 model.
+It needs a version 2 or 3 model.
 
 1. Compare the need with the existing permissions.
    If a full layer or component is prohibited, remove it from `uses` or `depends_on`. A rule is not necessary.
@@ -752,10 +753,25 @@ The rule then also includes each new private package.
 
 See the [rule sources](model.md#rule-sources) for all conditions.
 
+### Require an intermediary
+
+Use this procedure to require a facade package between a source and a target for imports and direct calls.
+It needs a version 3 model.
+
+1. Set `version: 3` in the model. All version 2 fields stay valid.
+2. Add a rule that selects the sources in `scope`.
+3. Prohibit the target packages in `forbid_reachable` for imports and in `forbid_call_paths` for direct calls.
+4. Name each approved intermediary in `permit_packages`.
+   A path through any one permitted package is sufficient.
+5. Add a [design record](#number-a-design-record) for the version and rule change.
+6. Run `starchart`.
+
+An older Starchart release rejects a version 3 model. Update the command in CI before you change the model.
+
 ### Check each target
 
-The path and method rules examine only the build that the Go environment selects.
-In CI, run the check for each operating system, architecture and set of build tags that you must protect.
+The path, call path and method rules examine only the build that the Go environment selects.
+In CI, run the check for each operating system, architecture, cgo setting and set of build tags that you must protect.
 
 ```sh
 GOOS=linux GOARCH=amd64 starchart
@@ -765,12 +781,19 @@ GOFLAGS=-tags=integration starchart
 
 A check that passes for one target does not prove the rules for a different target.
 
+### Handle incomplete evidence in CI
+
+- **Exit status `1` (`incomplete package inventory`):** stop the job and fix the gap. For example, a cgo file on a searched call path lacks typed original syntax.
+- **Unresolved calls on standard error:** review these lines. Exit status `0` with unresolved calls is not proof that no runtime call reaches the target, because the checker cannot follow interface calls or function values.
+- **Strict CI gate (`-fail-on-unresolved`):** pass `-fail-on-unresolved` to exit with status `1` when any unresolved call exists.
+- **Unseen calls:** calls from dependencies, reflection, assembly or `go:linkname` do not appear in the unresolved list. Keep the rule scope narrow to reduce unrelated unresolved lines.
+
 ## Declare the exported API
 
-Model version 2 can require a declared interface for each package.
+Model versions 2 and 3 can require a declared interface for each package.
 The check then fails when the exported API changes before its declaration.
 
-1. Set `version: 2` in the model.
+1. Set `version: 2` or `version: 3` in the model.
 2. Add an [API configuration](model.md#exported-apis) for each Go build that you support.
 
    ```yaml
