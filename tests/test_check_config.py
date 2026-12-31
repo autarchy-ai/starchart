@@ -50,8 +50,8 @@ class CheckConfigTest(unittest.TestCase):
         tested = []
         for shard in range(12):
             command = ["make", "--silent", "shard-exclusions", f"SHARD={shard}", "SHARDS=12"]
-            patterns = subprocess.check_output(command, cwd=check_config.ROOT, text=True).split(",")
-            tested += [name for name in files if not any(re.search(pattern, name) for pattern in patterns)]
+            pattern = subprocess.check_output(command, cwd=check_config.ROOT, text=True).strip()
+            tested += [name for name in files if not re.search(pattern, name)]
         self.assertEqual(sorted(files), sorted(tested))
         everything = subprocess.check_output(["make", "--silent", "shard-exclusions"], cwd=check_config.ROOT, text=True)
         self.assertEqual("", everything)
