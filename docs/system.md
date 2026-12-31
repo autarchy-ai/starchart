@@ -196,6 +196,7 @@ A package cannot contain symbolic links.
 
 The detail is `exact` only when Grimp finds the full target in a package from `--package` or `--provider`.
 The coverage gaps are `unscanned-file` and `unsupported-import`.
+A `.py` file name that matches `[0-9][A-Za-z0-9_]*` uses its package as `source`, and `site.path` identifies the file.
 
 ## Results and limits
 

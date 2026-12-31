@@ -112,6 +112,33 @@ class PythonSystemTest(unittest.TestCase):
         self.assertEqual((status, result["imports"], result["findings"], result["gaps"]), (0, [], [], []))
         self.assertEqual(result["services"], [SERVICE])
 
+    def test_numbered_migration(self):
+        migrations = self.root / "shop/migrations"
+        migrations.mkdir()
+        (migrations / "__init__.py").touch()
+        (migrations / "0001_initial.py").write_text("import datetime\nfrom stock import api\n", encoding="utf-8")
+        status, result = self.check("", "--provider", f"stock={STOCK}")
+        self.assertEqual((status, result["findings"], result["gaps"]), (0, [], []))
+        self.assertEqual(
+            [(i["source"], i["target"], i["interface"], i["decision"], i["site"]) for i in result["imports"]],
+            [("shop.migrations", "stock.api", "read", "allow",
+              {"path": "shop/migrations/0001_initial.py", "line": 2, "column": 1})],
+        )
+
+    def test_private_import_in_numbered_migration(self):
+        migrations = self.root / "shop/migrations"
+        migrations.mkdir()
+        (migrations / "__init__.py").touch()
+        (migrations / "0001_initial.py").write_text("\nfrom stock import private\n", encoding="utf-8")
+        status, result = self.check("", "--provider", f"stock={STOCK}")
+        self.assertEqual((status, result["gaps"]), (1, []))
+        self.assertEqual(
+            [(f["rule"], f["observation"]["source"], f["observation"]["target"], f["observation"]["site"])
+             for f in result["findings"]],
+            [("private-import", "shop.migrations", "stock.private",
+              {"path": "shop/migrations/0001_initial.py", "line": 2, "column": 1})],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

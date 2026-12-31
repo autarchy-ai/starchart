@@ -137,6 +137,51 @@ class EvidenceTest(ProducerCase):
         report = self.provider_report("from stock.sub import *\n")
         self.assertEqual(self.targets(report), [("stock.sub", "stock", "collapsed")])
 
+    def test_star_import_of_numbered_submodule_is_collapsed(self):
+        self.write({"stock/sub/__init__.py": "", "stock/sub/0001_initial.py": ""})
+        report = self.provider_report("from stock.sub import *\n")
+        self.assertEqual(self.targets(report), [("stock.sub", "stock", "collapsed")])
+
+    def test_numbered_module(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/models.py": "",
+            "shop/migrations/__init__.py": "",
+            "shop/migrations/0001_initial.py": (
+                "import datetime\n"
+                "from django.db import migrations\n"
+                "from .. import models\n"
+                "from stock import api\n"
+            ),
+            "stock/__init__.py": "",
+            "stock/api.py": "",
+        })
+        report = self.report("--provider", f"stock={PROVIDER}")
+        self.assertEqual(report["coverage"], {"status": "complete", "gaps": []})
+        self.assertEqual(self.messages, "")
+        self.assertEqual(report["imports"], [
+            {
+                "source": "shop.migrations", "target": "datetime",
+                "site": {"path": "shop/migrations/0001_initial.py", "line": 1, "column": 1},
+                "resolution": {"kind": "python", "package": "datetime", "detail": "collapsed"},
+            },
+            {
+                "source": "shop.migrations", "target": "django",
+                "site": {"path": "shop/migrations/0001_initial.py", "line": 2, "column": 1},
+                "resolution": {"kind": "python", "package": "django", "detail": "collapsed"},
+            },
+            {
+                "source": "shop.migrations", "target": "shop.models",
+                "site": {"path": "shop/migrations/0001_initial.py", "line": 3, "column": 1},
+                "resolution": {"kind": "python", "package": "shop", "detail": "exact"},
+            },
+            {
+                "source": "shop.migrations", "target": "stock.api",
+                "site": {"path": "shop/migrations/0001_initial.py", "line": 4, "column": 1},
+                "resolution": {"kind": "python", "package": "stock", "detail": "exact", "revision": PROVIDER},
+            },
+        ])
+
     def test_namespace_package(self):
         self.write({"team/shop/__init__.py": "from team.stock import api\nfrom ..stock import api\n",
                     "team/stock/__init__.py": "", "team/stock/api.py": ""})
@@ -170,7 +215,10 @@ class CoverageTest(ProducerCase):
         self.assertEqual(self.messages, "")
 
     def test_unscanned_files_give_a_gap(self):
-        for name in ("fast.so", "a.b.py", "é.py", "class.py", "my-script.py", "plain/x.py"):
+        for name in (
+            "fast.so", "a.b.py", "é.py", "class.py", "my-script.py", "plain/x.py",
+            "0001-initial.py", "0001_é.py", "0001.b.py", "0001_initial.pyc", "0001_initial.so",
+        ):
             with self.subTest(name), tempfile.TemporaryDirectory(dir=self.root) as source:
                 self.write({"shop/__init__.py": "", f"shop/{name}": "import os\n"}, source=source)
                 with patch.object(sys, "path", sys.path.copy()):
@@ -179,6 +227,18 @@ class CoverageTest(ProducerCase):
                 self.assertEqual(report["imports"], [])
                 shown = f"shop/{name}".encode("unicode_escape").decode()
                 self.assertIn(f"starchart_python: unscanned-file: {shown}", self.messages)
+        with self.subTest("02_pkg"), tempfile.TemporaryDirectory(dir=self.root) as source:
+            self.write({
+                "shop/__init__.py": "",
+                "shop/02_pkg/__init__.py": "import os\n",
+                "shop/02_pkg/x.py": "import re\n",
+            }, source=source)
+            with patch.object(sys, "path", sys.path.copy()):
+                report = self.report(sources=(source,))
+            self.assertEqual(report["coverage"], {"status": "incomplete", "gaps": ["unscanned-file"]})
+            self.assertEqual(report["imports"], [])
+            self.assertIn("starchart_python: unscanned-file: shop/02_pkg/__init__.py\n", self.messages)
+            self.assertIn("starchart_python: unscanned-file: shop/02_pkg/x.py\n", self.messages)
 
     def test_source_below_cache_directory_is_not_skipped(self):
         for name in ("hidden.py", "hidden.pyc", "hidden.so"):
@@ -213,14 +273,19 @@ class CoverageTest(ProducerCase):
                 self.assertIn(("stock", "stock", "collapsed"), self.targets(self.provider_report(statement)))
 
     def test_files_with_one_module_name_give_a_gap(self):
-        for names in (("x.y.py", "x/__init__.py", "x/y.py"), ("x.y/__init__.py", "x/__init__.py", "x/y.py"),
-                      ("x.py", "x/__init__.py")):
+        for names, expected in (
+            (("x.y.py", "x/__init__.py", "x/y.py"), ("x.y.py",)),
+            (("x.y/__init__.py", "x/__init__.py", "x/y.py"), ("x.y/__init__.py",)),
+            (("x.py", "x/__init__.py"), ("x.py", "x/__init__.py")),
+            (("0001_a.py", "0001_a/__init__.py"), ("0001_a.py", "0001_a/__init__.py")),
+        ):
             with self.subTest(names), tempfile.TemporaryDirectory(dir=self.root) as source:
                 self.write({"shop/__init__.py": "", **{f"shop/{name}": "import os\n" for name in names}}, source=source)
                 with patch.object(sys, "path", sys.path.copy()):
                     report = self.report(sources=(source,))
                 self.assertEqual(report["coverage"]["gaps"], ["unscanned-file"])
-                self.assertIn(f"starchart_python: unscanned-file: shop/{names[0]}\n", self.messages)
+                for gap_name in expected:
+                    self.assertIn(f"starchart_python: unscanned-file: shop/{gap_name}\n", self.messages)
 
     def test_unsupported_submodule_names_give_a_gap(self):
         for files in ({}, {"stock/café.py": ""}):
@@ -238,6 +303,18 @@ class CoverageTest(ProducerCase):
         self.assertIn("starchart_python: unsupported-import: shop/a.py:3", self.messages)
         self.assertIn("starchart_python: unsupported-import: shop/a.py:4", self.messages)
 
+    def test_unsupported_import_in_numbered_module(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/migrations/__init__.py": "",
+            "shop/migrations/0001_initial.py": "import datetime\n\nimport café\nfrom ... import x\n",
+        })
+        report = self.report()
+        self.assertEqual(report["coverage"], {"status": "incomplete", "gaps": ["unsupported-import"]})
+        self.assertEqual([(i["source"], i["target"]) for i in report["imports"]], [("shop.migrations", "datetime")])
+        self.assertIn("starchart_python: unsupported-import: shop/migrations/0001_initial.py:3:1\n", self.messages)
+        self.assertIn("starchart_python: unsupported-import: shop/migrations/0001_initial.py:4:1\n", self.messages)
+
     def test_diagnostic_escapes_file_name(self):
         self.write({"shop/__init__.py": "", "shop/a\x1b[31m.b.py": ""})
         self.report()
@@ -254,6 +331,21 @@ class ProtectionTest(ProducerCase):
                     "json.py": run, "conftest.py": run, "sitecustomize.py": run})
         report = self.report("--provider", f"stock={PROVIDER}")
         self.assertEqual(self.targets(report), [("stock", "stock", "exact")])
+        self.assertFalse(marker.exists())
+
+    def test_numbered_module_does_not_run(self):
+        marker = self.root / "marker"
+        run = MARK.format(str(marker))
+        self.write({
+            "shop/__init__.py": run,
+            "shop/migrations/__init__.py": run,
+            "shop/migrations/0001_initial.py": run + "import datetime\nfrom stock import api\n",
+            "stock/__init__.py": run,
+            "stock/api.py": run,
+        })
+        report = self.report("--provider", f"stock={PROVIDER}")
+        self.assertEqual(report["coverage"], {"status": "complete", "gaps": []})
+        self.assertEqual(self.targets(report), [("datetime", "datetime", "collapsed"), ("stock.api", "stock", "exact")])
         self.assertFalse(marker.exists())
 
     def test_files_beside_the_script_do_not_run(self):
