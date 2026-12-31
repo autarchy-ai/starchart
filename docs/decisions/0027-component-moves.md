@@ -1,4 +1,4 @@
-# 0026: Propose component moves from observed imports
+# 0027: Propose component moves from observed imports
 
 Date: 2026-12-31.
 

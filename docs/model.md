@@ -1,16 +1,17 @@
-# Architecture model, versions 1 and 2
+# Architecture model, versions 1, 2 and 3
 
 The model describes one Go module. The default model is `architecture/model.yaml`.
 
-The `version` field selects the JSON schema that defines the format: [version 1](../schema/model.schema.json) or [version 2](../schema/model-v2.schema.json).
+The `version` field selects the JSON schema that defines the format: [version 1](../schema/model.schema.json), [version 2](../schema/model-v2.schema.json) or [version 3](../schema/model-v3.schema.json).
 
 Version 2 has all the version 1 fields and two more prohibitions for rules.
 It also has more [source selectors, exceptions and permitted packages](#rule-sources) for rules.
+Version 3 has all the version 2 fields and `forbid_call_paths`, which forbids direct call paths in the active build.
 
 It can also declare the builds that have [declared Go interfaces](#exported-apis).
 It also accepts more [Go paths and symbols](#go-paths-and-symbols) and the layer directory `.` for the package at the module root.
 
-In version 2, each name, technology, description, reason and fix must contain a character that is not white space. Version 1 also accepts text that is only white space.
+In versions 2 and 3, each name, technology, description, reason and fix must contain a character that is not white space. Version 1 also accepts text that is only white space.
 
 The checker also applies the semantic rules on this page.
 For steps to create a model, see the [task guide](check-module.md#set-up-the-model).
@@ -19,17 +20,17 @@ For steps to create a model, see the [task guide](check-module.md#set-up-the-mod
 
 | Element | Content |
 | --- | --- |
-| `version` | The model format version. The value is the integer `1` or `2`. |
+| `version` | The model format version. The value is the integer `1`, `2` or `3`. |
 | `module` | The Go module path. |
 | `system`, `people`, `external_systems` | The C4 context. Each element has an `id`, a `name`, and a `description`. |
 | `relationships` | Connections between elements and containers. Each has `from`, `to`, `description`, and optional `technology` fields. |
 | `containers` | Deployable or runtime units. Each has an `id`, a `name`, a `technology`, and a `description`. |
-| `layers` | Package groups. Each has an `id`, a `directory`, a `description`, a `uses` list, and an `external` list. In version 2, `directory` can be `.`, which owns only the package at the module root. Each external entry has a `path` and a `reason`. The optional `isolated` field prohibits dependencies between components in the same layer, but not in test files. |
+| `layers` | Package groups. Each has an `id`, a `directory`, a `description`, a `uses` list, and an `external` list. In versions 2 and 3, `directory` can be `.`, which owns only the package at the module root. Each external entry has a `path` and a `reason`. The optional `isolated` field prohibits dependencies between components in the same layer, but not in test files. |
 | `components` | Package owners. Each has an `id`, a `description`, a list of `containers`, and a list of `packages`. The optional `depends_on` and `modules` lists permit dependencies on other components and external modules. |
 | `test_modules` | External modules that test files can import. |
 | `test_support` | Optional list of test support package patterns. Examples include shared fakes and conformance suites. |
-| `rules` | Rules for imports, symbols, import paths, and methods. Each rule has an `id`, a `description`, a `scope`, and a `fix` message. The `scope` selects the [sources](#rule-sources) and has a `test_files` flag. Each rule has one or more [prohibitions](#prohibitions). The optional `except_components` list excludes components from the rule. |
-| `api_configurations` | Optional list of Go builds, only in version 2. Each has an `id`, a `goos`, a `goarch`, and an optional `tags` list. See [Exported APIs](#exported-apis). |
+| `rules` | Rules for imports, symbols, import paths, call paths, and methods. Each rule has an `id`, a `description`, a `scope`, and a `fix` message. The `scope` selects the [sources](#rule-sources) and has a `test_files` flag. Each rule has one or more [prohibitions](#prohibitions). The optional `except_components` list excludes components from the rule. |
+| `api_configurations` | Optional list of Go builds, in versions 2 and 3. Each has an `id`, a `goos`, a `goarch`, and an optional `tags` list. See [Exported APIs](#exported-apis). |
 
 ## Prohibitions
 
@@ -37,10 +38,11 @@ Each prohibition is a list with one or more different entries.
 
 | Field | Version | Entry | Finding |
 | --- | --- | --- | --- |
-| `forbid_imports` | 1 and 2 | Import pattern | A direct import that matches the pattern. |
-| `forbid_symbols` | 1 and 2 | Builtin function or `importpath.Name` | A use of the symbol. |
-| `forbid_reachable` | 2 | Package pattern in this module | An import path from a package in the scope to a package that matches the pattern. |
-| `forbid_methods` | 2 | `package`, `receiver` and `method` | A use of the method. |
+| `forbid_imports` | 1, 2 and 3 | Import pattern | A direct import that matches the pattern. |
+| `forbid_symbols` | 1, 2 and 3 | Builtin function or `importpath.Name` | A use of the symbol. |
+| `forbid_reachable` | 2 and 3 | Package pattern in this module | An import path from a package in the scope to a package that matches the pattern. |
+| `forbid_call_paths` | 3 | Package pattern in this module | A direct call path from a package in the scope to a function of a package that matches the pattern. |
+| `forbid_methods` | 2 and 3 | `package`, `receiver` and `method` | A use of the method. |
 
 This version 2 rule has the two new prohibitions.
 
@@ -67,16 +69,16 @@ The `method` is an exported name.
 ### Rule sources
 
 A `scope` selects packages with one or more lists. Version 1 has only `layers`, and that list is mandatory.
-In version 2, one of the three lists is sufficient.
+In versions 2 and 3, one of the three lists is sufficient.
 
 | Field | Version | Packages |
 | --- | --- | --- |
-| `scope.layers` | 1 and 2 | Packages of these layers. |
-| `scope.components` | 2 | Packages of these components. |
-| `scope.packages` | 2 | Packages of the module that match these patterns. |
-| `except_components` | 1 and 2 | The rule does not apply to these components. |
-| `except_packages` | 2 | The rule does not apply to packages that match these patterns. |
-| `except_test_components` | 2 | The rule does not apply to the test files and test support packages of these components. |
+| `scope.layers` | 1, 2 and 3 | Packages of these layers. |
+| `scope.components` | 2 and 3 | Packages of these components. |
+| `scope.packages` | 2 and 3 | Packages of the module that match these patterns. |
+| `except_components` | 1, 2 and 3 | The rule does not apply to these components. |
+| `except_packages` | 2 and 3 | The rule does not apply to packages that match these patterns. |
+| `except_test_components` | 2 and 3 | The rule does not apply to the test files and test support packages of these components. |
 
 The checker combines the lists as follows:
 
@@ -98,8 +100,9 @@ A package without a layer gives a `layer` finding, and no rule applies to it.
 
 ### Permitted packages
 
-In version 2, `permit_packages` lists patterns that `forbid_imports` and `forbid_reachable` of the same rule do not include.
-A forbidden path cannot go through a permitted package, unless that package is the source.
+In versions 2 and 3, `permit_packages` lists patterns that `forbid_imports`, `forbid_reachable` and `forbid_call_paths` of the same rule do not include.
+A forbidden import or call path cannot go through a permitted package, unless that package is the source.
+With more than one permitted package, a path through any one of them is sufficient.
 
 ```yaml
 - id: storage-boundary
@@ -169,13 +172,13 @@ It checks the rules below when the model meets the schema.
 - A component in an isolated layer cannot depend on another component in the same layer.
 - If a component depends on a component in a different layer, its layer must list that layer in `uses`.
 - A forbidden symbol must name a builtin function or use `importpath.Name` with an exported `Name`.
-- The patterns of `forbid_reachable`, `scope.packages` and `except_packages` must name paths in the module. Only a final `/...` can contain `...`.
+- The patterns of `forbid_reachable`, `forbid_call_paths`, `scope.packages` and `except_packages` must name paths in the module. Only a final `/...` can contain `...`.
 - A `permit_packages` pattern must have a valid Go path. Only a final `/...` can contain `...`.
 - A permission cannot include all of a prohibited pattern of its rule.
-- A permission must have an effect. It must have a package in common with `forbid_imports`, or name a path in the module when the rule has `forbid_reachable`.
+- A permission must have an effect. It must have a package in common with `forbid_imports`, or name a path in the module when the rule has `forbid_reachable` or `forbid_call_paths`.
 - A rule with `except_test_components` must have `test_files: true`.
-- In version 2, each scope entry must have a package in common with the other lists of the scope.
-- In version 2, a rule cannot exclude all packages of a scope entry. Its exceptions can cause this condition. With `test_files: false`, an entry that contains only test support packages also causes it.
+- In versions 2 and 3, each scope entry must have a package in common with the other lists of the scope.
+- In versions 2 and 3, a rule cannot exclude all packages of a scope entry. Its exceptions can cause this condition. With `test_files: false`, an entry that contains only test support packages also causes it.
 - A forbidden method must have a valid import path without `...`, a Go type name and an exported method name.
 
 ## Code checks
@@ -189,7 +192,7 @@ A design record finding does not. The checker reports record and code findings t
 The checker loads the module's packages and test files with `golang.org/x/tools/go/packages`. It checks the rules below.
 
 - The module path in `go.mod` must match `module` in the model.
-- Each package must belong to a layer. In version 2, a layer with directory `.` owns only the package at the module root and no child directory.
+- Each package must belong to a layer. In versions 2 and 3, a layer with directory `.` owns only the package at the module root and no child directory.
 - To import a package in a different layer, the importing layer must list that layer in `uses`.
 - To import a package from another module, the layer must have a matching `external` entry.
 - If the model has components, each package must have a component. Each component package pattern must match at least one package.
@@ -264,16 +267,21 @@ architecture/model.yaml: unused-dependency: layer "core" lists "example.org/mone
 
 The checker omits these findings if it reports an `unread-path` or `module-path` finding, because the evidence is then incomplete.
 
-### Path and method checks
+### Path, call path and method checks
 
-The checker uses only the active build for `forbid_reachable` and `forbid_methods`.
+The checker uses only the active build for `forbid_reachable`, `forbid_call_paths` and `forbid_methods`.
 The Go environment selects this build. The checker does not add files from other ports.
 
 A model without these prohibitions needs no additional load.
 
-The rule scope and the exceptions apply to the file with the first import or the method use.
+The rule scope and the exceptions apply to the file with the first import, the first call or the method use.
+The checker evaluates `forbid_reachable` and `forbid_call_paths` separately. An import never supplies a call step.
 
 The path can then go through any package in the module. It stops at packages of other modules.
+
+A call path starts at all direct calls in the source package, including calls in function literals and package initializers.
+A call path stops at a permitted package or at the first function reached in a prohibited package.
+Package initializers of packages outside the rule scope are not followed.
 
 With `test_files: false`, a path contains only production code.
 A test support package can end such a path, but it cannot continue one.
@@ -282,10 +290,12 @@ With `test_files: true`, the checker also examines each test variant separately.
 
 An external test package has the layer and the component of the package that it tests.
 
-For each source and target, the finding shows one shortest path.
-For equal lengths, the first path in package, file, line and column order applies.
+For each import source and target, the finding shows one shortest path.
+For equal import lengths, the first path in package, file, line and column order applies.
+For a call path, the finding shows one shortest path to each first function reached, ordered by callee and then site.
 
-Each step gives the import site. A method finding gives the site of the call, method value or method expression.
+Each import step gives the import site. Each call step gives the next function and the call site.
+A method finding gives the site of the call, method value or method expression.
 
 Sites have the form `file:line:column`, with byte columns that start at one.
 
@@ -296,18 +306,23 @@ service/s.go:7: service-storage: use of example.com/m/api.Client.Delete at servi
 	fix: Use the public read operation.
 ```
 
+For `forbid_call_paths`, the checker lists unresolved dynamic calls and function values separately on standard error after findings.
+By default, this list does not change the exit status, and standard output still contains `starchart: no findings`.
+With `-fail-on-unresolved`, unresolved calls exit with status `1` and omit `starchart: no findings`.
+
+The checker does not predict which function an interface call or function value runs.
+Calls made by dependencies, reflection, assembly or `go:linkname` do not appear in call evidence.
+
 A package or method that the complete build does not contain gives no finding.
 A call through a stored function value does not give a second finding.
 
-The checker does not predict which method an interface call runs.
-
-An error stops the check with status `1` and no findings.
+An error stops the check with status `1` and no findings or unresolved calls.
 
 | Diagnostic after `starchart: ` | Correction |
 | --- | --- |
 | `check go.mod in the current directory` | Run the command from the module root and correct `go.mod`. |
 | `check the Go build and its dependencies` | Correct the build for the active target. |
-| `incomplete package inventory` | Make the evidence complete. For example, a method rule cannot check a file that uses cgo. Exclude the component of that file, or set `CGO_ENABLED=0` if the file is not necessary. |
+| `incomplete package inventory` | Make the evidence complete. For example, a method or call path rule cannot check a package that uses cgo on a searched path. Exclude the component or permit the intermediary, or set `CGO_ENABLED=0` if the file is not necessary. |
 
 ### Exported APIs
 
@@ -447,7 +462,7 @@ See [Check reservation tags](check-module.md#check-reservation-tags) for the ste
 ## Command
 
 ```sh
-starchart [-model path] [-designs dir] [-base-model path -base-designs path] [-reservations path] [-code=false]
+starchart [-model path] [-designs dir] [-base-model path -base-designs path] [-reservations path] [-code=false] [-fail-on-unresolved]
 starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 starchart reserve -repo owner/name -issue N [-designs dir]
 starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path] | -propose ID [-select KIND:PATH:OWNER]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
@@ -467,14 +482,15 @@ Module checks and `reserve` also accept a leading `./`, a trailing separator and
 | `-base-model` | Empty | Model file from the base revision. Requires `-base-designs`. |
 | `-base-designs` | Empty | File with the base revision's record names, one for each line, as `git ls-tree --name-only` prints them. Requires `-base-model`. |
 | `-reservations` | Empty | Local file of reservation tags. |
-| `-code` | `true` | When `false`, checks the model and design records and skips Go package loading and code checks. The path and method rules of version 2 use only the active build. |
+| `-code` | `true` | When `false`, checks the model and design records and skips Go package loading and code checks. Path, call path and method rules use only the active build. |
+| `-fail-on-unresolved` | `false` | When `true`, exits with status `1` when a call path rule reports unresolved calls. |
 | `-repo` | Required for `reserve` | GitHub repository in `owner/name` form. |
 | `-issue` | Required for `reserve` | Positive issue number for the reservation. |
 
 | Exit status | Check | Reserve | Inspect | View |
 | --- | --- | --- | --- | --- |
-| `0` | No findings. The checker prints `starchart: no findings` to standard output. | The command prints the reserved number to standard output. | A complete report on standard output. `-generate` also writes its list to standard error. | A complete report on standard output. |
-| `1` | Findings or an error on standard error. | An error. The command writes diagnostics to standard error. | A fixed diagnostic or, for `-components` and `-generate`, findings on standard error. With `-reject-new-cycles`, a new or expanded cycle also gives this status after the complete report. | An error or model finding on standard error. |
+| `0` | No findings, and no unresolved calls when `-fail-on-unresolved` is set. The checker prints `starchart: no findings` to standard output. | The command prints the reserved number to standard output. | A complete report on standard output. `-generate` also writes its list to standard error. | A complete report on standard output. |
+| `1` | Findings, unresolved calls with `-fail-on-unresolved`, or an error on standard error. | An error. The command writes diagnostics to standard error. | A fixed diagnostic or, for `-components` and `-generate`, findings on standard error. With `-reject-new-cycles`, a new or expanded cycle also gives this status after the complete report. | An error or model finding on standard error. |
 | `2` | Usage error or a request for help. | Usage error or a request for help. | Usage error or a request for help. | Usage error or a request for help. |
 
 ## Inspection
@@ -737,7 +753,7 @@ An import never adds a permission to the model.
 The proposals use the same evidence as the ordinary check, which includes files for other targets.
 The candidates and groups use only the active build.
 
-The list does not include the results of [path and method checks](#path-and-method-checks), [exported APIs](#exported-apis) or design records.
+The list does not include the results of [path, call path and method checks](#path-call-path-and-method-checks), [exported APIs](#exported-apis) or design records.
 
 #### Conflicts
 

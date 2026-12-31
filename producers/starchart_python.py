@@ -36,6 +36,7 @@ UNIT = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 REVISION = re.compile(r"(?!0+\Z)(?:[0-9a-f]{40}|[0-9a-f]{64})")
 # The name rules of the version 1 report, which do not depend on the interpreter.
 NAME = re.compile(r"[A-Za-z_]\w*", re.ASCII)
+NUMBERED = re.compile(r"[0-9]\w*", re.ASCII)
 KEYWORDS = frozenset(
     "False None True and as assert async await break class continue def del elif else except finally "
     "for from global if import in is lambda nonlocal not or pass raise return try while with yield".split()
@@ -84,6 +85,15 @@ class SourceFile:
     def package(self) -> str:
         """The package that relative imports in the file start from."""
         return self.module if Path(self.path).stem == "__init__" else self.module.rpartition(".")[0]
+
+    @property
+    def report_source(self) -> str | None:
+        """The version 1 source name for the report, or None if the file name is unsupported."""
+        if valid_name(self.module):
+            return self.module
+        if NUMBERED.fullmatch(self.module.rpartition(".")[2]) and valid_name(self.package):
+            return self.package
+        return None
 
 
 @dataclass(frozen=True)
@@ -279,7 +289,7 @@ class Mapper:
             count = Counter(file.module for file in files[package.name] if file.readable)
             for file in files[package.name]:
                 if (file.readable and count[file.module] == 1
-                        and file.module in graph.modules and valid_name(file.module)):
+                        and file.module in graph.modules and file.report_source is not None):
                     self.scanned[file.module] = file
                     continue
                 if package is packages[0]:
@@ -349,11 +359,11 @@ def inspect(packages: list[Package]) -> tuple[list[dict[str, object]], list[tupl
             if result is None:
                 gaps.append(("unsupported-import", f"{file.path}:{imported.line}:{imported.column}"))
             else:
-                imports.add((file.path, imported.line, imported.column, *result, file.module))
+                imports.add((file.path, imported.line, imported.column, *result, file.report_source))
     return [
-        {"source": module, "target": target, "site": {"path": path, "line": line, "column": column},
+        {"source": source, "target": target, "site": {"path": path, "line": line, "column": column},
          "resolution": mapper.resolution(target, detail)}
-        for path, line, column, target, detail, module in sorted(imports)
+        for path, line, column, target, detail, source in sorted(imports)
     ], gaps
 
 

@@ -2,7 +2,7 @@
 
 Date: 2026-12-19. Proposal for [issue #120](https://github.com/OpenRAE/go-archcheck/issues/120).
 
-Record [0026](0026-component-moves.md) adds proposals for ownership changes.
+Record [0027](0027-component-moves.md) adds proposals for ownership changes.
 
 ## User journeys
 

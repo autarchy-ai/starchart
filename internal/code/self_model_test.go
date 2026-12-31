@@ -53,7 +53,7 @@ func writeInTest(r *os.Root) { _ = r.WriteFile("a", nil, 0); _ = os.WriteFile("a
 		t.Fatal(err)
 	}
 	var got []string
-	for _, f := range finding.Sort(slices.Concat(Check(m, selfModelPath, graph), active)) {
+	for _, f := range finding.Sort(slices.Concat(Check(m, selfModelPath, graph), active.Findings)) {
 		// The fixture omits the other components, so ignore findings about the model.
 		if f.Location != selfModelPath {
 			got = append(got, f.Location+" "+f.Rule)

@@ -1,6 +1,6 @@
 # Component moves
 
-This design specifies the query `-propose` in [decision 0026](../docs/decisions/0026-component-moves.md).
+This design specifies the query `-propose` in [decision 0027](../docs/decisions/0027-component-moves.md).
 
 [Component trial](component-trial.md) defines the two views, the findings and the unevaluated checks.
 [Component comparison](component-comparison.md) defines the comparison and the cycles.

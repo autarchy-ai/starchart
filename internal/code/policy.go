@@ -13,59 +13,80 @@ import (
 	"github.com/autarchy-ai/starchart/internal/model"
 )
 
-// CheckActive checks the import path and method prohibitions of the model
-// against the one Go build that the environment selects. A Graph cannot
+// ActiveResult holds the findings and the unresolved call uses of CheckActive.
+type ActiveResult struct {
+	Findings   []finding.Finding
+	Unresolved []finding.Finding
+}
+
+// CheckActive checks the import path, call path and method prohibitions of the
+// model against the one Go build that the environment selects. A Graph cannot
 // prove a path, because it can join files from different ports. A model
 // without these prohibitions needs no load. Incomplete evidence gives an
 // error and no findings.
-func CheckActive(ctx context.Context, dir string, m *model.Model) ([]finding.Finding, error) {
+func CheckActive(ctx context.Context, dir string, m *model.Model) (ActiveResult, error) {
 	return checkActiveWithLoader(ctx, dir, m, load)
 }
 
-func checkActiveWithLoader(ctx context.Context, dir string, m *model.Model, query inspectionLoader) ([]finding.Finding, error) {
+func checkActiveWithLoader(ctx context.Context, dir string, m *model.Model, query inspectionLoader) (ActiveResult, error) {
 	active := *m
 	active.Rules = slices.DeleteFunc(slices.Clone(m.Rules), func(r model.Rule) bool {
-		return len(r.ForbidReachable) == 0 && len(r.ForbidMethods) == 0
+		return len(r.ForbidReachable) == 0 && len(r.ForbidCallPaths) == 0 && len(r.ForbidMethods) == 0
 	})
 	if len(active.Rules) == 0 {
-		return nil, nil
+		return ActiveResult{}, nil
 	}
 	tests := slices.ContainsFunc(active.Rules, func(r model.Rule) bool { return r.Scope.TestFiles })
 	evidence := inspectionEvidence{sources: make(map[*packages.Package]InspectionSelector)}
 	build, err := loadInspection(ctx, dir, tests, false, query, &evidence)
 	if err != nil {
-		return nil, err
+		return ActiveResult{}, err
 	}
 	graph, err := buildInspectionPathGraph(ctx, &evidence, tests)
 	if err != nil {
-		return nil, err
+		return ActiveResult{}, err
 	}
-	c := activeChecker{model: &active, build: build, graph: graph}
+	c := activeChecker{model: &active, build: build, graph: graph, evidence: &evidence}
+	if slices.ContainsFunc(active.Rules, func(r model.Rule) bool { return len(r.ForbidCallPaths) > 0 }) {
+		if c.calls, err = build.callGraph(ctx); err != nil {
+			return ActiveResult{}, err
+		}
+	}
 	if err = c.selectMethods(ctx); err != nil {
-		return nil, err
+		return ActiveResult{}, err
 	}
 	for _, entry := range build.entries {
-		source := evidence.sources[entry.pkg]
-		rules := c.sourceRules(source)
-		if err = c.checkReachable(ctx, source, rules); err != nil {
-			return nil, err
-		}
-		if err = c.checkMethods(ctx, entry, rules); err != nil {
-			return nil, err
+		if err = c.checkEntry(ctx, entry); err != nil {
+			return ActiveResult{}, err
 		}
 	}
 	if err = ctx.Err(); err != nil {
-		return nil, err
+		return ActiveResult{}, err
 	}
-	return c.findings, nil
+	return ActiveResult{Findings: c.findings, Unresolved: finding.Sort(c.unresolved)}, nil
+}
+
+func (c *activeChecker) checkEntry(ctx context.Context, entry inspectedPackage) error {
+	source := c.evidence.sources[entry.pkg]
+	rules := c.sourceRules(source)
+	if err := c.checkReachable(ctx, source, rules); err != nil {
+		return err
+	}
+	if err := c.checkCallPaths(ctx, source, rules); err != nil {
+		return err
+	}
+	return c.checkMethods(ctx, entry, rules)
 }
 
 // activeChecker applies the rule scopes of a checker to one Go build.
 type activeChecker struct {
 	checker
 
-	build inspectionBuild
-	graph inspectionPathGraph
+	build      inspectionBuild
+	graph      inspectionPathGraph
+	evidence   *inspectionEvidence
+	calls      *callGraph
+	unresolved []finding.Finding
 	// methods are the different forbidden methods, and targets maps each
 	// declaration of one of them to its index.
 	methods []model.Method

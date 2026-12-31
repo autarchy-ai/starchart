@@ -119,31 +119,61 @@ func TestValidateSelectorPatterns(t *testing.T) {
 	}
 }
 
+func TestValidateCallPathPatterns(t *testing.T) {
+	for _, tc := range []struct {
+		pattern string
+		valid   bool
+	}{
+		{shop + "/storage", true}, {shop + "/storage/...", true},
+		{"", false}, {"...", false}, {"../a", false}, {"-tags=x", false}, {"example.com/other", false},
+		{shop + "/.../a", false}, {shop + "/st...ore", false}, {shop + "/st...ore/...", false},
+	} {
+		var want []string
+		if !tc.valid {
+			want = []string{`forbid_call_paths pattern "` + tc.pattern + `" of rule "boundary" is not an import path in module "` + shop + `"`}
+		}
+		requireMessages(t, 3, Rule{Scope: Scope{Layers: []string{"core"}}, ForbidCallPaths: []string{tc.pattern}}, want...)
+	}
+}
+
 func TestValidatePermittedPackages(t *testing.T) {
 	const storage = shop + "/storage"
 	invalid := func(p string) string { return `rule "boundary" has invalid permit_packages pattern "` + p + `"` }
 	full := func(p string) string { return `rule "boundary" permits all of its prohibited pattern "` + p + `"` }
 	unused := func(p string) string { return `rule "boundary" permits "` + p + `", which it does not prohibit` }
 	for name, tc := range map[string]struct {
-		imports, reachable, permit []string
-		want                       []string
+		imports, reachable, callPaths, permit []string
+		want                                  []string
 	}{
-		"public package":          {[]string{storage + "/..."}, []string{storage + "/..."}, []string{storage + "/api"}, nil},
-		"public subtree":          {[]string{storage + "/..."}, nil, []string{storage + "/api/..."}, nil},
-		"dependency":              {[]string{"example.com/sdk/..."}, nil, []string{"example.com/sdk/api"}, nil},
-		"facade on a path":        {nil, []string{storage + "/..."}, []string{shop + "/core/facade"}, nil},
-		"part of one prohibition": {[]string{storage + "/...", storage + "/disk"}, nil, []string{storage + "/disk/..."}, []string{full(storage + "/disk")}},
-		"same pattern":            {nil, []string{storage + "/..."}, []string{storage + "/..."}, []string{full(storage + "/...")}},
-		"wider pattern":           {[]string{storage}, nil, []string{shop + "/..."}, []string{full(storage)}},
-		"import not prohibited":   {[]string{storage + "/..."}, nil, []string{shop + "/web"}, []string{unused(shop + "/web")}},
-		"no pattern prohibited":   {nil, nil, []string{storage + "/api"}, []string{unused(storage + "/api")}},
-		"foreign path":            {nil, []string{storage + "/..."}, []string{"example.com/sdk"}, []string{unused("example.com/sdk")}},
-		"traversal":               {[]string{storage + "/..."}, nil, []string{"../api"}, []string{invalid("../api")}},
-		"flag":                    {[]string{storage + "/..."}, nil, []string{"-x"}, []string{invalid("-x")}},
-		"inner ellipsis":          {[]string{storage + "/..."}, nil, []string{storage + "/a...i"}, []string{invalid(storage + "/a...i")}},
+		"public package":          {[]string{storage + "/..."}, []string{storage + "/..."}, nil, []string{storage + "/api"}, nil},
+		"public subtree":          {[]string{storage + "/..."}, nil, nil, []string{storage + "/api/..."}, nil},
+		"dependency":              {[]string{"example.com/sdk/..."}, nil, nil, []string{"example.com/sdk/api"}, nil},
+		"facade on a path":        {nil, []string{storage + "/..."}, nil, []string{shop + "/core/facade"}, nil},
+		"facade on a call path":   {nil, nil, []string{storage + "/..."}, []string{shop + "/core/facade"}, nil},
+		"call path fully covered": {nil, nil, []string{storage + "/..."}, []string{storage + "/..."}, []string{full(storage + "/...")}},
+		"call path foreign":       {nil, nil, []string{storage + "/..."}, []string{"example.com/sdk"}, []string{unused("example.com/sdk")}},
+		"part of one prohibition": {[]string{storage + "/...", storage + "/disk"}, nil, nil, []string{storage + "/disk/..."}, []string{full(storage + "/disk")}},
+		"same pattern":            {nil, []string{storage + "/..."}, nil, []string{storage + "/..."}, []string{full(storage + "/...")}},
+		"wider pattern":           {[]string{storage}, nil, nil, []string{shop + "/..."}, []string{full(storage)}},
+		"import not prohibited":   {[]string{storage + "/..."}, nil, nil, []string{shop + "/web"}, []string{unused(shop + "/web")}},
+		"no pattern prohibited":   {nil, nil, nil, []string{storage + "/api"}, []string{unused(storage + "/api")}},
+		"foreign path":            {nil, []string{storage + "/..."}, nil, []string{"example.com/sdk"}, []string{unused("example.com/sdk")}},
+		"traversal":               {[]string{storage + "/..."}, nil, nil, []string{"../api"}, []string{invalid("../api")}},
+		"flag":                    {[]string{storage + "/..."}, nil, nil, []string{"-x"}, []string{invalid("-x")}},
+		"inner ellipsis":          {[]string{storage + "/..."}, nil, nil, []string{storage + "/a...i"}, []string{invalid(storage + "/a...i")}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			requireMessages(t, 2, Rule{Scope: Scope{Layers: []string{"core"}}, ForbidImports: tc.imports, ForbidReachable: tc.reachable, PermitPackages: tc.permit}, tc.want...)
+			version := 2
+			if len(tc.callPaths) > 0 {
+				version = 3
+			}
+			requireMessages(t, version, Rule{
+				Scope:           Scope{Layers: []string{"core"}},
+				ForbidImports:   tc.imports,
+				ForbidReachable: tc.reachable,
+				ForbidCallPaths: tc.callPaths,
+				PermitPackages:  tc.permit,
+			}, tc.want...)
 		})
 	}
 }

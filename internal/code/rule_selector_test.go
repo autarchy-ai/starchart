@@ -211,3 +211,23 @@ func TestPolicyPermittedPackages(t *testing.T) {
 	requireActive(t, dir, policyModel(permitted("r", func(r *model.Rule) { r.Scope.Layers = []string{"store"} })),
 		"store/api/a.go:2 r path example.com/m/store/api -> example.com/m/store/disk at store/api/a.go:2:10")
 }
+
+// TestPolicyReachableTwoIntermediaries checks that a path through either
+// permitted package is accepted while a third route is rejected.
+func TestPolicyReachableTwoIntermediaries(t *testing.T) {
+	const store = policyModule + "/store"
+	dir := pathFixture(t, map[string]string{
+		"service/a/a.go":     importing("a", "facade/one", "facade/two"),
+		"service/b/b.go":     importing("b", "facade/one", "facade/bypass"),
+		"facade/one/o.go":    importing("one", "store/disk"),
+		"facade/two/t.go":    importing("two", "store/disk"),
+		"facade/bypass/b.go": importing("bypass", "store/disk"),
+		"store/disk/d.go":    "package disk\n",
+	})
+	rule := policyRule("r", false, func(r *model.Rule) {
+		r.ForbidReachable = []string{store + "/..."}
+		r.PermitPackages = []string{policyModule + "/facade/one", policyModule + "/facade/two"}
+	})
+	requireActive(t, dir, policyModel(rule),
+		"service/b/b.go:3 r path example.com/m/service/b -> example.com/m/facade/bypass at service/b/b.go:3:10 -> example.com/m/store/disk at facade/bypass/b.go:2:10")
+}

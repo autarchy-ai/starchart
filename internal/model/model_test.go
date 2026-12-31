@@ -121,7 +121,7 @@ func TestParseSchema(t *testing.T) {
 		location string
 	}{
 		{"unknown field", "version: 1\n", "version: 1\nunknown: true\n", `""`},
-		{"version", "version: 1", "version: 3", `"/version"`},
+		{"version", "version: 1", "version: 4", `"/version"`},
 		{"version type", "version: 1", "version: one", `"/version"`},
 		{"module pattern", "module: example.com/shop", "module: Example.com/Shop!", `"/module"`},
 		{"system text", "  name: Shop\n", "  name: \"\"\n", `"/system/name"`},
@@ -163,7 +163,7 @@ func TestParseSchema(t *testing.T) {
 }
 
 func TestParseSchemaFindingFields(t *testing.T) {
-	_, findings, err := Parse([]byte(strings.Replace(validYAML, "version: 1", "version: 3", 1)), "arch/model.yaml")
+	_, findings, err := Parse([]byte(strings.Replace(validYAML, "version: 1", "version: 4", 1)), "arch/model.yaml")
 	if err != nil || len(findings) != 1 {
 		t.Fatalf("Parse() = %v, %v, want one finding", findings, err)
 	}
