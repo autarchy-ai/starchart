@@ -6,7 +6,7 @@
 //	starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 //	starchart reserve -repo owner/name -issue N [-designs dir]
 //	starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
-//	starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]...
+//	starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]... [-contract REFERENCE=FILE]...
 //
 // The command checks the model, design records, and Go packages. The path,
 // call path and method rules use only the active Go build. Unresolved calls of
@@ -195,7 +195,7 @@ func parse(args []string, stderr io.Writer) (options, bool) {
 		_, _ = fmt.Fprintln(stderr, viewUsage)
 		_, _ = fmt.Fprintln(stderr, reserveUsage)
 		_, _ = fmt.Fprintln(stderr, inspectUsage)
-		_, _ = fmt.Fprintln(stderr, "usage: starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]...")
+		_, _ = fmt.Fprintln(stderr, systemUsage)
 		flags.PrintDefaults()
 	}
 	flags.StringVar(&opts.model, "model", defaultModel, "the path of the architecture model")
@@ -213,7 +213,7 @@ func parse(args []string, stderr io.Writer) (options, bool) {
 		_, _ = fmt.Fprintln(stderr, reserveUsage)
 		_, _ = fmt.Fprintln(stderr, viewUsage)
 		_, _ = fmt.Fprintln(stderr, inspectUsage)
-		_, _ = fmt.Fprintln(stderr, "usage: starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]...")
+		_, _ = fmt.Fprintln(stderr, systemUsage)
 		return options{}, false
 	}
 	opts.model, opts.designs = modulePath(opts.model), modulePath(opts.designs)

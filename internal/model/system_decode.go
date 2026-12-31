@@ -16,10 +16,14 @@ import (
 
 // Input validation rules are shared by parsers and system comparison diagnostics.
 const (
-	RuleResourceLimit  = "resource-limit"
-	RuleInvalidReport  = "invalid-report"
-	RuleInvalidModel   = "invalid-model"
-	RuleInvalidBinding = "invalid-binding"
+	RuleResourceLimit      = "resource-limit"
+	RuleInvalidReport      = "invalid-report"
+	RuleInvalidModel       = "invalid-model"
+	RuleInvalidBinding     = "invalid-binding"
+	RuleInvalidContract    = "invalid-contract"
+	RuleExternalReference  = "external-reference"
+	RuleAmbiguousOperation = "ambiguous-operation"
+	RuleUnsupportedVersion = "unsupported-version"
 )
 
 // Limits bound input processing before evidence comparison.
@@ -27,6 +31,7 @@ const (
 	ModelLimit     = 1 << 20
 	ReportLimit    = 8 << 20
 	BindingLimit   = 4 << 10
+	ContractLimit  = 8 << 20
 	AggregateLimit = 32 << 20
 	ImportLimit    = 100000
 	ResultLimit    = 1000

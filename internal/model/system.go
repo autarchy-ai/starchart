@@ -13,11 +13,11 @@ import (
 
 // System is the versioned policy for independently checked units.
 type System struct {
-	Version     string      `json:"version"`
-	Units       []Unit      `json:"units"`
-	Interfaces  []Interface `json:"interfaces"`
-	Permissions []Grant     `json:"permissions"`
-	Services    []Grant     `json:"services"`
+	Version     string        `json:"version"`
+	Units       []Unit        `json:"units"`
+	Interfaces  []Interface   `json:"interfaces"`
+	Permissions []Grant       `json:"permissions"`
+	Services    []ServiceLink `json:"services"`
 }
 
 // Unit identifies one native import root in a repository.
@@ -28,12 +28,14 @@ type Unit struct {
 	Root     string `json:"root"`
 }
 
-// Interface exposes exact imports or an opaque service reference.
+// Interface exposes exact imports or a service reference. Operations lists the
+// public operations of the service. Without it, the reference is opaque.
 type Interface struct {
-	Owner   string   `json:"owner"`
-	ID      string   `json:"id"`
-	Imports []string `json:"imports,omitempty"`
-	Service string   `json:"service,omitempty"`
+	Owner      string   `json:"owner"`
+	ID         string   `json:"id"`
+	Imports    []string `json:"imports,omitempty"`
+	Service    string   `json:"service,omitempty"`
+	Operations []string `json:"operations,omitempty"`
 }
 
 // Grant names a consumer and an owner-local interface.
@@ -41,6 +43,13 @@ type Grant struct {
 	Consumer  string `json:"consumer"`
 	Provider  string `json:"provider"`
 	Interface string `json:"interface"`
+}
+
+// ServiceLink declares the use of a service and the operations that the consumer requires.
+type ServiceLink struct {
+	Grant
+
+	Operations []string `json:"operations,omitempty"`
 }
 
 // Python is the language identifier for Python import packages.
@@ -125,10 +134,26 @@ func (s *System) Validate() error {
 	if err != nil {
 		return err
 	}
-	if err := validateGrants(s.Permissions, false, units, interfaces); err != nil {
+	if err := validateGrants(s.Permissions, units, interfaces, permissible); err != nil {
 		return err
 	}
-	return validateGrants(s.Services, true, units, interfaces)
+	links := make([]Grant, len(s.Services))
+	for i, link := range s.Services {
+		links[i] = link.Grant
+		if len(link.Operations) > 0 && len(interfaces[link.Provider+"/"+link.Interface].Operations) == 0 {
+			return invalid(RuleInvalidModel)
+		}
+	}
+	return validateGrants(links, units, interfaces, func(_, _ Unit, in Interface) bool { return in.Service != "" })
+}
+
+// permissible reports whether a permission can apply to an interface. Only an
+// import needs a consumer in the language of the provider.
+func permissible(consumer, provider Unit, in Interface) bool {
+	if in.Service != "" {
+		return len(in.Operations) > 0
+	}
+	return consumer.Language == provider.Language
 }
 func (s *System) unitIndex() (map[string]Unit, error) {
 	units := map[string]Unit{}
@@ -164,6 +189,9 @@ func (s *System) interfaceIndex(units map[string]Unit) (map[string]Interface, er
 		if _, exists := interfaces[key]; !ok || exists {
 			return nil, invalid(RuleInvalidModel)
 		}
+		if len(in.Operations) > 0 && (s.Version != "2" || in.Service == "") {
+			return nil, invalid(RuleInvalidModel)
+		}
 		if in.Service != "" {
 			if services[in.Service] {
 				return nil, invalid(RuleInvalidModel)
@@ -191,16 +219,13 @@ func (s *System) checkPublic(in Interface, u Unit, public map[string]bool) error
 	}
 	return nil
 }
-func validateGrants(grants []Grant, service bool, units map[string]Unit, interfaces map[string]Interface) error {
+func validateGrants(grants []Grant, units map[string]Unit, interfaces map[string]Interface, permitted func(consumer, provider Unit, in Interface) bool) error {
 	seen := map[Grant]bool{}
 	for _, g := range grants {
 		consumer, cok := units[g.Consumer]
 		provider, pok := units[g.Provider]
 		in, iok := interfaces[g.Provider+"/"+g.Interface]
-		if !cok || !pok || !iok || g.Consumer == g.Provider || seen[g] {
-			return invalid(RuleInvalidModel)
-		}
-		if service != (in.Service != "") || !service && consumer.Language != provider.Language {
+		if !cok || !pok || !iok || g.Consumer == g.Provider || seen[g] || !permitted(consumer, provider, in) {
 			return invalid(RuleInvalidModel)
 		}
 		seen[g] = true
