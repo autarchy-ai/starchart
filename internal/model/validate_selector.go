@@ -150,11 +150,12 @@ func (v *validator) checkPermits(r Rule) {
 		}
 		valid = append(valid, p)
 		prohibited := slices.ContainsFunc(r.ForbidImports, func(f string) bool { return overlap(p, f) })
-		if !prohibited && (len(r.ForbidReachable) == 0 || !overlap(p, v.model.Module+"/...")) {
+		hasPaths := len(r.ForbidReachable) > 0 || len(r.ForbidCallPaths) > 0
+		if !prohibited && (!hasPaths || !overlap(p, v.model.Module+"/...")) {
 			v.addf("rule %q permits %q, which it does not prohibit", r.ID, p)
 		}
 	}
-	prohibitions := slices.Concat(r.ForbidImports, r.ForbidReachable)
+	prohibitions := slices.Concat(r.ForbidImports, r.ForbidReachable, r.ForbidCallPaths)
 	slices.Sort(prohibitions)
 	for _, f := range slices.Compact(prohibitions) {
 		if coveredBy(valid, f) {

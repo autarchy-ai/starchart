@@ -1,5 +1,5 @@
-// Package schema holds the JSON schemas of the architecture model, versions 1
-// and 2, and validates a decoded model against them. Each schema states the structure
+// Package schema holds the JSON schemas of the architecture model, versions 1,
+// 2 and 3, and validates a decoded model against them. Each schema states the structure
 // of the model, and the checker adds the semantic rules that the schema
 // cannot express.
 package schema
@@ -31,6 +31,11 @@ var modelSchema []byte
 //go:embed model-v2.schema.json
 var modelV2Schema []byte
 
+// modelV3Schema is the JSON schema of the version 3 model.
+//
+//go:embed model-v3.schema.json
+var modelV3Schema []byte
+
 //go:embed decisions.schema.json
 var decisionsSchema []byte
 
@@ -48,6 +53,11 @@ var moduleCompiled = sync.OnceValues(func() (*jsonschema.Schema, error) { return
 //nolint:gochecknoglobals // Compile each embedded schema once for the process.
 var moduleV2Compiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
 	return compileAt(modelV2Schema, modelV2ID)
+})
+
+//nolint:gochecknoglobals // Compile each embedded schema once for the process.
+var moduleV3Compiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileAt(modelV3Schema, modelV3ID)
 })
 
 //nolint:gochecknoglobals // Compile each embedded schema once for the process.
@@ -90,7 +100,7 @@ func ValidateResolution(document any) ([]Violation, error) {
 // ValidateLayerDirectory applies the constraint of layers[].directory
 // in the schema of the model version to one value.
 func ValidateLayerDirectory(version int, directory string) ([]Violation, error) {
-	return validatePart(directory, compiledFor(version), func(model *jsonschema.Schema) *jsonschema.Schema {
+	return validatePart(directory, partCompiledFor(version), func(model *jsonschema.Schema) *jsonschema.Schema {
 		return model.Properties["layers"].Items2020.Properties["directory"]
 	})
 }
@@ -98,25 +108,43 @@ func ValidateLayerDirectory(version int, directory string) ([]Violation, error) 
 // ValidateComponentPackage applies the constraint of components[].packages[]
 // in the schema of the model version to one value.
 func ValidateComponentPackage(version int, pattern string) ([]Violation, error) {
-	return validatePart(pattern, compiledFor(version), func(model *jsonschema.Schema) *jsonschema.Schema {
+	return validatePart(pattern, partCompiledFor(version), func(model *jsonschema.Schema) *jsonschema.Schema {
 		return model.Properties["components"].Items2020.Properties["packages"].Items2020
 	})
 }
 
-// compiledFor returns the schema of a model version. The schema of version 1
-// applies when the version is not 2.
-func compiledFor(version any) func() (*jsonschema.Schema, error) {
-	if fmt.Sprint(version) == "2" {
+// partCompiledFor returns the schema whose direct property definitions apply
+// to layer directories and component packages for version. Version 3 shares
+// those definitions with version 2.
+func partCompiledFor(version int) func() (*jsonschema.Schema, error) {
+	if version >= 2 {
 		return moduleV2Compiled
 	}
 	return moduleCompiled
 }
 
+// compiledFor returns the schema of a model version. The schema of version 1
+// applies when the version is not 2 or 3.
+func compiledFor(version any) func() (*jsonschema.Schema, error) {
+	switch fmt.Sprint(version) {
+	case "2":
+		return moduleV2Compiled
+	case "3":
+		return moduleV3Compiled
+	default:
+		return moduleCompiled
+	}
+}
+
 // id is the identifier of the schema, as its $id states.
 const id = "https://github.com/autarchy-ai/starchart/schema/model.schema.json"
 
-// modelV2ID is the identifier of the version 2 schema. The decisions schema refers to it.
+// modelV2ID is the identifier of the version 2 schema. The decisions and
+// version 3 schemas refer to it.
 const modelV2ID = "https://github.com/autarchy-ai/starchart/schema/model-v2.schema.json"
+
+// modelV3ID is the identifier of the version 3 schema.
+const modelV3ID = "https://github.com/autarchy-ai/starchart/schema/model-v3.schema.json"
 
 // A Violation is one value of a model that breaks the schema.
 type Violation struct {
@@ -131,7 +159,7 @@ type Violation struct {
 const versionLocation = "/version"
 
 // Validate validates a model document against the schema of its version. The
-// schema of version 1 applies when the version is not 2. The document is the
+// schema of version 1 applies when the version is not 2 or 3. The document is the
 // result of decoding a YAML or JSON model into maps with string keys, slices
 // and scalars. Validate returns the violations in JSON pointer order, or
 // an error when the document has a value that JSON cannot hold.
@@ -141,7 +169,7 @@ func Validate(document any) ([]Violation, error) {
 	for i := range violations {
 		if violations[i].Location == versionLocation {
 			// One schema names only its own version.
-			violations[i].Message = "value must be the integer 1 or 2"
+			violations[i].Message = "value must be the integer 1, 2 or 3"
 		}
 	}
 	return violations, err

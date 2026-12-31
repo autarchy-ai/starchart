@@ -7,7 +7,7 @@ The [command reference](../docs/model.md#command) gives the flags and all exit s
 Related designs describe the other boundaries:
 
 - [Decision 0005](../docs/decisions/0005-design-number-reservations.md#data-flow) describes the reservation tags and the token of `starchart reserve`. Decision [0020](../docs/decisions/0020-issue-numbers-as-design-numbers.md) keeps that mechanism. The ordinary check reads no token.
-- [Path and method rules](architecture-policy.md#data-flow) describes the additional load for one active build.
+- [Path, call and method rules](architecture-policy.md#data-flow) describes the additional load for one active build.
 - [Exported APIs](exported-api.md#data-flow) describes the loads for the declared build configurations.
 
 ## Data flow
@@ -79,7 +79,7 @@ If the Go command cannot get the [toolchain that the module selects](inspection.
 For the ordinary load, `GOPACKAGESDRIVER` or a `gopackagesdriver` program in `PATH` can replace the Go command.
 
 The caller must trust that program. Set `GOPACKAGESDRIVER=off` to prevent its use.
-The load for path and method rules and the loads for exported APIs always set this value.
+The load for path, call and method rules and the loads for exported APIs always set this value.
 
 ## Target selection
 
@@ -88,7 +88,7 @@ The [code checks](../docs/model.md#code-checks) describe the additional loads fo
 
 Those loads change only `GOOS`, `GOARCH` and `CGO_ENABLED`. They do not try other build tags.
 
-The path and method rules use only the active target.
+The path, call and method rules use only the active target.
 The comparison of exported APIs uses only the [declared configurations](exported-api.md#configurations).
 [Check each target](../docs/check-module.md#check-each-target) gives the commands for more targets.
 
@@ -149,8 +149,9 @@ An import that has no purpose, for example a blank import, still counts as a use
 | A Go file exists that no load reads, or the check cannot list a directory | An `unread-path` finding and status `1`. |
 | A `depends_on` or `external` entry has no use in the code | An `unused-dependency` finding and status `1`. |
 | The module has no Go files | No packages to check. Component packages, `depends_on` entries and `external` entries in the model still give findings. |
-| The build for path and method rules is incomplete | An error and status `1`. |
+| The build for path, call and method rules is incomplete | An error and status `1`. |
 | An interface file is malformed, or a load for a declared configuration fails | An error and status `1`. |
+| A call path rule reaches a call without a known target | A separate list on standard error. Status stays `0` by default, or `1` with `-fail-on-unresolved`. |
 | The check is complete and has no findings | `starchart: no findings` on standard output and status `0`. |
 
 These limits give no finding and no message:
@@ -163,7 +164,8 @@ These limits give no finding and no message:
 - The check skips `vendor` and `testdata` directories, nested modules, and names that start with `.` or `_`.
 - The check does not follow a symbolic link to a directory of Go source.
 - The check does not examine files that are not Go files, for example assembly files.
-- The path and method rules do not examine other targets.
+- The path, call and method rules do not examine other targets.
+- The call path rules do not examine calls that a dependency, reflection or assembly makes.
 
 Thus status `0` applies only to the selected flags and Go environment.
 
@@ -177,7 +179,7 @@ Thus status `0` applies only to the selected flags and Go environment.
 ## Assumptions for CI runs
 
 - The job supplies the base files and the reservations file. An incorrect base revision can hide a structural change.
-- The job selects each target that the path and method rules must protect.
+- The job selects each target that the path, call and method rules must protect.
 - A job for code that is not trusted needs isolation, no credentials and limited network access. The [inspection controls](inspection.md#data-flow-and-protection) give the reasons.
 - A pull request can change the model, the `Makefile` and the workflow that check it. Review of these files is a necessary control.
 

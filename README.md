@@ -5,7 +5,9 @@ For example, you can let a service use a database adapter and keep the database 
 
 Define the layers, package owners and permitted dependencies in [one YAML model](architecture/model.yaml).
 When an import breaks a rule, Starchart reports the source location, the rule and a suggested fix.
+
 A version 2 model can also forbid [indirect import paths and method uses](docs/check-module.md#forbid-paths-and-methods).
+A version 3 model can also require an intermediary on [direct call paths](docs/check-module.md#require-an-intermediary).
 
 It can also compare the exported Go API of each package with [a declared interface](docs/check-module.md#declare-the-exported-api).
 

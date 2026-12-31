@@ -3,9 +3,9 @@
 //
 // A model describes one Go module: its C4 context and containers, the layers
 // that own its directories, the components that own its packages, and the
-// rules that forbid imports, symbols, import paths and methods in parts of the
-// code. It can also declare the builds with declared Go interfaces. The format
-// has versions 1 and 2, which docs/model.md describes.
+// rules that forbid imports, symbols, import paths, call paths and methods in
+// parts of the code. It can also declare the builds with declared Go interfaces.
+// The format has versions 1, 2 and 3, which docs/model.md describes.
 package model
 
 import (
@@ -45,10 +45,10 @@ type Model struct {
 	// TestSupport are the packages that only test files and other test
 	// support packages can import.
 	TestSupport []string `yaml:"test_support"`
-	// Rules forbid imports, symbols, import paths and methods in parts of the code.
+	// Rules forbid imports, symbols, import paths, call paths and methods in parts of the code.
 	Rules []Rule `yaml:"rules"`
 	// APIConfigurations are the builds whose exported APIs have declared
-	// interfaces. Only version 2 has them.
+	// interfaces. Versions 2 and 3 have them.
 	APIConfigurations []APIConfiguration `yaml:"api_configurations"`
 }
 
@@ -112,9 +112,10 @@ type Component struct {
 	Modules []string `yaml:"modules"`
 }
 
-// A Rule forbids imports, symbols, import paths and methods in a scope of the
-// code. Version 1 has only the import and symbol prohibitions, the layers of
-// the scope and the excepted components.
+// A Rule forbids imports, symbols, import paths, call paths and methods in a
+// scope of the code. Version 1 has only the import and symbol prohibitions,
+// the layers of the scope and the excepted components. Version 3 adds
+// ForbidCallPaths.
 type Rule struct {
 	ID          string `yaml:"id"`
 	Description string `yaml:"description"`
@@ -127,12 +128,15 @@ type Rule struct {
 	// ForbidReachable are package patterns in the module that no package in
 	// scope can reach through imports of the active build.
 	ForbidReachable []string `yaml:"forbid_reachable"`
+	// ForbidCallPaths are package patterns in the module that no package in
+	// scope can reach through direct calls of the active build.
+	ForbidCallPaths []string `yaml:"forbid_call_paths"`
 	// ForbidMethods are the methods that no file in scope can use in the
 	// active build.
 	ForbidMethods []Method `yaml:"forbid_methods"`
-	// PermitPackages are the import patterns that ForbidImports and
-	// ForbidReachable of this rule do not include. A forbidden path cannot go
-	// through them.
+	// PermitPackages are the import patterns that ForbidImports,
+	// ForbidReachable and ForbidCallPaths of this rule do not include. A
+	// forbidden path cannot go through them.
 	PermitPackages []string `yaml:"permit_packages"`
 	// Fix states how to correct a finding of the rule.
 	Fix string `yaml:"fix"`

@@ -163,6 +163,7 @@ Each entry has the name of the model field, the ID of its layer, component or ru
 | `rules.forbid_imports` | Rule | Pattern |
 | `rules.forbid_symbols` | Rule | Symbol |
 | `rules.forbid_reachable` | Rule | Pattern |
+| `rules.forbid_call_paths` | Rule | Pattern |
 | `rules.forbid_methods` | Rule | Method |
 | `rules.except_components`, for a rule in one model | Rule | Component ID |
 | `rules.except_test_components`, for a rule in one model | Rule | Component ID |
@@ -207,6 +208,7 @@ A finding that both views contain is not in the report.
 | `runtime behavior` | The trial runs no code. |
 | `symbol rules` | The inventory has no symbol uses. |
 | `import path rules` | `forbid_reachable` applies to paths. |
+| `call path rules` | The inventory has no calls. |
 | `method rules` | The inventory has no method uses. |
 | `exported APIs` | The trial does not load the declared build configurations. |
 | `test files` | The inventory has production files only. |
@@ -304,7 +306,7 @@ gaps []
 testSupport []
 assumption omitted "example.com/m/client" "example.com/m/store"
     site "client/client.go":3:10
-unevaluated ["compilation","tests","runtime behavior","symbol rules","import path rules","method rules","exported APIs","test files","files outside this build","component patterns without a package","unused dependencies","owners of test support packages","design records"]
+unevaluated ["compilation","tests","runtime behavior","symbol rules","import path rules","call path rules","method rules","exported APIs","test files","files outside this build","component patterns without a package","unused dependencies","owners of test support packages","design records"]
 import removed "example.com/m/client" "example.com/m/store"
     site "client/client.go":3:10
 cycleChange "existing" cause=null

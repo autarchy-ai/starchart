@@ -263,7 +263,7 @@ func TestTrialPolicyFields(t *testing.T) {
 		Rules: []model.Rule{{
 			ID: "r", Description: "Text.", Scope: model.Scope{Layers: []string{"l"}, TestFiles: true}, ExceptComponents: []string{"c"},
 			ExceptPackages: []string{"x"}, ExceptTestComponents: []string{"t"}, PermitPackages: []string{"ok"},
-			ForbidImports: []string{"i"}, ForbidSymbols: []string{"s"}, ForbidReachable: []string{"a"},
+			ForbidImports: []string{"i"}, ForbidSymbols: []string{"s"}, ForbidReachable: []string{"a"}, ForbidCallPaths: []string{"cp"},
 			ForbidMethods: []model.Method{{Package: "p", Receiver: "R", Name: "M"}},
 		}},
 	}
@@ -274,7 +274,7 @@ func TestTrialPolicyFields(t *testing.T) {
 		{"rules.permit_packages", "r", "ok"}, {"test_modules", "", "tm"},
 	}, permissions(m, m))
 	wantDiff(t, "restrictions", []PolicyEntry{
-		{"layers.isolated", "l", "true"}, {"rules.forbid_imports", "r", "i"}, {"rules.forbid_methods", "r", "p.R.M"},
+		{"layers.isolated", "l", "true"}, {"rules.forbid_call_paths", "r", "cp"}, {"rules.forbid_imports", "r", "i"}, {"rules.forbid_methods", "r", "p.R.M"},
 		{"rules.forbid_reachable", "r", "a"}, {"rules.forbid_symbols", "r", "s"}, {"rules.scope.layers", "r", "l"}, {"rules.scope.test_files", "r", "true"},
 	}, restrictions(m, m))
 	m.Layers[0].Isolated, m.Rules[0].Scope.TestFiles = false, false
@@ -402,7 +402,7 @@ func TestTrialKeepsInputs(t *testing.T) {
 
 func TestTrialUnevaluated(t *testing.T) {
 	want := []string{
-		"compilation", "tests", "runtime behavior", "symbol rules", "import path rules", "method rules", "exported APIs", "test files", "files outside this build",
+		"compilation", "tests", "runtime behavior", "symbol rules", "import path rules", "call path rules", "method rules", "exported APIs", "test files", "files outside this build",
 		"component patterns without a package", "unused dependencies", "owners of test support packages", "design records",
 	}
 	build := trialBuild("p/client>p/store")

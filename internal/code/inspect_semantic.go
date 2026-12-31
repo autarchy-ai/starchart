@@ -17,6 +17,11 @@ type InspectionIdentity struct {
 	ForTest *string `json:"forTest"`
 }
 
+// Selector converts the identity to a comparable map key.
+func (id InspectionIdentity) Selector() InspectionSelector {
+	return InspectionEndpoint{Path: id.Path, Variant: id.Variant, ForTest: id.ForTest}.Selector()
+}
+
 // InspectionSite is a physical identifier position in the selected module.
 type InspectionSite struct {
 	File   string `json:"file"`

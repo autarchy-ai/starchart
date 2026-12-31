@@ -2,14 +2,16 @@
 //
 // All forms use the module root as the working directory.
 //
-//	starchart [-model path] [-designs dir] [-base-model path] [-base-designs path] [-reservations path] [-code=false]
+//	starchart [-model path] [-designs dir] [-base-model path] [-base-designs path] [-reservations path] [-code=false] [-fail-on-unresolved]
 //	starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 //	starchart reserve -repo owner/name -issue N [-designs dir]
-//	starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+//	starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | (-component ID | -edge FROM:TO) -breaks | [-edge FROM:TO] [-omit PATH:PATH... | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 //	starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]...
 //
-// The command checks the model, design records, and Go packages. The path and
-// method rules of model version 2 use only the active Go build. The API
+// The command checks the model, design records, and Go packages. The path,
+// call path and method rules use only the active Go build. Unresolved calls of
+// a call path rule appear on standard error after findings; they do not change
+// the exit status unless -fail-on-unresolved is set. The API
 // configurations of the model select the builds for which the command compares
 // the exported Go APIs with their declared interfaces. The
 // -code=false flag skips the package check. The -base-model and -base-designs
@@ -71,8 +73,9 @@
 // Each JSON report has its own version. See docs/model.md.
 // External packages can terminate a path but cannot supply outgoing edges.
 //
-// The check exits with status 0 when it has no findings. It exits with
-// status 1 when it reports findings or an error. The reserve command exits
+// The check exits with status 0 when it has no findings (and no unresolved
+// calls when -fail-on-unresolved is set). It exits with status 1 when it
+// reports findings, unresolved calls with -fail-on-unresolved, or an error. The reserve command exits
 // with status 0 when it prints the reserved number and status 1 on error.
 // Inspection exits with status 0 for a complete report and 1 on error. With
 // -reject-new-cycles, a new or expanded cycle gives status 1 after the report.
@@ -113,12 +116,13 @@ const defaultModel = "architecture/model.yaml"
 
 // options are the parsed command-line flags.
 type options struct {
-	model        string
-	designs      string
-	baseModel    string
-	baseDesigns  string
-	reservations string
-	code         bool
+	model            string
+	designs          string
+	baseModel        string
+	baseDesigns      string
+	reservations     string
+	code             bool
+	failOnUnresolved bool
 }
 
 // environment is the input of the command from the process, other than the
@@ -148,7 +152,7 @@ func run(ctx context.Context, args []string, fsys fs.FS, dir string, env environ
 	if !ok {
 		return 2
 	}
-	findings, err := check(ctx, opts, fsys, dir)
+	result, err := check(ctx, opts, fsys, dir)
 	if err == nil {
 		err = ctx.Err()
 	}
@@ -156,9 +160,25 @@ func run(ctx context.Context, args []string, fsys fs.FS, dir string, env environ
 		_, _ = fmt.Fprintf(stderr, "starchart: %v\n", err)
 		return 1
 	}
-	if len(findings) > 0 {
-		writeFindings(stderr, findings)
+	return writeCheckResult(stdout, stderr, result, opts.failOnUnresolved)
+}
+
+func writeCheckResult(stdout, stderr io.Writer, result checkResult, failOnUnresolved bool) int {
+	if len(result.findings) > 0 {
+		writeFindings(stderr, result.findings)
+		if len(result.unresolved) > 0 {
+			_ = writeUnresolved(stderr, result.unresolved)
+		}
 		return 1
+	}
+	if len(result.unresolved) > 0 {
+		if err := writeUnresolved(stderr, result.unresolved); err != nil {
+			_, _ = fmt.Fprintf(stderr, "starchart: write output: %v\n", err)
+			return 1
+		}
+		if failOnUnresolved {
+			return 1
+		}
 	}
 	if err := writeComplete(stdout, []byte("starchart: no findings\n")); err != nil {
 		_, _ = fmt.Fprintf(stderr, "starchart: write output: %v\n", err)
@@ -172,7 +192,7 @@ func parse(args []string, stderr io.Writer) (options, bool) {
 	flags := flag.NewFlagSet("starchart", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	flags.Usage = func() {
-		_, _ = fmt.Fprintln(stderr, "usage: starchart [-model path] [-designs dir] [-base-model path -base-designs path] [-reservations path] [-code=false]")
+		_, _ = fmt.Fprintln(stderr, "usage: starchart [-model path] [-designs dir] [-base-model path -base-designs path] [-reservations path] [-code=false] [-fail-on-unresolved]")
 		_, _ = fmt.Fprintln(stderr, viewUsage)
 		_, _ = fmt.Fprintln(stderr, reserveUsage)
 		_, _ = fmt.Fprintln(stderr, inspectUsage)
@@ -184,12 +204,13 @@ func parse(args []string, stderr io.Writer) (options, bool) {
 	flags.StringVar(&opts.baseModel, "base-model", "", "the path of the model at the base revision")
 	flags.StringVar(&opts.baseDesigns, "base-designs", "", "a file that lists the design record names at the base revision")
 	flags.StringVar(&opts.reservations, "reservations", "", "a file that lists the reservation tags of design numbers")
-	flags.BoolVar(&opts.code, "code", true, "Check Go packages. Version 2 path and method rules use only the active build.")
+	flags.BoolVar(&opts.code, "code", true, "Check Go packages. Path, call path and method rules use only the active build.")
+	flags.BoolVar(&opts.failOnUnresolved, "fail-on-unresolved", false, "Exit with status 1 when a call path rule reports unresolved calls.")
 	if err := flags.Parse(args); err != nil {
 		return options{}, false
 	}
 	if flags.NArg() != 0 || (opts.baseModel == "") != (opts.baseDesigns == "") {
-		_, _ = fmt.Fprintln(stderr, "usage: starchart [-model path] [-designs dir] [-base-model path -base-designs path] [-reservations path] [-code=false]")
+		_, _ = fmt.Fprintln(stderr, "usage: starchart [-model path] [-designs dir] [-base-model path -base-designs path] [-reservations path] [-code=false] [-fail-on-unresolved]")
 		_, _ = fmt.Fprintln(stderr, reserveUsage)
 		_, _ = fmt.Fprintln(stderr, viewUsage)
 		_, _ = fmt.Fprintln(stderr, inspectUsage)
@@ -209,51 +230,60 @@ func modulePath(name string) string {
 	return filepath.ToSlash(filepath.Clean(name))
 }
 
-// check returns the findings of the model, the design records and the code.
+type checkResult struct {
+	findings   []finding.Finding
+	unresolved []finding.Finding
+}
+
+// check returns the findings of the model, the design records and the code,
+// together with any unresolved calls of call path rules.
 // It checks the semantics of the model only when the model meets the schema,
 // and the code only when the model has no defect. Findings of the design
 // records do not stop the code check.
-func check(ctx context.Context, opts options, fsys fs.FS, dir string) ([]finding.Finding, error) {
+func check(ctx context.Context, opts options, fsys fs.FS, dir string) (checkResult, error) {
 	m, findings, err := validatedModel(fsys, opts.model)
 	if err != nil {
-		return nil, err
+		return checkResult{}, err
 	}
 	validModel := len(findings) == 0
 	recordFindings, err := checkRecords(fsys, opts)
 	if err != nil {
-		return nil, err
+		return checkResult{}, err
 	}
 	findings = append(findings, recordFindings...)
 	if m != nil && opts.baseModel != "" {
 		changeFindings, changeErr := checkChange(fsys, opts, m)
 		if changeErr != nil {
-			return nil, changeErr
+			return checkResult{}, changeErr
 		}
 		findings = append(findings, changeFindings...)
 	}
 	if !validModel || !opts.code {
-		return finding.Sort(findings), nil
+		return checkResult{findings: finding.Sort(findings)}, nil
 	}
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return checkResult{}, ctx.Err()
 	}
 	g, err := code.Load(ctx, dir)
 	if err != nil {
-		return nil, err
+		return checkResult{}, err
 	}
 	if err = ctx.Err(); err != nil {
-		return nil, err
+		return checkResult{}, err
 	}
 	findings = append(findings, code.Check(m, opts.model, g)...)
 	active, err := code.CheckActive(ctx, dir, m)
 	if err != nil {
-		return nil, err
+		return checkResult{}, err
 	}
 	interfaces, err := code.CheckAPI(ctx, dir, m, opts.model, fsys)
 	if err != nil {
-		return nil, err
+		return checkResult{}, err
 	}
-	return finding.Sort(slices.Concat(findings, active, interfaces)), nil
+	return checkResult{
+		findings:   finding.Sort(slices.Concat(findings, active.Findings, interfaces)),
+		unresolved: active.Unresolved,
+	}, nil
 }
 
 // checkChange compares the model with the base model. The base files can sit
@@ -335,6 +365,18 @@ func writeFindings(w io.Writer, findings []finding.Finding) {
 		}
 	}
 	_, _ = fmt.Fprintf(w, "starchart: %d %s\n", len(findings), plural(len(findings), "finding", "findings"))
+}
+
+// writeUnresolved writes the escaped unresolved call items and their count.
+// Unlike writeFindings, it returns write errors so status 0 cannot mask a
+// truncated unresolved list.
+func writeUnresolved(w io.Writer, unresolved []finding.Finding) error {
+	for _, u := range unresolved {
+		if err := writeComplete(w, []byte(safeFinding(u)+"\n")); err != nil {
+			return err
+		}
+	}
+	return writeComplete(w, fmt.Appendf(nil, "starchart: %d %s\n", len(unresolved), plural(len(unresolved), "unresolved call", "unresolved calls")))
 }
 
 // plural returns one when n is 1, and many otherwise.

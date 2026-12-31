@@ -88,6 +88,7 @@ func sameRule(a, b Rule) bool {
 		sameStrings(a.ForbidImports, b.ForbidImports) &&
 		sameStrings(a.ForbidSymbols, b.ForbidSymbols) &&
 		sameStrings(a.ForbidReachable, b.ForbidReachable) &&
+		sameStrings(a.ForbidCallPaths, b.ForbidCallPaths) &&
 		sameItems(a.ForbidMethods, b.ForbidMethods, Method.String, sameMethod) &&
 		sameStrings(a.PermitPackages, b.PermitPackages) &&
 		sameStrings(a.ExceptComponents, b.ExceptComponents) &&

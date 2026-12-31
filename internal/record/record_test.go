@@ -158,9 +158,11 @@ func TestCheckChangeVersionTwoRules(t *testing.T) {
 		head *model.Model
 		want int
 	}{
-		"text":      {modelOf(2, func(r *model.Rule) { r.Description, r.Fix = "Text.", "Fix." }), 0},
-		"version":   {modelOf(1, func(*model.Rule) {}), 1},
-		"reachable": {modelOf(2, func(r *model.Rule) { r.ForbidReachable = nil }), 1},
+		"text":       {modelOf(2, func(r *model.Rule) { r.Description, r.Fix = "Text.", "Fix." }), 0},
+		"version":    {modelOf(1, func(*model.Rule) {}), 1},
+		"version 3":  {modelOf(3, func(*model.Rule) {}), 1},
+		"reachable":  {modelOf(2, func(r *model.Rule) { r.ForbidReachable = nil }), 1},
+		"call paths": {modelOf(2, func(r *model.Rule) { r.ForbidCallPaths = []string{"example.com/m/store"} }), 1},
 		"method": {modelOf(2, func(r *model.Rule) {
 			r.ForbidMethods = []model.Method{{Package: "example.com/m/api", Receiver: "Other", Name: "Delete"}}
 		}), 1},

@@ -52,7 +52,7 @@ func TestValidateValid(t *testing.T) {
 
 func TestValidateViolations(t *testing.T) {
 	doc := validDocument()
-	doc["version"] = 3
+	doc["version"] = 4
 	doc["extra"] = true
 	doc["layers"] = []any{
 		map[string]any{"id": "Core", "directory": "internal/core", "description": "Rules.", "uses": []any{}, "external": []any{}},
@@ -106,18 +106,27 @@ func versionTwoDocument() (doc, rule map[string]any) {
 	return doc, rule
 }
 
+// versionThreeDocument returns a version 3 model with forbid_call_paths.
+func versionThreeDocument() (doc, rule map[string]any) {
+	doc, rule = versionTwoDocument()
+	doc["version"] = 3
+	rule["forbid_call_paths"] = []any{"example.com/shop/internal/store/..."}
+	return doc, rule
+}
+
 func TestValidateModelVersions(t *testing.T) {
 	two, _ := versionTwoDocument()
-	for _, doc := range []any{validDocument(), two} {
+	three, _ := versionThreeDocument()
+	for _, doc := range []any{validDocument(), two, three} {
 		if violations, err := Validate(doc); err != nil || len(violations) != 0 {
 			t.Errorf("Validate(%v) = %v, %v, want no violations", doc, violations, err)
 		}
 	}
-	for _, version := range []any{nil, 0, 3, "1", "2", 2.5, true, []any{2}} {
+	for _, version := range []any{nil, 0, 4, "1", "2", "3", 2.5, true, []any{2}} {
 		doc := validDocument()
 		doc["version"] = version
 		violations, err := Validate(doc)
-		want := []Violation{{Location: "/version", Message: "value must be the integer 1 or 2"}}
+		want := []Violation{{Location: "/version", Message: "value must be the integer 1, 2 or 3"}}
 		if diff := cmp.Diff(want, violations); err != nil || diff != "" {
 			t.Errorf("Validate() of version %v: error = %v, violations (-want +got):\n%s", version, err, diff)
 		}
@@ -127,6 +136,98 @@ func TestValidateModelVersions(t *testing.T) {
 			t.Errorf("Validate(%v) = %v, %v, want violations", doc, violations, err)
 		}
 	}
+}
+
+func TestValidateVersionThreeRules(t *testing.T) {
+	const callPaths = "forbid_call_paths"
+	for name, tc := range map[string]struct {
+		change   func(rule map[string]any)
+		location string
+	}{
+		"call paths only": {func(r map[string]any) { delete(r, "forbid_reachable"); delete(r, "forbid_methods") }, ""},
+		"with permit":     {func(r map[string]any) { r["permit_packages"] = []any{"example.com/shop/internal/facade"} }, ""},
+		"no prohibition": {func(r map[string]any) {
+			delete(r, "forbid_reachable")
+			delete(r, "forbid_methods")
+			delete(r, callPaths)
+		}, "/rules/0"},
+		"unknown field": {func(r map[string]any) { r["forbid_calls"] = []any{"x"} }, "/rules/0"},
+		"empty list":    {func(r map[string]any) { r[callPaths] = []any{} }, "/rules/0/forbid_call_paths"},
+		"pattern twice": {func(r map[string]any) { r[callPaths] = []any{"a.b/c", "a.b/c"} }, "/rules/0/forbid_call_paths"},
+		"pattern type":  {func(r map[string]any) { r[callPaths] = []any{1} }, "/rules/0/forbid_call_paths/0"},
+		"pattern space": {func(r map[string]any) { r[callPaths] = []any{"a b"} }, "/rules/0/forbid_call_paths/0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			doc, rule := versionThreeDocument()
+			tc.change(rule)
+			requireRuleLocation(t, doc, tc.location)
+		})
+	}
+	v1 := validDocument()
+	v2, v2Rule := versionTwoDocument()
+	v1Rule, ok := v1["rules"].([]any)[0].(map[string]any)
+	if !ok {
+		t.Fatal("validDocument rule has unexpected type")
+	}
+	v1Rule[callPaths] = []any{"example.com/shop/internal/store"}
+	v2Rule[callPaths] = []any{"example.com/shop/internal/store"}
+	requireRuleLocation(t, v1, "/rules/0")
+	requireRuleLocation(t, v2, "/rules/0")
+}
+
+func requireRuleLocation(t *testing.T, doc map[string]any, want string) {
+	t.Helper()
+	violations, err := Validate(doc)
+	if err != nil {
+		t.Fatalf("Validate() error = %v", err)
+	}
+	if want == "" {
+		if len(violations) != 0 {
+			t.Errorf("Validate() = %v, want no violations", violations)
+		}
+		return
+	}
+	if len(violations) == 0 || violations[0].Location != want {
+		t.Errorf("Validate() = %v, want violation at %q", violations, want)
+	}
+}
+
+func TestVersionThreeMatchesVersionTwoProperties(t *testing.T) {
+	v2Top, v2Rule := decodeSchemaKeys(t, modelV2Schema)
+	v3Top, v3Rule := decodeSchemaKeys(t, modelV3Schema)
+	if diff := cmp.Diff(v2Top, v3Top); diff != "" {
+		t.Errorf("top-level schema properties (-v2 +v3):\n%s", diff)
+	}
+	v2Rule["forbid_call_paths"] = true
+	if diff := cmp.Diff(v2Rule, v3Rule); diff != "" {
+		t.Errorf("rule schema properties (-v2+forbid_call_paths +v3):\n%s", diff)
+	}
+}
+
+func decodeSchemaKeys(t *testing.T, data []byte) (top, rule map[string]bool) {
+	t.Helper()
+	var doc struct {
+		Properties map[string]json.RawMessage `json:"properties"`
+	}
+	if err := json.Unmarshal(data, &doc); err != nil {
+		t.Fatal(err)
+	}
+	var rules struct {
+		Items struct {
+			Properties map[string]json.RawMessage `json:"properties"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal(doc.Properties["rules"], &rules); err != nil {
+		t.Fatal(err)
+	}
+	top, rule = map[string]bool{}, map[string]bool{}
+	for k := range doc.Properties {
+		top[k] = true
+	}
+	for k := range rules.Items.Properties {
+		rule[k] = true
+	}
+	return top, rule
 }
 
 func TestValidateVersionTwoRules(t *testing.T) {
@@ -436,16 +537,17 @@ func TestCachedSchemaCompilationFailure(t *testing.T) {
 // not change the result of each other. The race detector checks the shared data.
 func TestValidateConcurrent(t *testing.T) {
 	two, _ := versionTwoDocument()
-	three := validDocument()
-	three["version"] = 3
-	want := [][]Violation{nil, nil, {{Location: "/version", Message: "value must be the integer 1 or 2"}}}
+	three, _ := versionThreeDocument()
+	four := validDocument()
+	four["version"] = 4
+	want := [][]Violation{nil, nil, nil, {{Location: "/version", Message: "value must be the integer 1, 2 or 3"}}}
 	var group sync.WaitGroup
 	for range 8 {
 		group.Go(func() {
-			for i := range 30 {
-				doc := []any{validDocument(), two, three}[i%3]
+			for i := range 40 {
+				doc := []any{validDocument(), two, three, four}[i%4]
 				violations, err := Validate(doc)
-				if diff := cmp.Diff(want[i%3], violations); err != nil || diff != "" {
+				if diff := cmp.Diff(want[i%4], violations); err != nil || diff != "" {
 					t.Errorf("Validate(%v): error = %v, violations (-want +got):\n%s", doc, err, diff)
 				}
 			}
@@ -492,8 +594,10 @@ func TestValidateModelParts(t *testing.T) {
 	}{
 		{"version 1 layer directory", layerDirectory(1), []string{"internal/my-core"}, []string{"internal/v2", "."}},
 		{"version 2 layer directory", layerDirectory(2), []string{"internal/my-core", "."}, []string{"internal/v2", "./", "..", "./api", "/"}},
+		{"version 3 layer directory", layerDirectory(3), []string{"internal/my-core", "."}, []string{"internal/v2", "./", "..", "./api", "/"}},
 		{"version 1 component package", componentPackage(1), []string{"example.com/m/v2/..."}, []string{"example.com/m/a+b"}},
 		{"version 2 component package", componentPackage(2), []string{"example.com/m/a+b"}, []string{"example.com/m/a b"}},
+		{"version 3 component package", componentPackage(3), []string{"example.com/m/a+b"}, []string{"example.com/m/a b"}},
 	} {
 		for _, valid := range tc.valid {
 			if v, err := tc.validate(valid); err != nil || len(v) > 0 {

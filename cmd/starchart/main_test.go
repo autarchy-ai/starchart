@@ -13,6 +13,8 @@ import (
 	"testing/fstest"
 
 	"github.com/google/go-cmp/cmp"
+
+	"github.com/autarchy-ai/starchart/internal/finding"
 )
 
 // fixtureModel is a valid model with no rules and no code to check.
@@ -303,8 +305,100 @@ func TestCheckCanceledBeforeCode(t *testing.T) {
 	}
 	opts := options{model: "architecture/model.yaml", designs: "architecture/designs", code: true}
 	got, err := check(ctx, opts, fsys, t.TempDir())
-	if !errors.Is(err, context.Canceled) || got != nil {
-		t.Errorf("check() = %v, %v, want nil, context.Canceled", got, err)
+	if !errors.Is(err, context.Canceled) || len(got.findings) != 0 || len(got.unresolved) != 0 {
+		t.Errorf("check() = %v, %v, want empty result, context.Canceled", got, err)
+	}
+}
+
+func TestWriteUnresolvedEscapes(t *testing.T) {
+	var buf bytes.Buffer
+	items := []finding.Finding{
+		{Location: "service/s.go:10", Rule: "r\x1b[31m", Message: "unresolved dynamic-call\nline", Fix: "Examine\rthe target."},
+	}
+	if err := writeUnresolved(&buf, items); err != nil {
+		t.Fatalf("writeUnresolved() error = %v", err)
+	}
+	out := buf.String()
+	if strings.ContainsAny(out, "\x1b\r") || !strings.Contains(out, "starchart: 1 unresolved call\n") {
+		t.Errorf("writeUnresolved() = %q, want escaped output and count", out)
+	}
+	buf.Reset()
+	if err := writeUnresolved(&buf, append(items, finding.Finding{Location: "service/s.go:11", Rule: "r", Message: "m", Fix: "f"})); err != nil {
+		t.Fatalf("writeUnresolved() error = %v", err)
+	}
+	if !strings.Contains(buf.String(), "starchart: 2 unresolved calls\n") {
+		t.Errorf("writeUnresolved() = %q, want plural count", buf.String())
+	}
+}
+
+func TestWriteUnresolvedError(t *testing.T) {
+	items := []finding.Finding{{Location: "service/s.go:10", Rule: "r", Message: "m", Fix: "f"}}
+	if err := writeUnresolved(failWriter{}, items); err == nil {
+		t.Fatal("writeUnresolved() error = nil, want write error")
+	}
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "go.mod"), "module example.com/m\n\ngo 1.24\n")
+	if err := os.MkdirAll(filepath.Join(dir, "service"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "store"), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "service/s.go"), "package service\nfunc Run(f func()) { f() }\n")
+	writeFile(t, filepath.Join(dir, "store/s.go"), "package store\nfunc Save() {}\n")
+	v3Model := `version: 3
+module: example.com/m
+system:
+  id: app
+  name: App
+  description: App.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: srv
+    name: Server
+    technology: Go
+    description: Runs.
+layers:
+  - id: service
+    directory: service
+    description: Service.
+    uses: [store]
+    external: []
+  - id: store
+    directory: store
+    description: Store.
+    uses: []
+    external: []
+components:
+  - id: service
+    containers: [srv]
+    description: Service.
+    packages: [example.com/m/service]
+    depends_on: [store]
+  - id: store
+    containers: [srv]
+    description: Store.
+    packages: [example.com/m/store]
+test_modules: []
+rules:
+  - id: no-store
+    description: Use facade.
+    scope:
+      layers: [service]
+      test_files: false
+    forbid_call_paths: [example.com/m/store]
+    fix: Use facade.
+`
+	fsys := fstest.MapFS{
+		"architecture/model.yaml":            {Data: []byte(v3Model)},
+		"architecture/designs/0001-start.md": {Data: []byte(fixtureRecord)},
+	}
+	var out bytes.Buffer
+	status := run(t.Context(), nil, fsys, dir, testEnv("http://unused.invalid"), &out, failWriter{})
+	if status != 1 || out.Len() != 0 {
+		t.Errorf("run() with failing stderr on unresolved calls = %d, stdout=%q, want status 1 and no stdout", status, out.String())
 	}
 }
 
