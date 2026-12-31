@@ -21,7 +21,7 @@ All commands accept `-json`.
 `-reject-new-cycles` needs `-components` with `-base`.
 
 The command rejects `-edge` with `-base`, and each of them with `-component`.
-`-edge` can also select the cycle of a [component trial](component-trial.md).
+`-edge` can also select the cycle of a [component trial](component-trial.md) or of a search for [component breaks](component-breaks.md).
 
 A comparison already explains each new edge and shows all components.
 

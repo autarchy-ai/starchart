@@ -1,6 +1,7 @@
 # 0015: Evaluate proposed dependency and ownership changes
 
 Date: 2026-12-19. Proposal for [issue #120](https://github.com/OpenRAE/go-archcheck/issues/120).
+[Issue #211](https://github.com/autarchy-ai/starchart/issues/211) adds the search for import sets and more than one omission in a trial.
 
 ## User journeys
 
@@ -13,7 +14,7 @@ Date: 2026-12-19. Proposal for [issue #120](https://github.com/OpenRAE/go-archch
 
 Add one optional experiment to the [component report](https://github.com/OpenRAE/go-archcheck/issues/118).
 Start with a validated model and one complete production build.
-Select either one directed package import pair to omit or an alternative model for the same module.
+Select either one or more directed package import pairs to omit or an alternative model for the same module.
 
 ```mermaid
 flowchart LR
@@ -37,10 +38,23 @@ For example, packages `a/client` and `a/jobs` both import `b/store`.
 Removing the first dependency leaves the second in place.
 If B still reaches A, the component cycle remains.
 
+### Find sets of imports
+
+Start with a component or a dependency on a cycle, without a proposed package pair.
+Show why each single omission on one path of the cycle is sufficient or not.
+
+Search for sets of package pairs that break the cycle. Try each set with the same comparison as a selected omission.
+Show the package pairs, sites, remaining cycles and direct findings of each set.
+
+Put the sets in the order of their package pairs, sites and names.
+This order gives the fewest package pairs first, and the [design](../../architecture/component-breaks.md#what-the-order-proves) gives the proof.
+
+Limit the search, because the number of sets can increase exponentially. Report if a limit stopped it.
+
 ### Test one hypothesis
 
-- For an omission, hide all direct imports from the selected package to the selected target in a temporary view.
-  Require an existing internal pair. Keep the original sites in the explanation.
+- For an omission, hide all direct imports from each selected package to its selected target in a temporary view.
+  Require an existing internal pair for each omission. Keep the original sites in the explanation.
 - For a change of ownership, read a separate local model through [model validation](../../internal/model/validate.go).
   Require the same model version, module and test support scope.
   Apply the proposed assignments and permissions to the same packages.
@@ -67,7 +81,9 @@ Reject incomplete ownership, stale selections or malformed input. Mark other rul
 
 A [Go file overlay](https://pkg.go.dev/golang.org/x/tools/go/packages#Config) can check an actual source edit.
 It needs replacement source before the maintainer can compare options.
+
 A minimum cut of a graph cannot establish which import a developer can remove safely.
+It also gives only one set, so a developer cannot compare options.
 
 Reuse the report and the existing model format without a patch language or a source writer.
 Keep both trials local and read-only.
@@ -77,4 +93,7 @@ After an edit, run the ordinary checker, record check and tests on the real file
 
 Test a cycle with two supporting pairs, an alternate return path and the removal of the final supporting pair.
 Move a package across owners and check both new and resolved findings.
+
+Search the same cycle without a proposed pair, and try each option again as a selected omission.
+Test a disjoint cycle, an acyclic component and each search limit.
 Verify that the original input and report stay unchanged after success and failure.

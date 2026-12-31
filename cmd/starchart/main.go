@@ -36,8 +36,9 @@
 // Use -component with a component ID to show one component and its edges.
 // Use -base with a component report to show the changes since that report. Add
 // -reject-new-cycles to reject new and expanded component cycles. Use
-// -edge to show one component dependency and its shortest return path. Use -omit
-// or -model to try the build without one package import or with a second model.
+// -edge to show one component dependency and its shortest return path. Add -breaks
+// to -component or -edge to find sets of imports that break a cycle. Use -omit
+// for each package import to hide in a trial, or -model for a second model.
 // The -suggest query reads a model only with -model.
 // The -generate query makes a model from a decisions file, which selects owners
 // and approves permissions. It writes the model on stdout, and the missing

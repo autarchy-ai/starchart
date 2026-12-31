@@ -22,7 +22,7 @@ const (
 )
 
 func TestTrialArguments(t *testing.T) {
-	omission := code.Trial{OmitFrom: "example.com/m/a", OmitTo: "example.com/m/b"}
+	omission := code.Trial{Omit: []code.PackagePair{{From: "example.com/m/a", To: "example.com/m/b"}}}
 	for _, tc := range []struct {
 		args []string
 		want inspectOptions

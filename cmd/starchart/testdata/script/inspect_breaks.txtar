@@ -1,0 +1,180 @@
+# A trial reads one or two models and one production build, without a token.
+env GOWORK=off
+env GOPROXY=off
+env GOTOOLCHAIN=local
+env GH_TOKEN=
+env CGO_ENABLED=0
+env GOOS=linux
+env GOARCH=amd64
+env GOFLAGS=
+cp architecture/model.yaml original
+cp internal/store/store.go store
+exitcode 0 starchart inspect -components -edge api:store -breaks
+! stderr .
+stdout -count=3 '^omission breaks=false$'
+stdout -count=3 '^option pairs=2 sites=2$'
+stdout -count=3 '^cycle \["left","right"\]$'
+stdout '^finding removed "internal/client/client.go:3" "component-dependency" '
+cmpenv stdout breaks.txt
+exitcode 0 starchart inspect -components -edge api:store -breaks -json
+cmpenv stdout breaks.json
+exitcode 0 starchart inspect -components -component api -breaks
+stdout -count=3 '^option pairs=2 sites=2$'
+exitcode 0 starchart inspect -components -component lone -breaks
+! stdout '^(option|omission) '
+exitcode 0 starchart inspect -components -edge api:store -omit example.com/m/internal/jobs:example.com/m/internal/store -omit example.com/m/internal/client:example.com/m/internal/store
+stdout -count=2 '^assumption omitted '
+stdout '^after found=false'
+cmp architecture/model.yaml original
+cmp internal/store/store.go store
+-- go.mod --
+module example.com/m
+
+go 1.27.0
+-- architecture/model.yaml --
+version: 1
+module: example.com/m
+system: {id: m, name: M, description: A system.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: app, name: App, technology: Go, description: The application.}
+layers:
+  - {id: core, directory: internal, description: The core., uses: [], external: []}
+components:
+  - {id: api, containers: [app], description: The interface., packages: [example.com/m/internal/client, example.com/m/internal/jobs, example.com/m/internal/types]}
+  - {id: lone, containers: [app], description: No dependencies., packages: [example.com/m/internal/lone]}
+  - {id: store, containers: [app], description: The store., packages: [example.com/m/internal/store], depends_on: [api]}
+  - {id: queue, containers: [app], description: A component., packages: [example.com/m/internal/queue]}
+  - {id: left, containers: [app], description: A component., packages: [example.com/m/internal/a, example.com/m/internal/c]}
+  - {id: right, containers: [app], description: A component., packages: [example.com/m/internal/b]}
+test_modules: []
+rules: []
+-- internal/client/client.go --
+package client
+
+import _ "example.com/m/internal/store"
+-- internal/jobs/jobs.go --
+package jobs
+
+import _ "example.com/m/internal/store"
+-- internal/lone/lone.go --
+package lone
+-- internal/store/store.go --
+package store
+import _ "example.com/m/internal/queue"
+
+import _ "example.com/m/internal/types"
+-- internal/types/types.go --
+package types
+-- internal/queue/queue.go --
+package queue
+import _ "example.com/m/internal/types"
+-- internal/a/a.go --
+package a
+import _ "example.com/m/internal/b"
+-- internal/b/b.go --
+package b
+import _ "example.com/m/internal/c"
+-- internal/c/c.go --
+package c
+-- breaks.txt --
+query "component-breaks" version="1"
+scope "example.com/m" go="$GOVERSION" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
+gaps []
+testSupport []
+selection component=null from="api" to="store"
+unevaluated ["compilation","tests","runtime behavior","symbol rules","import path rules","method rules","exported APIs","test files","files outside this build","component patterns without a package","unused dependencies","owners of test support packages","design records"]
+search examined=6 limit=1000 optionLimit=10 complete=true
+finding "internal/a/a.go:2" "component-dependency" "component \"left\" imports \"example.com/m/internal/b\" of component \"right\", but the model does not list that dependency" "Use a component that \"left\" depends on, or add the dependency in a design step."
+finding "internal/b/b.go:2" "component-dependency" "component \"right\" imports \"example.com/m/internal/c\" of component \"left\", but the model does not list that dependency" "Use a component that \"right\" depends on, or add the dependency in a design step."
+finding "internal/client/client.go:3" "component-dependency" "component \"api\" imports \"example.com/m/internal/store\" of component \"store\", but the model does not list that dependency" "Use a component that \"api\" depends on, or add the dependency in a design step."
+finding "internal/jobs/jobs.go:3" "component-dependency" "component \"api\" imports \"example.com/m/internal/store\" of component \"store\", but the model does not list that dependency" "Use a component that \"api\" depends on, or add the dependency in a design step."
+finding "internal/queue/queue.go:2" "component-dependency" "component \"queue\" imports \"example.com/m/internal/types\" of component \"api\", but the model does not list that dependency" "Use a component that \"queue\" depends on, or add the dependency in a design step."
+finding "internal/store/store.go:2" "component-dependency" "component \"store\" imports \"example.com/m/internal/queue\" of component \"queue\", but the model does not list that dependency" "Use a component that \"store\" depends on, or add the dependency in a design step."
+selected "api" "store"
+  import "example.com/m/internal/client" "example.com/m/internal/store"
+    site "internal/client/client.go":3:10
+  import "example.com/m/internal/jobs" "example.com/m/internal/store"
+    site "internal/jobs/jobs.go":3:10
+selected "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/types"
+    site "internal/store/store.go":4:10
+omission breaks=false
+  import "example.com/m/internal/client" "example.com/m/internal/store"
+    site "internal/client/client.go":3:10
+remaining "api" "store"
+  import "example.com/m/internal/jobs" "example.com/m/internal/store"
+    site "internal/jobs/jobs.go":3:10
+remaining "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/types"
+    site "internal/store/store.go":4:10
+omission breaks=false
+  import "example.com/m/internal/jobs" "example.com/m/internal/store"
+    site "internal/jobs/jobs.go":3:10
+remaining "api" "store"
+  import "example.com/m/internal/client" "example.com/m/internal/store"
+    site "internal/client/client.go":3:10
+remaining "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/types"
+    site "internal/store/store.go":4:10
+omission breaks=false
+  import "example.com/m/internal/store" "example.com/m/internal/types"
+    site "internal/store/store.go":4:10
+remaining "api" "store"
+  import "example.com/m/internal/client" "example.com/m/internal/store"
+    site "internal/client/client.go":3:10
+remaining "store" "queue"
+  import "example.com/m/internal/store" "example.com/m/internal/queue"
+    site "internal/store/store.go":2:10
+remaining "queue" "api"
+  import "example.com/m/internal/queue" "example.com/m/internal/types"
+    site "internal/queue/queue.go":2:10
+option pairs=2 sites=2
+remove "api" "store"
+  import "example.com/m/internal/client" "example.com/m/internal/store"
+    site "internal/client/client.go":3:10
+  import "example.com/m/internal/jobs" "example.com/m/internal/store"
+    site "internal/jobs/jobs.go":3:10
+cycle ["left","right"]
+path "left" "right"
+  import "example.com/m/internal/a" "example.com/m/internal/b"
+    site "internal/a/a.go":2:10
+path "right" "left"
+  import "example.com/m/internal/b" "example.com/m/internal/c"
+    site "internal/b/b.go":2:10
+finding removed "internal/client/client.go:3" "component-dependency" "component \"api\" imports \"example.com/m/internal/store\" of component \"store\", but the model does not list that dependency" "Use a component that \"api\" depends on, or add the dependency in a design step."
+finding removed "internal/jobs/jobs.go:3" "component-dependency" "component \"api\" imports \"example.com/m/internal/store\" of component \"store\", but the model does not list that dependency" "Use a component that \"api\" depends on, or add the dependency in a design step."
+option pairs=2 sites=2
+remove "queue" "api"
+  import "example.com/m/internal/queue" "example.com/m/internal/types"
+    site "internal/queue/queue.go":2:10
+remove "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/types"
+    site "internal/store/store.go":4:10
+cycle ["left","right"]
+path "left" "right"
+  import "example.com/m/internal/a" "example.com/m/internal/b"
+    site "internal/a/a.go":2:10
+path "right" "left"
+  import "example.com/m/internal/b" "example.com/m/internal/c"
+    site "internal/b/b.go":2:10
+finding removed "internal/queue/queue.go:2" "component-dependency" "component \"queue\" imports \"example.com/m/internal/types\" of component \"api\", but the model does not list that dependency" "Use a component that \"queue\" depends on, or add the dependency in a design step."
+option pairs=2 sites=2
+remove "store" "api"
+  import "example.com/m/internal/store" "example.com/m/internal/types"
+    site "internal/store/store.go":4:10
+remove "store" "queue"
+  import "example.com/m/internal/store" "example.com/m/internal/queue"
+    site "internal/store/store.go":2:10
+cycle ["left","right"]
+path "left" "right"
+  import "example.com/m/internal/a" "example.com/m/internal/b"
+    site "internal/a/a.go":2:10
+path "right" "left"
+  import "example.com/m/internal/b" "example.com/m/internal/c"
+    site "internal/b/b.go":2:10
+finding removed "internal/store/store.go:2" "component-dependency" "component \"store\" imports \"example.com/m/internal/queue\" of component \"queue\", but the model does not list that dependency" "Use a component that \"store\" depends on, or add the dependency in a design step."
+-- breaks.json --
+{"query":"component-breaks","version":"1","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"testSupport":[],"selection":{"component":null,"from":"api","to":"store"},"unevaluated":["compilation","tests","runtime behavior","symbol rules","import path rules","method rules","exported APIs","test files","files outside this build","component patterns without a package","unused dependencies","owners of test support packages","design records"],"search":{"examined":6,"limit":1000,"optionLimit":10,"complete":true},"findings":[{"location":"internal/a/a.go:2","rule":"component-dependency","message":"component \"left\" imports \"example.com/m/internal/b\" of component \"right\", but the model does not list that dependency","fix":"Use a component that \"left\" depends on, or add the dependency in a design step."},{"location":"internal/b/b.go:2","rule":"component-dependency","message":"component \"right\" imports \"example.com/m/internal/c\" of component \"left\", but the model does not list that dependency","fix":"Use a component that \"right\" depends on, or add the dependency in a design step."},{"location":"internal/client/client.go:3","rule":"component-dependency","message":"component \"api\" imports \"example.com/m/internal/store\" of component \"store\", but the model does not list that dependency","fix":"Use a component that \"api\" depends on, or add the dependency in a design step."},{"location":"internal/jobs/jobs.go:3","rule":"component-dependency","message":"component \"api\" imports \"example.com/m/internal/store\" of component \"store\", but the model does not list that dependency","fix":"Use a component that \"api\" depends on, or add the dependency in a design step."},{"location":"internal/queue/queue.go:2","rule":"component-dependency","message":"component \"queue\" imports \"example.com/m/internal/types\" of component \"api\", but the model does not list that dependency","fix":"Use a component that \"queue\" depends on, or add the dependency in a design step."},{"location":"internal/store/store.go:2","rule":"component-dependency","message":"component \"store\" imports \"example.com/m/internal/queue\" of component \"queue\", but the model does not list that dependency","fix":"Use a component that \"store\" depends on, or add the dependency in a design step."}],"path":[{"from":"api","to":"store","imports":[{"from":"example.com/m/internal/client","to":"example.com/m/internal/store","sites":[{"file":"internal/client/client.go","line":3,"column":10}]},{"from":"example.com/m/internal/jobs","to":"example.com/m/internal/store","sites":[{"file":"internal/jobs/jobs.go","line":3,"column":10}]}]},{"from":"store","to":"api","imports":[{"from":"example.com/m/internal/store","to":"example.com/m/internal/types","sites":[{"file":"internal/store/store.go","line":4,"column":10}]}]}],"omissions":[{"omitted":{"from":"example.com/m/internal/client","to":"example.com/m/internal/store","sites":[{"file":"internal/client/client.go","line":3,"column":10}]},"breaks":false,"remaining":[{"from":"api","to":"store","imports":[{"from":"example.com/m/internal/jobs","to":"example.com/m/internal/store","sites":[{"file":"internal/jobs/jobs.go","line":3,"column":10}]}]},{"from":"store","to":"api","imports":[{"from":"example.com/m/internal/store","to":"example.com/m/internal/types","sites":[{"file":"internal/store/store.go","line":4,"column":10}]}]}]},{"omitted":{"from":"example.com/m/internal/jobs","to":"example.com/m/internal/store","sites":[{"file":"internal/jobs/jobs.go","line":3,"column":10}]},"breaks":false,"remaining":[{"from":"api","to":"store","imports":[{"from":"example.com/m/internal/client","to":"example.com/m/internal/store","sites":[{"file":"internal/client/client.go","line":3,"column":10}]}]},{"from":"store","to":"api","imports":[{"from":"example.com/m/internal/store","to":"example.com/m/internal/types","sites":[{"file":"internal/store/store.go","line":4,"column":10}]}]}]},{"omitted":{"from":"example.com/m/internal/store","to":"example.com/m/internal/types","sites":[{"file":"internal/store/store.go","line":4,"column":10}]},"breaks":false,"remaining":[{"from":"api","to":"store","imports":[{"from":"example.com/m/internal/client","to":"example.com/m/internal/store","sites":[{"file":"internal/client/client.go","line":3,"column":10}]}]},{"from":"store","to":"queue","imports":[{"from":"example.com/m/internal/store","to":"example.com/m/internal/queue","sites":[{"file":"internal/store/store.go","line":2,"column":10}]}]},{"from":"queue","to":"api","imports":[{"from":"example.com/m/internal/queue","to":"example.com/m/internal/types","sites":[{"file":"internal/queue/queue.go","line":2,"column":10}]}]}]}],"options":[{"pairs":2,"sites":2,"remove":[{"from":"api","to":"store","imports":[{"from":"example.com/m/internal/client","to":"example.com/m/internal/store","sites":[{"file":"internal/client/client.go","line":3,"column":10}]},{"from":"example.com/m/internal/jobs","to":"example.com/m/internal/store","sites":[{"file":"internal/jobs/jobs.go","line":3,"column":10}]}]}],"cycles":[{"members":["left","right"],"path":[{"from":"left","to":"right","imports":[{"from":"example.com/m/internal/a","to":"example.com/m/internal/b","sites":[{"file":"internal/a/a.go","line":2,"column":10}]}]},{"from":"right","to":"left","imports":[{"from":"example.com/m/internal/b","to":"example.com/m/internal/c","sites":[{"file":"internal/b/b.go","line":2,"column":10}]}]}]}],"findings":{"added":[],"removed":[{"location":"internal/client/client.go:3","rule":"component-dependency","message":"component \"api\" imports \"example.com/m/internal/store\" of component \"store\", but the model does not list that dependency","fix":"Use a component that \"api\" depends on, or add the dependency in a design step."},{"location":"internal/jobs/jobs.go:3","rule":"component-dependency","message":"component \"api\" imports \"example.com/m/internal/store\" of component \"store\", but the model does not list that dependency","fix":"Use a component that \"api\" depends on, or add the dependency in a design step."}]}},{"pairs":2,"sites":2,"remove":[{"from":"queue","to":"api","imports":[{"from":"example.com/m/internal/queue","to":"example.com/m/internal/types","sites":[{"file":"internal/queue/queue.go","line":2,"column":10}]}]},{"from":"store","to":"api","imports":[{"from":"example.com/m/internal/store","to":"example.com/m/internal/types","sites":[{"file":"internal/store/store.go","line":4,"column":10}]}]}],"cycles":[{"members":["left","right"],"path":[{"from":"left","to":"right","imports":[{"from":"example.com/m/internal/a","to":"example.com/m/internal/b","sites":[{"file":"internal/a/a.go","line":2,"column":10}]}]},{"from":"right","to":"left","imports":[{"from":"example.com/m/internal/b","to":"example.com/m/internal/c","sites":[{"file":"internal/b/b.go","line":2,"column":10}]}]}]}],"findings":{"added":[],"removed":[{"location":"internal/queue/queue.go:2","rule":"component-dependency","message":"component \"queue\" imports \"example.com/m/internal/types\" of component \"api\", but the model does not list that dependency","fix":"Use a component that \"queue\" depends on, or add the dependency in a design step."}]}},{"pairs":2,"sites":2,"remove":[{"from":"store","to":"api","imports":[{"from":"example.com/m/internal/store","to":"example.com/m/internal/types","sites":[{"file":"internal/store/store.go","line":4,"column":10}]}]},{"from":"store","to":"queue","imports":[{"from":"example.com/m/internal/store","to":"example.com/m/internal/queue","sites":[{"file":"internal/store/store.go","line":2,"column":10}]}]}],"cycles":[{"members":["left","right"],"path":[{"from":"left","to":"right","imports":[{"from":"example.com/m/internal/a","to":"example.com/m/internal/b","sites":[{"file":"internal/a/a.go","line":2,"column":10}]}]},{"from":"right","to":"left","imports":[{"from":"example.com/m/internal/b","to":"example.com/m/internal/c","sites":[{"file":"internal/b/b.go","line":2,"column":10}]}]}]}],"findings":{"added":[],"removed":[{"location":"internal/store/store.go:2","rule":"component-dependency","message":"component \"store\" imports \"example.com/m/internal/queue\" of component \"queue\", but the model does not list that dependency","fix":"Use a component that \"store\" depends on, or add the dependency in a design step."}]}}]}

@@ -15,20 +15,23 @@ var ErrPackageImport = errors.New("package import not found")
 // errTrialOwner reports a proposed model that leaves a production package without an owner.
 const errTrialOwner ComparisonError = "proposed model is incomplete: package has no component"
 
+// PackagePair identifies all import sites from one package to another.
+type PackagePair struct{ From, To string }
+
 // A Trial is one hypothesis about the production build.
-// It has either an omitted package import or a second model.
+// It has either one or more omitted package imports or a second model.
 type Trial struct {
 	// From and To select the dependency of a cycle by component ID. They are both empty without a cycle.
 	From, To string
-	// OmitFrom and OmitTo are the package paths of the import that the trial hides.
-	OmitFrom, OmitTo string
+	// Omit lists the package imports to hide.
+	Omit []PackagePair
 	// Model is a validated second model. Nil selects the omission.
 	Model *model.Model
 	// ModelName identifies the second model in the report.
 	ModelName string
 }
 
-// ComponentTrial is the version 4 report of one trial. The base of the
+// ComponentTrial is the report of one trial. The base of the
 // comparison is the current build with the current model.
 type ComponentTrial struct {
 	ComponentComparison
@@ -42,10 +45,11 @@ type ComponentTrial struct {
 	Findings     FindingChanges  `json:"findings"`
 }
 
-// TrialAssumption has the omitted import with its sites, or the name of the second model.
+// TrialAssumption has the omitted imports with their sites, or the name of the second model.
 type TrialAssumption struct {
-	Omitted *ComponentImport `json:"omitted"`
-	Model   *string          `json:"model"`
+	Omitted *ComponentImport  `json:"omitted"`
+	Model   *string           `json:"model"`
+	Pairs   []ComponentImport `json:"pairs,omitempty"`
 }
 
 // SupportChange lists the package pairs that a dependency in both views gained and lost.
@@ -131,19 +135,30 @@ type trialView struct {
 
 // tryComponents changes neither the build nor a model.
 func tryComponents(ctx context.Context, build Inspection, m *model.Model, trial Trial) (ComponentTrial, error) {
+	before, err := measureTrial(ctx, build, m, componentPair{trial.From, trial.To})
+	if err != nil {
+		return ComponentTrial{}, err
+	}
+	return before.compare(ctx, trial)
+}
+
+func measureTrial(ctx context.Context, build Inspection, m *model.Model, selected componentPair) (trialView, error) {
 	// An incomplete build cannot prove that a selection is absent.
 	if item := incompleteBuild(build.Scope, build.Gaps); item != "" {
-		return ComponentTrial{}, ComparisonError("current report is incomplete: " + item)
+		return trialView{}, ComparisonError("current report is incomplete: " + item)
 	}
 	before := trialView{build: build, model: m}
 	if err := before.measure(ctx); err != nil {
-		return ComponentTrial{}, err
+		return trialView{}, err
 	}
-	selected := componentPair{trial.From, trial.To}
-	if trial.From != "" && !slices.ContainsFunc(before.report.Edges, func(e ComponentEdge) bool { return edgePair(e) == selected }) {
-		return ComponentTrial{}, ErrComponentEdge
+	if selected.from != "" && !slices.ContainsFunc(before.report.Edges, func(e ComponentEdge) bool { return edgePair(e) == selected }) {
+		return trialView{}, ErrComponentEdge
 	}
-	after, assumption, err := trial.apply(build, m)
+	return before, nil
+}
+
+func (v *trialView) compare(ctx context.Context, trial Trial) (ComponentTrial, error) {
+	after, assumption, err := trial.apply(v.build, v.model)
 	if err != nil {
 		return ComponentTrial{}, err
 	}
@@ -154,11 +169,14 @@ func tryComponents(ctx context.Context, build Inspection, m *model.Model, trial 
 	if err != nil {
 		return ComponentTrial{}, err
 	}
-	r, err := compareViews(ctx, &before, &after, selected)
+	r, err := compareViews(ctx, v, &after, componentPair{trial.From, trial.To})
 	if err != nil {
 		return ComponentTrial{}, err
 	}
 	r.Assumption = assumption
+	if len(assumption.Pairs) > 0 {
+		r.Version = "5"
+	}
 	return r, nil
 }
 
@@ -176,12 +194,24 @@ func (t *Trial) apply(build Inspection, m *model.Model) (trialView, TrialAssumpt
 	if t.Model != nil {
 		return trialView{build: build, model: t.Model}, TrialAssumption{Model: &t.ModelName}, nil
 	}
-	packages, omitted, err := omitImport(build.Packages, t.OmitFrom, t.OmitTo)
-	if err != nil {
-		return trialView{}, TrialAssumption{}, err
+	if len(t.Omit) == 0 {
+		return trialView{}, TrialAssumption{}, ErrPackageImport
 	}
-	build.Packages = packages
-	return trialView{build: build, model: m}, TrialAssumption{Omitted: &omitted}, nil
+	var assumption TrialAssumption
+	for _, pair := range t.Omit {
+		packages, omitted, err := omitImport(build.Packages, pair.From, pair.To)
+		if err != nil {
+			return trialView{}, TrialAssumption{}, err
+		}
+		build.Packages = packages
+		assumption.Pairs = append(assumption.Pairs, omitted)
+	}
+	if len(assumption.Pairs) == 1 {
+		assumption = TrialAssumption{Omitted: &assumption.Pairs[0]}
+	} else {
+		slices.SortFunc(assumption.Pairs, func(a, b ComponentImport) int { return compareComponentPairs(importPair(a), importPair(b)) })
+	}
+	return trialView{build: build, model: m}, assumption, nil
 }
 
 // omitImport hides all direct imports of one internal package in another. It

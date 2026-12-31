@@ -16,7 +16,7 @@ import (
 	"github.com/autarchy-ai/starchart/internal/model"
 )
 
-const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]"
+const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | (-component ID | -edge FROM:TO) -breaks | [-edge FROM:TO] [-omit PATH:PATH... | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]"
 const inspectHelp = inspectUsage + "\n" +
 	"Inspect one Go build in the current module.\n" +
 	"With no query, show packages and direct imports.\n" +
@@ -41,7 +41,8 @@ const inspectHelp = inspectUsage + "\n" +
 	"  -reject-new-cycles   With -components and -base, give status 1 for a new or expanded component cycle.\n" +
 	"  -edge FROM:TO        With -components, show one dependency and its shortest return path.\n" +
 	"                       With -omit or -model, show this cycle before and after the trial.\n" +
-	"  -omit PATH:PATH      With -components, try the build without one package import.\n" +
+	"  -omit PATH:PATH      With -components, try the build without one package import. Repeat for each import.\n" +
+	"  -breaks              With -components and -component or -edge, show import sets whose removal breaks the cycle.\n" +
 	"  -suggest             Show candidate layers, component owners and package groups from imports.\n" +
 	"  -generate FILE       Write a model from the decisions in FILE. Write the permission proposals to standard error.\n" +
 	"  -model path          With -suggest, compare the packages with a local model.\n" +
@@ -62,14 +63,16 @@ const inspectHelp = inspectUsage + "\n" +
 	"Use -components without -tests or another query. It reads architecture/model.yaml.\n" +
 	"The ratio and the groups do not show a common purpose or give a quality grade.\n" +
 	"Use only one of -component, -base and -edge.\n" +
-	"Use -reject-new-cycles to permit old cycles and reject new ones. The command writes the report first.\n" +
 	"Use only one of -omit and -model, without -component or -base. A trial changes no file.\n" +
+	"Use -breaks without -omit, -model or -base. To try an option, give each of its imports to one -omit.\n" +
+	"Options are in order of package pairs and sites for this build and selection. This order does not show repair cost.\n" +
 	"Give the package with the import first in -omit. Use two package paths of this module.\n" +
 	"Set GOOS, GOARCH and CGO_ENABLED for a trial. After an edit, run starchart and the tests.\n" +
 	"For -components, write FILE with starchart inspect -components -json in the base checkout.\n" +
 	"Each FILE must be a regular file below the current directory. Use forward slashes.\n" +
 	"Use only letters, digits, _, . and - in each part of the name.\n" +
 	"Set GOOS, GOARCH and CGO_ENABLED to the same values for both reports.\n" +
+	"Use -reject-new-cycles to permit old cycles and reject new ones. The command writes the report first.\n" +
 	"Use -snapshot and -impact without -tests or another query. Snapshots always include tests.\n" +
 	"Write each snapshot with starchart inspect -snapshot REVISION in its checkout.\n" +
 	"Write the changed names with git diff --name-only -z --no-renames BASE HEAD.\n" +
@@ -112,7 +115,7 @@ type inspectOptions struct {
 	impact             bool
 	pkg, head, changes string
 	baseRev, headRev   string
-	components         bool
+	components, breaks bool
 	component, base    string
 	rejectCycles       bool
 	edgeFrom, edgeTo   string
@@ -167,6 +170,7 @@ func inspectFlags(opts *inspectOptions) *flag.FlagSet {
 	flags.Func("generate", "", validFlag(&opts.generate, inputPath))
 	flags.Func("model", "", validFlag(&opts.model, inputPath))
 	flags.BoolVar(&opts.components, "components", false, "")
+	flags.BoolVar(&opts.breaks, "breaks", false, "")
 	impactFlags(flags, opts)
 	reportFlags(flags, &opts.report)
 	flags.Func("api", "", nonemptyFlag(&opts.api))
@@ -178,7 +182,11 @@ func inspectFlags(opts *inspectOptions) *flag.FlagSet {
 		if !code.InspectionSelectorPath(from) || !code.InspectionSelectorPath(to) {
 			return errInspectArguments
 		}
-		opts.trial.OmitFrom, opts.trial.OmitTo = from, to
+		pair := code.PackagePair{From: from, To: to}
+		if slices.Contains(opts.trial.Omit, pair) {
+			return errInspectArguments
+		}
+		opts.trial.Omit = append(opts.trial.Omit, pair)
 		return nil
 	})
 	flags.Func("edge", "", func(value string) error {
@@ -295,12 +303,12 @@ func validModelInput(opts inspectOptions) bool {
 
 // trying reports whether a component query has a trial.
 func (o *inspectOptions) trying() bool {
-	return o.components && (o.trial.OmitFrom != "" || o.model != "")
+	return o.components && (len(o.trial.Omit) > 0 || o.model != "")
 }
 
 // validateTrial permits one trial of the complete component report.
 func validateTrial(opts inspectOptions) error {
-	if opts.trial.OmitFrom != "" && (!opts.components || opts.model != "") {
+	if len(opts.trial.Omit) > 0 && (!opts.components || opts.model != "") {
 		return errInspectArguments
 	}
 	if opts.trying() && (opts.component != "" || opts.base != "") {
@@ -329,6 +337,9 @@ func validImpactInputs(opts inspectOptions) bool {
 // An impact query reads a base snapshot with the same flag. The rule for new cycles
 // needs a base report.
 func validateComponentQueries(opts inspectOptions) error {
+	if opts.breaks && (!opts.components || opts.trying() || opts.component == "" && opts.edgeFrom == "") {
+		return errInspectArguments
+	}
 	if opts.rejectCycles && (!opts.components || opts.base == "") {
 		return errInspectArguments
 	}

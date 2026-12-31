@@ -73,13 +73,17 @@ See [Compare component dependencies](docs/check-module.md#compare-component-depe
 To make CI reject new and larger component cycles, add `-reject-new-cycles`.
 See [Reject new component cycles in CI](docs/check-module.md#reject-new-component-cycles-in-ci).
 
+To [find ways to break a cycle](docs/check-module.md#find-ways-to-break-a-cycle), use `starchart inspect -components -component ID -breaks`.
+
 To try an import removal or an ownership change before an edit, use `-omit` or `-model` with `-components`.
 See [Try a change before an edit](docs/check-module.md#try-a-change-before-an-edit).
 
 To find the packages, tests and declaration uses that a change can affect, write a snapshot of each revision and use `starchart inspect -impact`.
 See [Trace a package change](docs/check-module.md#trace-a-package-change).
 
-The component report, the component comparison and the component trial use JSON version `"4"`.
+The component report, the component comparison and a trial with one omission or a second model use JSON version `"4"`.
+A trial with more than one omission uses version `"5"`.
+
 The path report, the ownership report, the snapshot and the impact report use JSON version `"2"`.
 All other inspection JSON uses version `"1"`.
 

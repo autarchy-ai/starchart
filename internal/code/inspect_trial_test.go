@@ -59,7 +59,7 @@ func trialModel(owners ...string) *model.Model {
 func apiAndStore() *model.Model { return trialModel("api=client,jobs,types", "store=store") }
 
 func omit(from, to string) Trial {
-	return Trial{From: "api", To: "store", OmitFrom: testModule + "p/" + from, OmitTo: testModule + "p/" + to}
+	return Trial{From: "api", To: "store", Omit: []PackagePair{{From: testModule + "p/" + from, To: testModule + "p/" + to}}}
 }
 
 func runTrial(t *testing.T, build Inspection, m *model.Model, trial Trial) ComponentTrial {
@@ -118,7 +118,7 @@ func TestTrialAlternatePath(t *testing.T) {
 	// Both paths of this cycle use the dependency of b on c, and its site counts one time.
 	m = trialModel("a=a", "b=b", "c=c", "d=d")
 	build = trialBuild("p/a>p/d", "p/a>p/b", "p/b>p/c", "p/c>p/d", "p/d>p/b", "p/c>p/a")
-	r = runTrial(t, build, m, Trial{From: "a", To: "d", OmitFrom: testModule + "p/a", OmitTo: testModule + "p/d"})
+	r = runTrial(t, build, m, Trial{From: "a", To: "d", Omit: []PackagePair{{From: testModule + "p/a", To: testModule + "p/d"}}})
 	wantDiff(t, "return path", "d>b b>c c>a", edgeNames(r.Cycle.After.ReturnPath))
 	wantDiff(t, "forward path", "a>b b>c c>d", edgeNames(r.Cycle.After.ForwardPath))
 	wantDiff(t, "distinct sites", 5, r.Cycle.After.Sites)
@@ -287,13 +287,13 @@ func TestTrialPolicyFields(t *testing.T) {
 
 func TestTrialInternalAndSupportPairs(t *testing.T) {
 	build := trialBuild("p/client>p/types", "p/client>p/kit")
-	r := runTrial(t, build, apiAndStore(), Trial{OmitFrom: testModule + "p/client", OmitTo: testModule + "p/types"})
+	r := runTrial(t, build, apiAndStore(), Trial{Omit: []PackagePair{{From: testModule + "p/client", To: testModule + "p/types"}}})
 	wantDiff(t, "internal import", []ComponentImport{testImport("p/client", "p/types", 1)}, r.Imports.Removed)
 	client, types := testModule+"p/client", testModule+"p/types"
 	wantDiff(t, "split group", map[string]GroupChanges{
 		"api": {Added: [][]string{{client}, {types}}, Removed: [][]string{{client, types}}},
 	}, groupChanges(r.ComponentComparison))
-	r = runTrial(t, build, apiAndStore(), Trial{OmitFrom: testModule + "p/client", OmitTo: testModule + "p/kit"})
+	r = runTrial(t, build, apiAndStore(), Trial{Omit: []PackagePair{{From: testModule + "p/client", To: testModule + "p/kit"}}})
 	if len(r.Components) != 0 || len(r.Imports.Removed) != 0 || len(r.Findings.Removed) != 1 || r.Findings.Removed[0].Rule != finding.TestSupport {
 		t.Errorf("test support import = %+v, %+v", r.Imports, r.Findings)
 	}
@@ -317,7 +317,7 @@ func TestTrialStaleSelection(t *testing.T) {
 	checkTrialError(t, "absent import", build, apiAndStore(), omit("jobs", "store"), ErrPackageImport)
 	checkTrialError(t, "reversed import", build, apiAndStore(), omit("store", "client"), ErrPackageImport)
 	for _, target := range []string{"fmt", "example.org/dep"} {
-		checkTrialError(t, target, build, apiAndStore(), Trial{OmitFrom: testModule + "p/client", OmitTo: target}, ErrPackageImport)
+		checkTrialError(t, target, build, apiAndStore(), Trial{Omit: []PackagePair{{From: testModule + "p/client", To: target}}}, ErrPackageImport)
 	}
 	trial := omit("client", "store")
 	trial.To = "api"
@@ -342,7 +342,7 @@ func TestTrialIncompleteBuild(t *testing.T) {
 	}
 	build := trialBuild("p/client>p/kit")
 	build.Packages[0].Files[0].Imports[0].Line = nil
-	checkTrialError(t, "import without a line", build, apiAndStore(), Trial{OmitFrom: testModule + "p/client", OmitTo: testModule + "p/kit"}, ErrInspectionIncomplete)
+	checkTrialError(t, "import without a line", build, apiAndStore(), Trial{Omit: []PackagePair{{From: testModule + "p/client", To: testModule + "p/kit"}}}, ErrInspectionIncomplete)
 	checkTrialError(t, "finding without a line", build, apiAndStore(), Trial{Model: apiAndStore()}, ErrInspectionIncomplete)
 }
 
@@ -445,7 +445,7 @@ func TestTryComponents(t *testing.T) {
 	dir, m := componentFixture(t), componentModel()
 	t.Setenv("GOOS", "linux")
 	t.Setenv("GOARCH", "amd64")
-	r, err := TryComponents(t.Context(), dir, m, Trial{From: "a", To: "b", OmitFrom: testModule + "a/x", OmitTo: testModule + "b"})
+	r, err := TryComponents(t.Context(), dir, m, Trial{From: "a", To: "b", Omit: []PackagePair{{From: testModule + "a/x", To: testModule + "b"}}})
 	if err != nil || r.Cycle == nil || r.Cycle.Before.Sites != 5 || r.Cycle.After.Sites != 4 || !r.Cycle.After.Found {
 		t.Errorf("trial = %+v, %v", r, err)
 	}
