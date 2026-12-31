@@ -474,6 +474,7 @@ For repeated calls, the first site wins.
 The same declaration at both ends gives `found=true` and no calls.
 
 The search reuses the breadth-first search of the [import path query](inspection.md#shortest-path).
+The [call path rules](architecture-policy.md#call-path-evidence) use the same graph with their own sources, targets and limits.
 
 Only module source supplies edges.
 A call to a dependency can be the last step, but the search does not continue into the dependency.

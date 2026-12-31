@@ -327,6 +327,7 @@ func (v *validator) checkForbids(r Rule) {
 		}
 	}
 	v.checkRulePatterns(r, "forbid_reachable", r.ForbidReachable)
+	v.checkRulePatterns(r, "forbid_call_paths", r.ForbidCallPaths)
 	for _, m := range r.ForbidMethods {
 		v.checkMethod(r, m)
 	}

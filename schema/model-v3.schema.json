@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/autarchy-ai/starchart/schema/model-v3.schema.json",
+  "title": "Architecture model, version 3",
+  "description": "The structure of an architecture model that Starchart reads. Version 3 has the version 2 fields and the rule field forbid_call_paths. A call path prohibition forbids direct calls from a package in scope to a function of a matching package in the active build. permit_packages names approved intermediaries for forbid_imports, forbid_reachable and forbid_call_paths. The checker also applies the semantic rules in docs/model.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "module",
+    "system",
+    "people",
+    "external_systems",
+    "relationships",
+    "containers",
+    "layers",
+    "components",
+    "test_modules",
+    "rules"
+  ],
+  "properties": {
+    "version": {
+      "const": 3
+    },
+    "module": {
+      "$ref": "model-v2.schema.json#/properties/module"
+    },
+    "system": {
+      "$ref": "model-v2.schema.json#/properties/system"
+    },
+    "people": {
+      "$ref": "model-v2.schema.json#/properties/people"
+    },
+    "external_systems": {
+      "$ref": "model-v2.schema.json#/properties/external_systems"
+    },
+    "relationships": {
+      "$ref": "model-v2.schema.json#/properties/relationships"
+    },
+    "containers": {
+      "$ref": "model-v2.schema.json#/properties/containers"
+    },
+    "layers": {
+      "$ref": "model-v2.schema.json#/properties/layers"
+    },
+    "components": {
+      "$ref": "model-v2.schema.json#/properties/components"
+    },
+    "test_modules": {
+      "$ref": "model-v2.schema.json#/properties/test_modules"
+    },
+    "test_support": {
+      "$ref": "model-v2.schema.json#/properties/test_support"
+    },
+    "api_configurations": {
+      "$ref": "model-v2.schema.json#/properties/api_configurations"
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "description",
+          "scope",
+          "fix"
+        ],
+        "anyOf": [
+          {
+            "required": [
+              "forbid_imports"
+            ]
+          },
+          {
+            "required": [
+              "forbid_symbols"
+            ]
+          },
+          {
+            "required": [
+              "forbid_reachable"
+            ]
+          },
+          {
+            "required": [
+              "forbid_call_paths"
+            ]
+          },
+          {
+            "required": [
+              "forbid_methods"
+            ]
+          }
+        ],
+        "properties": {
+          "id": {
+            "$ref": "model-v2.schema.json#/properties/rules/items/properties/id"
+          },
+          "description": {
+            "$ref": "model-v2.schema.json#/properties/rules/items/properties/description"
+          },
+          "scope": {
+            "$ref": "model-v2.schema.json#/properties/rules/items/properties/scope"
+          },
+          "forbid_imports": {
+            "$ref": "model-v2.schema.json#/properties/rules/items/properties/forbid_imports"
+          },
+          "forbid_symbols": {
+            "$ref": "model-v2.schema.json#/properties/rules/items/properties/forbid_symbols"
+          },
+          "forbid_reachable": {
+            "$ref": "model-v2.schema.json#/properties/rules/items/properties/forbid_reachable"
+          },
+          "forbid_call_paths": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "Packages of this module that no package in scope can reach through direct calls of the active build.",
+            "items": {
+              "$ref": "model-v2.schema.json#/$defs/packagePattern"
+            }
+          },
+          "forbid_methods": {
+            "$ref": "model-v2.schema.json#/properties/rules/items/properties/forbid_methods"
+          },
+          "permit_packages": {
+            "type": "array",
+            "minItems": 1,
+            "uniqueItems": true,
+            "description": "Packages that forbid_imports, forbid_reachable and forbid_call_paths of this rule do not include. A forbidden path cannot go through them.",
+            "items": {
+              "$ref": "model-v2.schema.json#/$defs/packagePattern"
+            }
+          },
+          "except_packages": {
+            "$ref": "model-v2.schema.json#/properties/rules/items/properties/except_packages"
+          },
+          "except_test_components": {
+            "$ref": "model-v2.schema.json#/properties/rules/items/properties/except_test_components"
+          },
+          "fix": {
+            "$ref": "model-v2.schema.json#/properties/rules/items/properties/fix"
+          },
+          "except_components": {
+            "$ref": "model-v2.schema.json#/properties/rules/items/properties/except_components"
+          }
+        }
+      }
+    }
+  }
+}

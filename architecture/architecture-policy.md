@@ -1,16 +1,17 @@
-# Path and method rules for one Go build
+# Path, call and method rules for one Go build
 
 [Decision 0014](../docs/decisions/0014-architecture-policy.md) adds two prohibitions to the module check.
 [Decision 0024](../docs/decisions/0024-combined-rule-selectors.md) adds source selectors, exceptions and permitted packages to rules.
+[Decision 0026](../docs/decisions/0026-required-intermediaries.md) adds call paths and required intermediaries.
 
 The [model](model.yaml) gives the component boundaries.
 The [inspection design](inspection.md) gives the package identities and import sites.
 
-The [semantic design](semantic-evidence.md) gives the method identities and reference sites.
+The [semantic design](semantic-evidence.md) gives the method identities, the reference sites and the direct calls.
 
 ## Components
 
-The command gives the model and record packages the same inputs for both versions.
+The command gives the model and record packages the same inputs for all versions.
 The model package uses the schema package for each document.
 
 The record package uses the model package to compare the two model structures.
@@ -27,10 +28,12 @@ The code package keeps the ordinary load for direct permissions, imports and sym
 That graph can contain files from different ports.
 It cannot give proof of a path or a method use in one build.
 
-For either new prohibition, `code.CheckActive(ctx, dir, m)` gives the command findings or an error.
+For a path, call or method prohibition, `code.CheckActive(ctx, dir, m)` gives the command findings and unresolved calls, or an error.
 Without these prohibitions, it does no load.
+It makes the call graph only for a rule with `forbid_call_paths`.
 
-The command combines these lists with the record findings and uses `finding.Sort`.
+The command combines the lists of findings with the record findings and uses `finding.Sort`.
+It keeps the unresolved calls in a separate list.
 A code check error stops the command before output of findings.
 
 ## Data flow
@@ -51,11 +54,11 @@ flowchart LR
         Read -->|Valid model| Direct([Ordinary check])
         Read -->|New prohibitions and scope| Active([Active build check])
         Direct -->|Direct findings or error| Out
-        Active -->|Paths, method findings or error| Out
+        Active -->|Paths, method findings, unresolved calls or error| Out
         Active -->|Fixed query and test selection| Driver
         Driver -->|Selected packages and imports| Load([Inspection load])
         Load -->|Typed packages and sites| Facts[(One build in memory)]
-        Facts -->|Edges and references| Active
+        Facts -->|Imports, direct calls and references| Active
         Load -->|Error category| Out
     end
     User -->|Flags and file names| Read
@@ -78,6 +81,13 @@ The integer `version` selects an embedded schema.
 Version 1 keeps `schema/model.schema.json`.
 
 Version 2 uses `schema/model-v2.schema.json` with its own identifier.
+
+Version 3 uses `schema/model-v3.schema.json`.
+It declares its version and its rule fields, and refers to the version 2 schema for all other parts.
+The two formats thus cannot differ outside the rule fields.
+
+The checks of one layer directory or one component package use the version 2 schema for version 3.
+
 Each schema compiles once without external access.
 
 The required text of version 2 must contain a character that is not white space.
@@ -89,7 +99,10 @@ A layer can have the directory `.`, as [decision 0023](../docs/decisions/0023-ro
 
 Version 1 keeps its narrower patterns, because a [format change needs a new version](../docs/decisions/0001-one-model-for-structure-and-checks.md#consequences).
 
-Each rule must have one or more of the four prohibition fields.
+Version 3 adds only the rule field `forbid_call_paths`.
+All other version 2 conditions in this document also apply to version 3.
+
+Each rule must have one or more of the prohibition fields of its version.
 
 Each prohibition list must contain one or more different entries.
 The schema rejects unknown fields, wrong types and duplicate entries in a prohibition list.
@@ -132,10 +145,10 @@ A package without a layer gives the ordinary `layer` finding and no rule finding
 ### Permitted packages
 
 `permit_packages` contains import patterns.
-They have an effect only on `forbid_imports` and `forbid_reachable` of the same rule.
+They have an effect only on `forbid_imports`, `forbid_reachable` and `forbid_call_paths` of the same rule.
 
 - A permitted package does not match a prohibition of the rule.
-- A path search does not continue through a permitted package, unless that package is the source.
+- An import or call search does not continue through a permitted package, unless that package is the source.
 
 Thus a source can use the public package although that package imports a private one.
 A different path to the same private package still gives a finding.
@@ -151,6 +164,26 @@ flowchart LR
 
 A permission in one rule has no effect on a different rule or on a direct permission check.
 
+### Required intermediaries
+
+A permitted package on the route to a prohibited package is a required intermediary.
+Each path that omits it gives a finding, also when an approved route exists in the same build.
+
+```mermaid
+flowchart LR
+    Source[service] -->|Approved| Facade[facade]
+    Facade -.->|The search stops before this step| Store[store]
+    Source --> Helper[helper]
+    Helper --> Bridge[bridge]
+    Bridge -->|Finding with the full path| Store
+```
+
+`forbid_reachable` requires the intermediary for imports, and `forbid_call_paths` requires it for calls.
+A rule can have one or the two fields. Each search uses only the edges of its own relationship.
+
+When a rule permits two packages, a path through one of them is sufficient.
+To require two intermediaries on each path, use two rules.
+
 ### Contradictions
 
 The model package represents each layer, component and package entry as package patterns.
@@ -162,7 +195,7 @@ It reports these conditions as model findings, so the command makes no load.
 | A scope entry has no package in common with the other selector lists. | 2 |
 | The rule excludes each package of a scope entry. With `test_files: false`, test support packages are also excluded. | 2 |
 | A permission includes all of a prohibited pattern. | 2 |
-| A permission has no effect: no import prohibition overlaps it, and it is outside the module or the rule has no path prohibition. | 2 |
+| A permission has no effect: no `forbid_imports` pattern overlaps it, and it is outside the module or the rule has no path prohibition. | 2 |
 | A test exception is in a rule with `test_files: false`. | 2 |
 
 Version 1 accepts a rule that excludes all packages of a scope entry, so the checker keeps that behavior.
@@ -193,6 +226,8 @@ The three fields prevent ambiguity when the package path contains a dot.
 
 For migration, change a version 1 model to `version: 2` before you use the new fields.
 Replace each required text that is only white space, because version 2 rejects it.
+
+For `forbid_call_paths`, change the model to `version: 3`. A version 2 model needs no other change.
 With both base inputs, the version change alone needs a new design record.
 
 The comparison includes the version, rule ID, scope, exceptions, permitted packages and all prohibitions.
@@ -200,13 +235,13 @@ It ignores descriptions and fixes.
 
 ## Sources in the active build
 
-One `loadInspection` call supplies both prohibitions for all rules.
+One `loadInspection` call supplies the path, call and method prohibitions for all rules.
 It uses `./...` with the active Go settings.
 
 It needs no separate list of standard packages.
 CI must select each necessary target and set of build tags in a separate run.
 
-The load includes tests if a rule with a new prohibition has `test_files: true`.
+The load includes tests if a rule with one of these prohibitions has `test_files: true`.
 The identity contains the package path, variant and package under test.
 Synthetic test programs supply no evidence.
 
@@ -214,7 +249,7 @@ For an external test package, the package under test gives the layer and compone
 For other variants, the source package path gives this information.
 A recompiled package keeps its own owner.
 
-The existing rule filter uses the first import file or the file with the method reference.
+The existing rule filter uses the file with the first import, the first call or the method reference.
 An exception removes only that rule for the selected sources.
 It cannot remove a direct permission check or a different rule.
 
@@ -224,6 +259,8 @@ A direct import can also give a path finding.
 A production rule uses only production variants.
 No test file or test support package can supply a step or method use for that rule.
 A test support package can end a production path, but it cannot continue one.
+
+These conditions apply to import paths and call paths.
 
 A rule with tests also uses the separate test variants and test support sources.
 Only the actual import target of each step can supply the next step.
@@ -249,6 +286,65 @@ Two patterns for the same target give only one path.
 
 The path must contain at least one import.
 The inspection query can still give an empty path from a package to itself.
+
+## Call path evidence
+
+The check uses the call graph of the [call query](semantic-evidence.md#call-queries) for the same load.
+Only a direct call to a function or a concrete method supplies a step.
+
+The search starts at all direct calls in the source package.
+These include calls in function literals and in the initial values of package variables.
+Each such call belongs to its enclosing declaration or to the package initializer.
+
+The search continues only through functions of the module inventory.
+It does not continue through a permitted or prohibited package.
+For a production rule, it also does not continue through test support.
+
+The search visits each function one time, so recursion cannot repeat a step.
+It goes through the functions in breadth-first order, and takes the calls of each function by callee and then by site.
+The first visit gives the shortest path.
+
+The check finds one path for each rule, source identity and first function reached in a prohibited package.
+A function of the source package gives no finding, because its call does not leave that package.
+
+A path starts at the last function of the source package before the first call to a different package.
+Thus other callers in the source package give no more findings.
+
+The callee is the declaration.
+A direct call of a promoted method leads to the package that declares the method.
+Thus an embedded storage type in the facade does not make the facade an intermediary.
+
+The initializer of an imported package is a source only when that package is in the scope.
+An import rule also examines that package.
+
+The nodes are type objects of one load.
+Thus a path cannot join files from different targets, or the package copies of two tests.
+
+### Unresolved calls
+
+A `dynamic-call` or `value` use has no known runtime target and supplies no step.
+The check lists each of these uses in the source package and in each function through which the search continues.
+
+It lists no use behind a permitted or prohibited package.
+A permitted path already has its intermediary, and a prohibited function already gives a finding.
+
+The list includes calls of interface methods and function values, and functions that the code uses as values.
+Each item gives the rule, the use, the callee when the source names one, and the site.
+
+The list is not a finding and does not change the exit status by default.
+With `-fail-on-unresolved`, unresolved calls give status `1` and no success line.
+The check does not predict the runtime target.
+
+### Incomplete call evidence
+
+A source file without typed original syntax can hide a call.
+The check stops if the source package or a function through which the search continues is in a package with such a file.
+A different package with such a file has no effect on the rule.
+
+The call evidence does not contain these calls, and the check does not list them:
+
+- Calls that a dependency makes.
+- Calls through reflection, assembly or `go:linkname`.
 
 ## Method evidence
 
@@ -285,16 +381,19 @@ The search and the scan use the command context for cancellation.
 The general help for `-code` gives this information.
 
 ```text
-Check Go packages. Version 2 path and method rules use only the active build.
+Check Go packages. Path, call path and method rules use only the active build.
 ```
 
 The command keeps the ordinary finding format.
-The first import or the method identifier gives the location.
+The first import, the first call or the method identifier gives the location.
 
 Each site uses a physical module-relative file, a line and a byte column.
 Lines and columns start at one.
 
-Each path step gives the next package path and the import site.
+Each import path step gives the next package path and the import site.
+Each call path step gives the next function and the call site.
+A call path from a package initializer starts with the package path.
+
 A method finding gives the declared method and the site of the use.
 
 A finding does not name the test variant.
@@ -311,15 +410,31 @@ service/s.go:9: service-storage: use of example.org/m/api.Client.Delete at servi
 starchart: 2 findings
 ```
 
+This example has an approved call in line 9 and a longer path without the facade in line 10.
+
+```text
+service/s.go:10: storage-through-facade: call path example.org/m/service.Handle -> example.org/m/helper.Put at service/s.go:10:9 -> example.org/m/bridge.Put at helper/h.go:5:21 -> example.org/m/store.Save at bridge/b.go:5:20 breaks the rule: The service must reach storage through the facade.
+	fix: Call the facade.
+starchart: 1 finding
+service/s.go:14: storage-through-facade: unresolved dynamic-call of example.org/m/service.Saver.Save at service/s.go:14:4
+	fix: Examine the runtime target, because the check cannot follow this use.
+starchart: 1 unresolved call
+```
+
+The unresolved calls follow the findings on standard error.
+Without findings, standard output still contains `starchart: no findings`, and the status is 0 unless `-fail-on-unresolved` is set.
+A model without `forbid_call_paths` gives no unresolved calls, so its output does not change.
+
 Each fix starts with one tab.
 The command sorts by location, rule, message and fix.
 It removes exact duplicates.
 
 | Condition | Result on standard error |
 | --- | --- |
-| Unsupported version | Model finding at `/version`: `value must be the integer 1 or 2` |
+| Unsupported version | Model finding at `/version`: `value must be the integer 1, 2 or 3` |
 | Schema error | Model finding with the JSON pointer |
 | Invalid path pattern | `forbid_reachable pattern "../store" of rule "service-storage" is not an import path in module "example.org/m"` |
+| Invalid call path pattern | `forbid_call_paths pattern "../store" of rule "storage-through-facade" is not an import path in module "example.org/m"` |
 | Invalid method field | `rule "service-storage" has invalid forbid_methods receiver "*Client"` |
 | Unknown layer or component | Existing scope finding with the rule ID and unknown ID |
 | Invalid scope or exception pattern | `scope.packages pattern "../orders" of rule "storage-boundary" is not an import path in module "example.org/m"` |
@@ -333,13 +448,14 @@ It removes exact duplicates.
 | Active module error | `starchart: check go.mod in the current directory` |
 | Selected Go toolchain not available | `starchart: the selected Go toolchain is not available: run "go list ./..." in the module directory for the cause` |
 | Active load error | `starchart: check the Go build and its dependencies` |
-| Missing or conflicting evidence | `starchart: incomplete package inventory` |
+| Missing or conflicting evidence, also for a call path | `starchart: incomplete package inventory` |
 
 Findings and errors give status 1.
 Cancellation stops the check with status 1.
 
 Help and usage errors give status 2.
 Only a successful check gives `starchart: no findings` on standard output and status 0.
+An error gives no findings and no unresolved calls.
 
 ## Protection and verification
 
@@ -351,6 +467,10 @@ Only a successful check gives `starchart: no findings` on standard output and st
 | An exception or a permission can hide a violation of a different rule. | Apply each rule independently. | Break two rules at one site, and add the exception or the permission to one of them. |
 | A permitted package can hide a different path to a private package. | Stop only the search through the permitted package. | Compare a path through the public package with a path through a helper package. |
 | A foreign package can give a false path. | Use the physical module root and module identity at each step. | Try a workspace peer and a source link outside the root. |
+| An approved route can hide a route that omits the intermediary. | Stop the search only at the intermediary. | Put an approved route and a longer route in one build, for each relationship. |
+| An import path can appear as a call path. | Use separate graphs and fields for the relationships. | Import the target without a call, and use each field in a separate rule. |
+| A call through an interface or a function value can hide a path. | List the unresolved use for the rule. | Hide the target behind an interface, and use a target function as a value. |
+| A file without type information can hide a call. | Stop the check when the search needs that package. | Put such a file in a package on the path, and in a package that no path uses. |
 | Different builds can give a false path. | Keep one graph with separate variants. | Compare incompatible files and test copies with a connected path. |
 | Equal names can identify different methods. | Compare declaration objects and typed selections. | Compare two receivers and an interface with the same method name. |
 | Missing facts can hide a violation. | Stop on load errors and incomplete evidence. | Remove an import site or a required selection. Cancel a scan and repeat the check. |

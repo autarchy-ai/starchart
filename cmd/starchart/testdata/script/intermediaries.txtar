@@ -1,0 +1,304 @@
+# Both import and call rules reject the longer route that omits the facade,
+# while accepting the approved route through the facade in the same build.
+# Unresolved calls appear separately after findings.
+exitcode 1 starchart
+! stdout .
+cmp stderr want.txt
+
+# Removing the bypass leaves only the unresolved call; exit status is 0 by default.
+cp testdata/approved.txt service/s.go
+exec starchart
+stdout '^starchart: no findings$'
+cmp stderr want-unresolved.txt
+
+# With -fail-on-unresolved, unresolved calls fail CI with status 1 and no success line.
+exitcode 1 starchart -fail-on-unresolved
+! stdout .
+cmp stderr want-unresolved.txt
+
+# Without unresolved calls, -fail-on-unresolved exits with status 0.
+cp testdata/clean.txt service/s.go
+exec starchart -fail-on-unresolved
+stdout '^starchart: no findings$'
+! stderr .
+
+# A version 2 model rejects forbid_call_paths.
+exitcode 1 starchart -model v2-rejected.yaml
+stderr 'the value at "/rules/0" breaks the schema: additional properties ''forbid_call_paths'' not allowed'
+
+# Structural comparison detects a change to forbid_call_paths and requires a design record.
+exitcode 1 starchart -code=false -base-model base/model.yaml -base-designs base/designs.txt
+stderr 'adds no design record'
+
+-- go.mod --
+module example.com/m
+
+go 1.27
+-- architecture/model.yaml --
+version: 3
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A system.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: app
+    name: App
+    technology: Go
+    description: The application.
+layers:
+  - id: service
+    directory: service
+    description: The service.
+    uses: [facade, helper]
+    external: []
+  - id: facade
+    directory: facade
+    description: The facade.
+    uses: [store]
+    external: []
+  - id: helper
+    directory: helper
+    description: Helpers.
+    uses: [store]
+    external: []
+  - id: store
+    directory: store
+    description: Storage.
+    uses: []
+    external: []
+components:
+  - id: service
+    containers: [app]
+    description: Service.
+    packages: [example.com/m/service]
+    depends_on: [facade, helper]
+  - id: facade
+    containers: [app]
+    description: Facade.
+    packages: [example.com/m/facade]
+    depends_on: [store]
+  - id: helper
+    containers: [app]
+    description: Helper.
+    packages: [example.com/m/helper/...]
+    depends_on: [store]
+  - id: store
+    containers: [app]
+    description: Store.
+    packages: [example.com/m/store]
+test_modules: []
+rules:
+  - id: storage-through-facade
+    description: The service must reach storage through the facade.
+    scope:
+      layers: [service]
+      test_files: false
+    forbid_reachable: [example.com/m/store/...]
+    forbid_call_paths: [example.com/m/store/...]
+    permit_packages: [example.com/m/facade]
+    fix: Call the facade.
+-- architecture/designs/0001-start.md --
+---
+design: 1
+issue: 1
+title: Start
+---
+# 0001: Start
+
+## Context
+
+Initial design.
+
+## Decision
+
+Create the architecture.
+
+## Consequences
+
+Checks run.
+-- base/model.yaml --
+version: 3
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A system.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: app
+    name: App
+    technology: Go
+    description: The application.
+layers:
+  - id: service
+    directory: service
+    description: The service.
+    uses: [facade, helper]
+    external: []
+  - id: facade
+    directory: facade
+    description: The facade.
+    uses: [store]
+    external: []
+  - id: helper
+    directory: helper
+    description: Helpers.
+    uses: [store]
+    external: []
+  - id: store
+    directory: store
+    description: Storage.
+    uses: []
+    external: []
+components:
+  - id: service
+    containers: [app]
+    description: Service.
+    packages: [example.com/m/service]
+    depends_on: [facade, helper]
+  - id: facade
+    containers: [app]
+    description: Facade.
+    packages: [example.com/m/facade]
+    depends_on: [store]
+  - id: helper
+    containers: [app]
+    description: Helper.
+    packages: [example.com/m/helper/...]
+    depends_on: [store]
+  - id: store
+    containers: [app]
+    description: Store.
+    packages: [example.com/m/store]
+test_modules: []
+rules:
+  - id: storage-through-facade
+    description: The service must reach storage through the facade.
+    scope:
+      layers: [service]
+      test_files: false
+    forbid_reachable: [example.com/m/store/...]
+    permit_packages: [example.com/m/facade]
+    fix: Call the facade.
+-- base/designs.txt --
+0001-start.md
+-- v2-rejected.yaml --
+version: 2
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: A system.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: app
+    name: App
+    technology: Go
+    description: The application.
+layers:
+  - id: service
+    directory: service
+    description: The service.
+    uses: []
+    external: []
+components:
+  - id: service
+    containers: [app]
+    description: Service.
+    packages: [example.com/m/service]
+test_modules: []
+rules:
+  - id: storage-through-facade
+    description: The service must reach storage through the facade.
+    scope:
+      layers: [service]
+      test_files: false
+    forbid_call_paths: [example.com/m/store/...]
+    fix: Call the facade.
+-- service/s.go --
+package service
+
+import (
+	"example.com/m/facade"
+	"example.com/m/helper"
+)
+
+type Saver interface {
+	Save()
+}
+
+func Handle(s Saver) {
+	facade.Put()
+	helper.Put()
+	s.Save()
+}
+-- testdata/approved.txt --
+package service
+
+import (
+	"example.com/m/facade"
+	"example.com/m/helper/log"
+)
+
+type Saver interface {
+	Save()
+}
+
+func Handle(s Saver) {
+	facade.Put()
+	log.Note()
+	s.Save()
+}
+-- facade/f.go --
+package facade
+
+import "example.com/m/store"
+
+func Put() { store.Save() }
+-- testdata/clean.txt --
+package service
+
+import (
+	"example.com/m/facade"
+	"example.com/m/helper/log"
+)
+
+func Handle() {
+	facade.Put()
+	log.Note()
+}
+-- helper/h.go --
+package helper
+
+import "example.com/m/store"
+
+func Put() { store.Save() }
+-- helper/log/l.go --
+package log
+
+func Note() {}
+-- store/s.go --
+package store
+
+func Save() {}
+-- want.txt --
+service/s.go:14: storage-through-facade: call path example.com/m/service.Handle -> example.com/m/helper.Put at service/s.go:14:9 -> example.com/m/store.Save at helper/h.go:5:20 breaks the rule: The service must reach storage through the facade.
+	fix: Call the facade.
+service/s.go:5: storage-through-facade: path example.com/m/service -> example.com/m/helper at service/s.go:5:2 -> example.com/m/store at helper/h.go:3:8 breaks the rule: The service must reach storage through the facade.
+	fix: Call the facade.
+starchart: 2 findings
+service/s.go:15: storage-through-facade: unresolved dynamic-call of example.com/m/service.Saver.Save at service/s.go:15:4
+	fix: Examine the runtime target, because the check cannot follow this use.
+starchart: 1 unresolved call
+-- want-unresolved.txt --
+service/s.go:15: storage-through-facade: unresolved dynamic-call of example.com/m/service.Saver.Save at service/s.go:15:4
+	fix: Examine the runtime target, because the check cannot follow this use.
+starchart: 1 unresolved call
