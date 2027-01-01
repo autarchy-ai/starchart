@@ -43,6 +43,7 @@ OPERATION = re.compile(r"\w[\w./:-]{0,127}", re.ASCII)
 LINE_BREAK = re.compile(r"\r\n|\n|\r")
 CLIENT_MAP_LIMIT = 1 << 20
 INVALID_CLIENT_MAP = "invalid client map"
+UNREADABLE_CLIENT_MAP = "cannot read the client map"
 # The name rules of the version 1 report, which do not depend on the interpreter.
 NAME = re.compile(r"[A-Za-z_]\w*", re.ASCII)
 NUMBERED = re.compile(r"[0-9]\w*", re.ASCII)
@@ -386,14 +387,14 @@ def _read_regular_file(path_str: str, limit: int) -> bytes:
     try:
         resolved = path.resolve(strict=True)
     except OSError:
-        raise ProducerError("cannot read the client map") from None
+        raise ProducerError(UNREADABLE_CLIENT_MAP) from None
     if resolved != path.absolute():
         raise ProducerError(f"{INVALID_CLIENT_MAP}: symbolic link")
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(resolved, flags)
     except OSError:
-        raise ProducerError("cannot read the client map") from None
+        raise ProducerError(UNREADABLE_CLIENT_MAP) from None
     try:
         info = os.fstat(fd)
         if not stat.S_ISREG(info.st_mode):
@@ -402,7 +403,7 @@ def _read_regular_file(path_str: str, limit: int) -> bytes:
             fd = -1
             data = handle.read(limit + 1)
     except OSError:
-        raise ProducerError("cannot read the client map") from None
+        raise ProducerError(UNREADABLE_CLIENT_MAP) from None
     finally:
         if fd >= 0:
             os.close(fd)
