@@ -20,7 +20,7 @@ The [example files](../cmd/starchart/testdata/system) contain version 1 fixtures
 For a Go module, [make the report with `starchart inspect`](#make-a-go-import-report).
 For a Python package, [create the report with the Python producer](#create-a-python-report).
 
-CI must supply the expected revisions and dependency bindings independently of the reports.
+CI must supply the expected revisions, build scopes and dependency bindings independently of the reports.
 Use full Git object IDs from the checked source revisions.
 
 For each dependency, include the exact selection, replacement and provider revision in its binding.
@@ -126,6 +126,9 @@ starchart system -model system.yaml \
   -bind '{"consumer":"shop","provider":"stock","resolution":{"kind":"go","module":"example.org/stock","version":"v1.2.0","revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}'
 ```
 
+This run checks the revisions but not the build configurations.
+To check them also, [give the expected build scopes](#check-the-build-configuration).
+
 Add `-format json` for a machine-readable result.
 Use `starchart system -help` to see the flags and exit codes.
 
@@ -136,6 +139,67 @@ The command reads explicit local files only.
 
 Paths in reports and service references are data.
 
+## Check the build configuration
+
+Two builds of one revision can import different packages.
+Thus a report can have the expected revision but not show an import of the build that you release.
+
+1. Get the build settings of each unit from the CI configuration, not from its report.
+2. Write them as the [expected build scope](system.md#expected-build-scope) of the unit.
+3. Add one `-expect-scope` for each unit, including units with only services.
+
+For a Go unit, use the Go release that CI installs, for example `go1.27.5`, as `goVersion`.
+Two Go releases can select different files, because each release sets build tags such as `go1.27`.
+
+Also use the values of `GOOS`, `GOARCH`, `CGO_ENABLED` and the `-tags` list in `GOFLAGS`.
+Set `tests` to `true` only if the report command has `-tests`.
+
+For a Python unit, use the full interpreter version and the `sys.platform` value, for example `win32` for Windows.
+The Python producer always includes test modules, so set `tests` to `true`.
+
+### Check two configurations
+
+Make the reports and run the comparison separately for each configuration.
+In this example, `GO_RELEASE` contains the Go release, and the module `shop` has builds for Linux and Windows. Only the Linux build imports `stock`.
+
+Make one report for each target in the checkout of each unit:
+
+```sh
+for os in linux windows; do
+  GOOS=$os GOARCH=amd64 CGO_ENABLED=0 starchart inspect \
+    -report shop -revision "$SHOP_REVISION" -bind "$STOCK_BINDING" > "shop-$os.json"
+done
+```
+
+Do the same for `stock` without `-bind`.
+Put the four reports and the system model in one directory, then compare each target:
+
+```sh
+status=0
+for os in linux windows; do
+  scope='{"language":"go","goVersion":"'$GO_RELEASE'","goos":"'$os'","goarch":"amd64","tags":[],"cgo":false,"tests":false}'
+  set --
+  if [ "$os" = linux ]; then set -- -bind "$STOCK_BINDING"; fi
+  starchart system -model system.yaml \
+    -report "shop=shop-$os.json" -report "stock=stock-$os.json" \
+    -expect "shop=$SHOP_REVISION" -expect "stock=$STOCK_REVISION" \
+    -expect-scope "shop=$scope" -expect-scope "stock=$scope" "$@" || status=1
+done
+exit "$status"
+```
+
+Give only the bindings that the selected build uses, because an unused binding is a gap.
+Accept the system only if each comparison has status 0.
+
+If CI gives the Windows report of `shop` to the Linux comparison, the result has this gap:
+
+```text
+scope-mismatch shop: The comparison lacks valid evidence.
+expected: {"language":"go","goVersion":"go1.27.5","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false}
+actual: {"language":"go","goVersion":"go1.27.5","goos":"windows","goarch":"amd64","tags":[],"cgo":false,"tests":false}
+fix: Create the report again with the expected build scope.
+```
+
 ## Correct a failure
 
 | Rule | Corrective action |
@@ -145,6 +209,9 @@ Paths in reports and service references are data.
 | `missing-report` | Supply a report for the named unit, including a unit with only services. |
 | `missing-expectation` | Supply the independent expected revision. |
 | `revision-mismatch` | Generate the report at the expected revision. |
+| `missing-scope` | Supply the expected build scope of the named unit. |
+| `invalid-scope` | Supply all build settings for the language of the unit. |
+| `scope-mismatch` | Compare the `expected` and `actual` scopes, then create the report with the expected settings. If the actual Go scope has no `goVersion`, clear `GOROOT` or use a current Starchart release. |
 | `missing-binding`, `invalid-binding` | Supply the exact selection and provider revision from CI. |
 | `incomplete-coverage` | Correct the coverage gaps that the producer gives, then create the report again. |
 | `insufficient-detail` | Supply a report with exact import targets. For Python, add `--provider` and import an exact submodule. |
@@ -158,4 +225,4 @@ Service declarations show intent only.
 They do not prove observed service traffic or give import permission.
 
 Reports do not authenticate producers or prove dynamic imports or API compatibility.
-CI must protect producers, policy, bindings and checkout contents.
+CI must protect producers, policy, expected scopes, bindings and checkout contents.

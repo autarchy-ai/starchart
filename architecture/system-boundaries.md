@@ -75,7 +75,7 @@ flowchart LR
     CI -->|unit, revision and bindings| G
     Go -->|packages, module selections and directories| G
     Policy -->|intent| Read
-    CI -->|paths, expected revisions and bindings| Read
+    CI -->|paths, expected revisions, expected scopes and bindings| Read
     R -->|untrusted bytes| Read
     Write -->|stdout result and exit status| CI
     Write -->|stderr diagnostics| User[Local operator]
@@ -180,12 +180,14 @@ Both numbers are integers from 1 through 2147483647.
 
 For Python, the path starts at the directory that contains the root import package.
 
-Go scope has OS and architecture IDs, distinct build tags, and Boolean `cgo` and `tests` fields.
+Go scope has an optional `goVersion`, OS and architecture IDs, distinct build tags, and Boolean `cgo` and `tests` fields.
+`goVersion` is the release of the Go installation, for example `go1.27.5`. Older reports omit it.
+
 Each tag matches `[A-Za-z0-9_.]+`.
 Python scope has only `language: python`, `interpreter` (a producer version string), `platform` (an ID) and `tests` (Boolean).
 
 Each report covers one configuration.
-CI compares the scope with the expected configuration and runs separate comparisons for other configurations.
+CI gives the [expected scope](#expected-build-scope) of each unit and runs separate comparisons for other configurations.
 The host configuration has no effect.
 
 `complete` means that the producer checked every applicable file and import in that scope.
@@ -332,6 +334,8 @@ The report omits the pseudo-import `C`, because it names no package.
 The scope needs explicit or proven `goos`, `goarch`, `tags` and `cgo` values.
 An unknown value stops the report.
 
+The producer also gives the `goVersion` that inspection records. It omits a version that inspection cannot read.
+
 The producer reads no directory name into the report.
 Sites are relative to the module root, and a local replacement gives only the unit ID.
 
@@ -345,7 +349,7 @@ This applies the [report schema](../schema/import-report.schema.json), the nativ
 
 ```text
 starchart system -model FILE [-format text|json]
-  [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]...
+  [-report UNIT=FILE]... [-expect UNIT=REV]... [-expect-scope UNIT=JSON]... [-bind JSON]...
 ```
 
 The flags `-h` and `-help` show help.
@@ -368,16 +372,67 @@ Only Go and exact Python resolutions qualify.
 Each ordered unit pair has at most one selection per run.
 Several imports can share that binding.
 
+### Expected build scope
+
+An expected revision does not identify a build.
+Two builds of one revision can have different files and thus different imports.
+CI gives the expected scope of a unit independently of its report.
+
+```sh
+-expect-scope 'shop={"language":"go","goVersion":"go1.27.5","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":true}'
+-expect-scope 'tool={"language":"python","interpreter":"3.14.0","platform":"linux","tests":true}'
+```
+
+The value is the `scope` object of the [import report](#import-report).
+It uses the same type, schema part and strict JSON rules.
+A separate flag keeps the `-expect` syntax and lets different units use different configurations.
+
+All settings of the language are mandatory in the value.
+An optional setting can hide a difference that nobody checked.
+
+The Go release sets build tags such as `go1.27`, so two releases can select different files for one target.
+The report schema permits a scope without `goVersion`, because older version 1 reports do not have it.
+The expected scope must have it, so such a report gives `scope-mismatch`.
+
+| Condition | Rule | Affected unit |
+| --- | --- | --- |
+| No `-expect-scope` in the run | None | The scope stays unverified |
+| `-expect-scope` for some units only | `missing-scope` | Each unit without a value |
+| Invalid value, or a language that differs from the model | `invalid-scope` | The named unit |
+| Second value for one unit | `duplicate-input` | The named unit |
+| Undeclared unit | `unknown-unit` | None |
+| Value without a valid unit ID | `input-error` | None |
+| Value above the size limit | `resource-limit` | The named unit |
+| Different setting in the report | `scope-mismatch` | The named unit |
+| Setting that the report omits, except `goVersion` | `invalid-report` | The named unit |
+
+The check of the scope is optional for a run, because callers of version 1 use the command without it.
+One value makes the check mandatory for all units, so CI cannot omit a unit by accident.
+This also applies when the checker rejects that value.
+
+A unit with a rejected value gets only the gap of that value, not `missing-scope`.
+A unit without a report gets `missing-report` and no `scope-mismatch`, because it has no actual scope.
+
+The comparison is exact for each setting except the order of `tags`.
+Tags are a set, because the [go command](https://pkg.go.dev/cmd/go#hdr-Build_constraints) gives their order no meaning.
+The schema rejects repeated tags in the report and in the expected scope.
+
+A scope mismatch blocks dependent decisions, as a revision mismatch does.
+Imports from a different build cannot support an `allow` or `deny` decision for the requested build.
+
+### Comparison sequence
+
 1. Validate the model before you index any reports.
 2. Make sure that each unit has exactly one report path and one expected revision.
 3. Reject unknown units, duplicate keys, repeated files and duplicate bindings.
 4. Compare the report ID and revision with the CI unit and expected revision.
-5. Compare the provider report with its own expected revision.
-6. Compare the full selection and revision with the binding and the provider evidence.
-7. For each verified cross-unit import, find the exact public name.
-8. Make sure that a grant exists for that consumer, provider and interface.
+5. If the run has an expected scope, compare the report scope of each unit with its expected scope.
+6. Compare the provider report with its own expected revision.
+7. Compare the full selection and revision with the binding and the provider evidence.
+8. For each verified cross-unit import, find the exact public name.
+9. Make sure that a grant exists for that consumer, provider and interface.
 
-Gap rules are `invalid-model`, `invalid-report`, `unsupported-version`, `missing-report`, `missing-expectation`, `duplicate-input`, `unknown-unit`, `revision-mismatch`, `incomplete-coverage`, `insufficient-detail`, `unresolved-provider`, `invalid-binding`, `missing-binding`, `input-error` and `resource-limit`.
+Gap rules are `invalid-model`, `invalid-report`, `unsupported-version`, `missing-report`, `missing-expectation`, `duplicate-input`, `unknown-unit`, `revision-mismatch`, `missing-scope`, `invalid-scope`, `scope-mismatch`, `incomplete-coverage`, `insufficient-detail`, `unresolved-provider`, `invalid-binding`, `missing-binding`, `input-error` and `resource-limit`.
 A report with a different unit ID gives `invalid-report`.
 
 A collapsed target that needs a submodule gives `insufficient-detail`.
@@ -386,6 +441,9 @@ The repair directs the user to a report with exact targets for the provider.
 A missing provider revision gives `unresolved-provider`.
 Its repair is `Give the exact provider selection and revision in the report. For a Go report, use starchart inspect -bind.`
 A conflicting or unused binding also gives a gap.
+
+If the consumer or provider is blocked, the checker cannot know that a binding is unused.
+Thus it gives no gap for that binding.
 Invalid policy stops comparison.
 
 Invalid unit evidence blocks decisions that depend on that unit.
@@ -405,8 +463,14 @@ Text has four sections in order.
 They are `Observed imports`, `Declared services`, `Findings` and `Coverage gaps`.
 Empty sections show `none`.
 
-Import and service entries use one line each.
+If a valid report has an expected scope, the section `Build scopes` comes first.
+
+Scope, import and service entries use one line each.
 Diagnostics use two lines each.
+A scope mismatch has two more lines for the expected and actual scopes.
+
+Scope lines give the unit, the expected scope and the actual scope of each valid report.
+The text shows each scope as compact JSON.
 
 Import lines give both units and revisions, site, target and decision.
 Service lines give the consumer, provider, interface and contract.
@@ -423,6 +487,15 @@ missing-report shop: The comparison lacks valid evidence.
 fix: Supply -report shop=FILE.
 ```
 
+A report for a different target gives this gap:
+
+```text
+scope-mismatch shop: The comparison lacks valid evidence.
+expected: {"language":"go","goVersion":"go1.27.5","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":true}
+actual: {"language":"go","goVersion":"go1.27.5","goos":"windows","goarch":"amd64","tags":[],"cgo":false,"tests":true}
+fix: Create the report again with the expected build scope.
+```
+
 JSON has the following closed shape.
 Brackets indicate arrays in this type definition.
 A question mark indicates an optional field.
@@ -430,12 +503,12 @@ A question mark indicates an optional field.
 ```text
 Result = {version:"1", reports:[ReportInfo], imports:[Observation],
           services:[Declaration], findings:[Denial], gaps:[Gap]}
-ReportInfo = {unit, revision, producer, scope, coverage}
+ReportInfo = {unit, revision, producer, scope, expectedScope?, coverage}
 Observation = {consumer, provider, consumerRevision, providerRevision,
                source, target, site, resolution, interface?, decision}
 Declaration = {consumer, provider, interface, service}
 Denial = {observation:Observation, rule, message, fix}
-Gap = {rule, unit?, provider?, site?, message, fix}
+Gap = {rule, unit?, provider?, site?, expectedScope?, actualScope?, message, fix}
 ```
 
 Fields with input names keep their input types.
@@ -443,6 +516,11 @@ Both revision fields use the revision type.
 Other scalar fields are strings.
 
 `reports` gives the valid report headers.
+
+`expectedScope` occurs in a report header only when CI gives an expected scope.
+Only a `scope-mismatch` gap has `expectedScope` and `actualScope`.
+The result version stays `"1"`, because a run without `-expect-scope` never has these fields.
+
 `imports` contains verified cross-unit observations with decision `allow` or `deny`.
 Only private imports omit the interface.
 
@@ -489,6 +567,8 @@ Report sites follow the same syntax without file access.
 | --- | --- | --- | --- |
 | CI to checker, policy integrity | Duplicate or hidden fields | Strict decoding before indexing | Repeat escaped keys and add unknown fields |
 | Producer to checker, evidence integrity | Wrong owner or stale selection | Independent expectations and bindings | Change a replacement, nested root or commit |
+| Producer to checker, evidence integrity | Report for a different build of the expected revision | Expected scope from CI for each unit | Change each setting and compare two builds of one revision |
+| CI to checker, evidence integrity | Unit without an expected scope in a checked run | `missing-scope` gap | Omit the value of one unit |
 | Build to Go producer, evidence integrity | Local replacement by a different module | Comparison with the declared module path | Replace a module with a directory that declares a different path |
 | Caller to Go producer, evidence integrity | Revision for a different selection | Equal full selections before a revision applies | Bind a different version |
 | Go producer to report, host data | Absolute replacement or checkout path | No directory fields in the report type, relative sites and strict path syntax | Use an absolute replacement path and search the report |
@@ -509,7 +589,7 @@ These checks preserve information that a map conversion can lose.
 Validate the resulting values against the embedded schemas before typed decoding.
 
 The size limits are 1 MiB per model and 8 MiB per report.
-The other limits are 4 KiB per binding and 32 MiB for all inputs together.
+The other limits are 4 KiB per binding, 4 KiB per expected scope and 32 MiB for all inputs together.
 Read one extra byte to detect excess data.
 
 Charge all bytes read, including the extra byte, before you return a size or read error.
@@ -522,13 +602,17 @@ Remove duplicates during comparison and sort once at the end.
 If a 1001st distinct entry occurs, retain 999 entries and add a final overflow gap.
 
 Resource limits force status 1.
-Binding limits give `resource-limit`, as do model and report byte limits.
+Binding and expected scope limits give `resource-limit`, as do model and report byte limits.
 
 Use fixed messages without raw errors, unknown keys, environment values or file arguments.
 Reject control characters and unsafe names before output.
 
 A dishonest producer can omit imports.
-CI must protect producers, policy, bindings and checkout contents.
+A dishonest producer can also give a false scope.
+CI must protect producers, policy, expected scopes, bindings and checkout contents.
+
+Without `-expect-scope`, the checker does not compare the build configuration.
+CI must then compare the scopes itself.
 
 The checker cannot authenticate revisions or detect dynamic imports, service traffic or API compatibility.
 CI must isolate special files and prevent changes during file access.
@@ -545,6 +629,14 @@ Tests cover complete empty reports, missing evidence, Python detail and replacem
 The Go producer makes reports for two offline modules.
 The system check allows the public package and denies the private package.
 Tests cover a nested module, both replacement forms and a version without a binding.
+
+Two builds of one consumer revision have different imports, and only one imports a private package.
+With an expected scope, the report of the other build gives a `scope-mismatch` gap.
+Tests change each Go and Python setting, change the tag order and omit the value of one unit.
+
+They also omit the Go release from a report.
+
+A mixed Go and Python system passes with a different scope for each unit.
 
 Command tests compare both streams and all exit codes.
 Parser fuzz tests verify strict decoding and bounded failure.

@@ -1,0 +1,130 @@
+# Two builds of one revision import different packages. Only the Linux build has a private import.
+env GOWORK=off
+env GOENV=off
+env CGO_ENABLED=0
+env GOARCH=amd64
+env GOFLAGS=
+env SHOP=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+env STOCK=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+env LOCAL='{"consumer":"shop","provider":"stock","resolution":{"kind":"go","module":"example.org/stock","version":"v1.2.0","replacement":{"local":"stock"},"revision":"'$STOCK'"}}'
+env LINUX='{"language":"go","goVersion":"'$GOVERSION'","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false}'
+env OLDGO='{"language":"go","goVersion":"go1.2.3","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false}'
+env WINDOWS='{"language":"go","goVersion":"'$GOVERSION'","goos":"windows","goarch":"amd64","tags":[],"cgo":false,"tests":false}'
+env PYTHON='{"language":"python","interpreter":"3.14.0","platform":"linux","tests":true}'
+cd stock
+env GOOS=linux
+exitcode 0 starchart inspect -report stock -revision $STOCK
+cp stdout $WORK/stock-linux.json
+env GOOS=windows
+exitcode 0 starchart inspect -report stock -revision $STOCK
+cp stdout $WORK/stock-windows.json
+cd ../shop
+exitcode 0 starchart inspect -report shop -revision $SHOP -bind $LOCAL
+cp stdout $WORK/shop-windows.json
+env GOOS=linux
+exitcode 0 starchart inspect -report shop -revision $SHOP -bind $LOCAL
+cp stdout $WORK/shop-linux.json
+cd ..
+
+# The revision alone accepts the report of the build without the private import.
+exitcode 0 starchart system -model system.yaml -report shop=shop-windows.json -report stock=stock-linux.json -report tool=tool.json -expect shop=$SHOP -expect stock=$STOCK -expect tool=$SHOP
+! stdout 'Build scopes'
+! stderr .
+
+# The expected scope rejects the same report. The gap names only the cause.
+exitcode 1 starchart system -model system.yaml -report shop=shop-windows.json -report stock=stock-linux.json -report tool=tool.json -expect shop=$SHOP -expect stock=$STOCK -expect tool=$SHOP -expect-scope shop=$LINUX -expect-scope stock=$LINUX -expect-scope tool=$PYTHON -bind $LOCAL
+cmpenv stdout mismatch.txt
+! stderr .
+exitcode 1 starchart system -format json -model system.yaml -report shop=shop-windows.json -report stock=stock-linux.json -report tool=tool.json -expect shop=$SHOP -expect stock=$STOCK -expect tool=$SHOP -expect-scope shop=$LINUX -expect-scope stock=$LINUX -expect-scope tool=$PYTHON -bind $LOCAL
+stdout '"gaps":\[{"rule":"scope-mismatch","unit":"shop","expectedScope":{"language":"go","goVersion":"[^"]*","goos":"linux",[^}]*},"actualScope":{"language":"go","goVersion":"[^"]*","goos":"windows",[^}]*},"message":"[^"]*","fix":"[^"]*"}\]'
+
+# The report of the requested build shows the private import.
+exitcode 1 starchart system -model system.yaml -report shop=shop-linux.json -report stock=stock-linux.json -report tool=tool.json -expect shop=$SHOP -expect stock=$STOCK -expect tool=$SHOP -expect-scope shop=$LINUX -expect-scope stock=$LINUX -expect-scope tool=$PYTHON -bind $LOCAL
+stdout '^private-import store_linux.go:3:10'
+stdout '^Coverage gaps\nnone$'
+
+# A separate comparison accepts the other configuration. Its units use different scopes.
+exitcode 0 starchart system -model system.yaml -report shop=shop-windows.json -report stock=stock-linux.json -report tool=tool.json -expect shop=$SHOP -expect stock=$STOCK -expect tool=$SHOP -expect-scope shop=$WINDOWS -expect-scope stock=$LINUX -expect-scope tool=$PYTHON
+cmpenv stdout mixed.txt
+exitcode 0 starchart system -model system.yaml -report shop=shop-windows.json -report stock=stock-windows.json -report tool=tool.json -expect shop=$SHOP -expect stock=$STOCK -expect tool=$SHOP -expect-scope shop=$WINDOWS -expect-scope stock=$WINDOWS -expect-scope tool=$PYTHON
+
+# A report from a different Go toolchain can have different files, because the toolchain sets release tags.
+exitcode 1 starchart system -model system.yaml -report shop=shop-windows.json -report stock=stock-linux.json -report tool=tool.json -expect shop=$SHOP -expect stock=$STOCK -expect tool=$SHOP -expect-scope shop=$WINDOWS -expect-scope stock=$OLDGO -expect-scope tool=$PYTHON
+stdout '^scope-mismatch stock: '
+stdout '^expected: .*"goVersion":"go1\.2\.3"'
+
+# One expected scope makes the check mandatory for each unit.
+exitcode 1 starchart system -model system.yaml -report shop=shop-windows.json -report stock=stock-linux.json -report tool=tool.json -expect shop=$SHOP -expect stock=$STOCK -expect tool=$SHOP -expect-scope shop=$WINDOWS -expect-scope stock=$LINUX
+stdout '^missing-scope tool: '
+stdout '^fix: Supply -expect-scope tool=JSON\.$'
+
+# A report that omits a setting is invalid.
+exitcode 1 starchart system -model system.yaml -report shop=no-cgo.json -report stock=stock-linux.json -report tool=tool.json -expect shop=$SHOP -expect stock=$STOCK -expect tool=$SHOP -expect-scope shop=$WINDOWS -expect-scope stock=$LINUX -expect-scope tool=$PYTHON
+stdout '^invalid-report shop: '
+! stdout 'scope-mismatch'
+
+-- system.yaml --
+version: "1"
+units:
+  - {id: shop, repo: team/shop, language: go, root: example.org/shop}
+  - {id: stock, repo: team/stock, language: go, root: example.org/stock}
+  - {id: tool, repo: team/tool, language: python, root: tool}
+interfaces:
+  - {owner: stock, id: read, imports: [example.org/stock/api]}
+permissions:
+  - {consumer: shop, provider: stock, interface: read}
+services: []
+-- tool.json --
+{"version":"1","producer":{"name":"fixture","version":"1"},"unit":"tool","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","scope":{"language":"python","interpreter":"3.14.0","platform":"linux","tests":true},"coverage":{"status":"complete","gaps":[]},"imports":[]}
+-- no-cgo.json --
+{"version":"1","producer":{"name":"fixture","version":"1"},"unit":"shop","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","scope":{"language":"go","goos":"windows","goarch":"amd64","tags":[],"tests":false},"coverage":{"status":"complete","gaps":[]},"imports":[]}
+-- mismatch.txt --
+Build scopes
+stock expected {"language":"go","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false} actual {"language":"go","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false}
+tool expected {"language":"python","interpreter":"3.14.0","platform":"linux","tests":true} actual {"language":"python","interpreter":"3.14.0","platform":"linux","tests":true}
+Observed imports
+none
+Declared services
+none
+Findings
+none
+Coverage gaps
+scope-mismatch shop: The comparison lacks valid evidence.
+expected: {"language":"go","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false}
+actual: {"language":"go","goVersion":"$GOVERSION","goos":"windows","goarch":"amd64","tags":[],"cgo":false,"tests":false}
+fix: Create the report again with the expected build scope.
+-- mixed.txt --
+Build scopes
+shop expected {"language":"go","goVersion":"$GOVERSION","goos":"windows","goarch":"amd64","tags":[],"cgo":false,"tests":false} actual {"language":"go","goVersion":"$GOVERSION","goos":"windows","goarch":"amd64","tags":[],"cgo":false,"tests":false}
+stock expected {"language":"go","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false} actual {"language":"go","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false}
+tool expected {"language":"python","interpreter":"3.14.0","platform":"linux","tests":true} actual {"language":"python","interpreter":"3.14.0","platform":"linux","tests":true}
+Observed imports
+none
+Declared services
+none
+Findings
+none
+Coverage gaps
+none
+-- shop/go.mod --
+module example.org/shop
+
+go 1.27.0
+
+require example.org/stock v1.2.0
+
+replace example.org/stock => ../stock
+-- shop/main.go --
+package main
+
+func main() {}
+-- shop/store_linux.go --
+package main
+
+import _ "example.org/stock/store"
+-- stock/go.mod --
+module example.org/stock
+
+go 1.27.0
+-- stock/store/store.go --
+package store

@@ -9,7 +9,7 @@ For operating instructions, see [Check system interface permissions](check-syste
 
 ```text
 starchart system -model FILE [-format text|json]
-  [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]...
+  [-report UNIT=FILE]... [-expect UNIT=REV]... [-expect-scope UNIT=JSON]... [-bind JSON]...
 ```
 
 | Flag | Value |
@@ -18,6 +18,7 @@ starchart system -model FILE [-format text|json]
 | `-format` | `text` by default, or `json`. |
 | `-report` | One `UNIT=FILE` per unit. |
 | `-expect` | One independent `UNIT=REV` per unit. |
+| `-expect-scope` | One independent `UNIT=JSON` per unit. See [Expected build scope](#expected-build-scope). |
 | `-bind` | One JSON selection per ordered consumer and provider pair. |
 | `-h`, `-help` | Help on stderr with status 2. |
 
@@ -26,6 +27,7 @@ Missing reports and expectations are data errors.
 
 Duplicate units, files, expectations and bindings cause gaps.
 Conflicting or unused bindings also cause gaps.
+A binding gives no unused gap if other evidence of its consumer or provider is invalid.
 
 All explicit files must be regular files below the working directory.
 Paths use forward slashes and segments that match `[A-Za-z0-9_.-]+`.
@@ -78,11 +80,15 @@ Each report has string `version: "1"`, `producer`, `unit`, `revision`, `scope`, 
 A producer has a name ID and a separate version string.
 Revisions contain 40 or 64 lowercase hexadecimal digits and cannot be null object IDs.
 
-Go scope records `language`, `goos`, `goarch`, distinct `tags`, `cgo` and `tests`.
+Go scope records `language`, optional `goVersion`, `goos`, `goarch`, distinct `tags`, `cgo` and `tests`.
 Python scope records `language`, `interpreter`, `platform` and `tests`.
 
+`goVersion` is the release of the Go installation, for example `go1.27.5`.
+`starchart inspect` omits it if it [cannot prove the release](model.md#inspection). Older reports also omit it.
+
 Each comparison uses one configuration per unit.
-CI must check the configuration and run separate comparisons for other configurations.
+Run separate comparisons for other configurations.
+Without `-expect-scope`, the command does not check the configuration, so CI must check it.
 
 The host configuration has no effect.
 
@@ -129,6 +135,35 @@ An unknown provider in a binding cannot block other pairs.
 
 Independent checks continue.
 External imports remain subject to local checks.
+
+## Expected build scope
+
+`-expect-scope UNIT=JSON` gives the build that CI requests for one unit.
+The value is the `scope` object of a report, for example:
+
+```json
+{"language":"go","goVersion":"go1.27.5","goos":"linux","goarch":"amd64","tags":["netgo"],"cgo":false,"tests":true}
+```
+
+```json
+{"language":"python","interpreter":"3.14.0","platform":"linux","tests":true}
+```
+
+All fields of the language are required, also `goVersion`.
+If one unit has a value, each unit must have one. Different units can have different values.
+
+Each field must equal the field of the report.
+Thus a report without `goVersion` gives `scope-mismatch`.
+The order of `tags` has no meaning, and repeated tags are invalid.
+
+| Rule | Cause |
+| --- | --- |
+| `missing-scope` | A different unit has a value, but this unit has none. |
+| `invalid-scope` | The value has an omitted, unknown or invalid field, or the language of the unit is different. |
+| `scope-mismatch` | A field of the report is different, or a Go report omits `goVersion`. |
+| `invalid-report` | The report omits a different field. |
+
+Each of these gaps blocks the decisions that depend on the unit.
 
 ## Go import reports
 
@@ -203,6 +238,10 @@ A `.py` file name that matches `[0-9][A-Za-z0-9_]*` uses its package as `source`
 Text has four sections: `Observed imports`, `Declared services`, `Findings` and `Coverage gaps`.
 Empty sections show `none`.
 
+If a valid report has an expected scope, the section `Build scopes` comes first.
+Each of its lines has the format `UNIT expected JSON actual JSON`.
+A `scope-mismatch` gap has the two scopes on separate `expected:` and `actual:` lines.
+
 Import lines include both unit IDs and revisions, site, target and decision.
 Diagnostics include a rule, location, message and repair.
 
@@ -215,11 +254,11 @@ Each array removes only identical entries and uses compact deterministic JSON by
 
 | Array | Entry fields |
 | --- | --- |
-| `reports` | `unit`, `revision`, `producer`, `scope`, `coverage`. |
+| `reports` | `unit`, `revision`, `producer`, `scope`, optional `expectedScope`, `coverage`. |
 | `imports` | `consumer`, `provider`, both `consumerRevision` and `providerRevision`, `source`, `target`, `site`, `resolution`, optional `interface`, `decision`. |
 | `services` | `consumer`, `provider`, `interface`, `service`. |
 | `findings` | Full `observation`, `rule`, `message`, `fix`. |
-| `gaps` | `rule`, optional `unit`, `provider` and `site`, plus `message` and `fix`. |
+| `gaps` | `rule`, optional `unit`, `provider`, `site`, `expectedScope` and `actualScope`, plus `message` and `fix`. |
 
 Only verified cross-unit imports appear in `imports`.
 Their decision is `allow` or `deny`.
@@ -232,6 +271,7 @@ Service declarations come from valid policy, separately from import evidence.
 | Model | 1 MiB |
 | Report | 8 MiB |
 | Binding | 4 KiB |
+| Expected scope | 4 KiB |
 | Aggregate input | 32 MiB |
 | Container depth | 16 |
 | Units | 256 |
@@ -246,7 +286,7 @@ An exhausted aggregate budget prevents further reads.
 Exactly 1000 distinct results are valid.
 A 1001st distinct result gives 999 retained entries and a final overflow gap.
 
-Binding limits give `resource-limit`, as do model and report byte limits.
+Binding and expected scope limits give `resource-limit`, as do model and report byte limits.
 
 | Status | Meaning |
 | --- | --- |

@@ -1,6 +1,7 @@
 """The system check accepts the reports of the Python producer."""
 
 import json
+import platform
 import subprocess
 import sys
 import tempfile
@@ -27,7 +28,7 @@ services:
 # The Go producer is a separate part, so this report is a fixture.
 ORDERS_REPORT = {
     "version": "1", "producer": {"name": "fixture", "version": "1"}, "unit": "orders", "revision": ORDERS,
-    "scope": {"language": "go", "goos": "linux", "goarch": "amd64", "tags": [], "cgo": False, "tests": True},
+    "scope": {"language": "go", "goVersion": "go1.27.5", "goos": "linux", "goarch": "amd64", "tags": [], "cgo": False, "tests": True},
     "coverage": {"status": "complete", "gaps": []}, "imports": [],
 }
 SERVICE = {"consumer": "shop", "provider": "orders", "interface": "http", "service": "contracts/orders/v1"}
@@ -62,7 +63,7 @@ class PythonSystemTest(unittest.TestCase):
         self.assertEqual((result.returncode, result.stderr), (0, ""))
         (self.root / f"{package}.json").write_text(result.stdout, encoding="utf-8")
 
-    def check(self, client, *producer_args, bind=True):
+    def check(self, client, *producer_args, bind=True, scopes=None):
         (self.root / "shop/client.py").write_text(client, encoding="utf-8")
         self.produce("shop", SHOP, *producer_args)
         self.produce("stock", STOCK)
@@ -71,6 +72,8 @@ class PythonSystemTest(unittest.TestCase):
         args = ["-bind", json.dumps(binding)] if bind else []
         for unit, commit in (("shop", SHOP), ("stock", STOCK), ("orders", ORDERS)):
             args += ["-report", f"{unit}={unit}.json", "-expect", f"{unit}={commit}"]
+        for unit, scope in (scopes or {}).items():
+            args += ["-expect-scope", f"{unit}={json.dumps(scope)}"]
         result = subprocess.run(
             [self.starchart, "system", "-model", "system.yaml", "-format", "json", *args],
             cwd=self.root, capture_output=True, text=True, check=False,
@@ -84,6 +87,18 @@ class PythonSystemTest(unittest.TestCase):
         self.assertEqual([(i["target"], i["interface"], i["decision"]) for i in result["imports"]],
                          [("stock.api", "read", "allow")])
         self.assertEqual(result["services"], [SERVICE])
+
+    def test_expected_scopes(self):
+        python = {"language": "python", "interpreter": platform.python_version(), "platform": sys.platform, "tests": True}
+        scopes = {"shop": python, "stock": python, "orders": ORDERS_REPORT["scope"]}
+        client = "from stock import api\n"
+        status, result = self.check(client, "--provider", f"stock={STOCK}", scopes=scopes)
+        self.assertEqual((status, result["gaps"], len(result["imports"])), (0, [], 1))
+        other = python | {"platform": "other"}
+        status, result = self.check(client, "--provider", f"stock={STOCK}", scopes=scopes | {"shop": other})
+        self.assertEqual((status, result["imports"]), (1, []))
+        self.assertEqual([(g["rule"], g["unit"], g["expectedScope"], g["actualScope"]) for g in result["gaps"]],
+                         [("scope-mismatch", "shop", other, python)])
 
     def test_private_import(self):
         status, result = self.check("\nfrom stock import private\n", "--provider", f"stock={STOCK}")

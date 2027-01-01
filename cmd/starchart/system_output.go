@@ -8,6 +8,7 @@ import (
 	"io"
 
 	"github.com/autarchy-ai/starchart/internal/code"
+	"github.com/autarchy-ai/starchart/internal/model"
 )
 
 const noneLine = "none\n"
@@ -38,6 +39,7 @@ func systemOutput(ctx context.Context, w io.Writer, format string, result code.S
 }
 func systemText(r code.SystemResult) []byte {
 	var b bytes.Buffer
+	b.Write(scopeText(r.Reports))
 	b.WriteString("Observed imports\n")
 	if len(r.Imports) == 0 {
 		b.WriteString(noneLine)
@@ -71,7 +73,32 @@ func systemText(r code.SystemResult) []byte {
 		if g.Site != nil {
 			fmt.Fprintf(&b, " %s:%d:%d", g.Site.Path, g.Site.Line, g.Site.Column)
 		}
-		fmt.Fprintf(&b, ": %s\nfix: %s\n", g.Message, g.Fix)
+		fmt.Fprintf(&b, ": %s\n", g.Message)
+		if g.ExpectedScope != nil && g.ActualScope != nil {
+			fmt.Fprintf(&b, "expected: %s\nactual: %s\n", scopeJSON(*g.ExpectedScope), scopeJSON(*g.ActualScope))
+		}
+		fmt.Fprintf(&b, "fix: %s\n", g.Fix)
 	}
 	return b.Bytes()
+}
+
+// scopeText shows the scopes only for a run that requests their check.
+func scopeText(reports []code.ReportInfo) []byte {
+	var b bytes.Buffer
+	for _, r := range reports {
+		if r.ExpectedScope == nil {
+			continue
+		}
+		if b.Len() == 0 {
+			b.WriteString("Build scopes\n")
+		}
+		fmt.Fprintf(&b, "%s expected %s actual %s\n", r.Unit, scopeJSON(*r.ExpectedScope), scopeJSON(r.Scope))
+	}
+	return b.Bytes()
+}
+
+// scopeJSON uses the input form, so CI can copy a scope into an argument.
+func scopeJSON(scope model.BuildScope) []byte {
+	data, _ := json.Marshal(scope, json.Deterministic(true))
+	return data
 }

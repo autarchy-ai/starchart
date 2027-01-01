@@ -32,7 +32,7 @@ func TestSystemPermissions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, r, e, b := systemInputs()
 			tc.change(s, r)
-			got := CheckSystem(t.Context(), s, r, e, b)
+			got := CheckSystem(t.Context(), s, r, e, nil, b)
 			if len(got.Gaps) != 0 || len(got.Imports) != 1 || len(got.Services) != 1 {
 				t.Fatalf("unexpected result: %+v", got)
 			}
@@ -94,7 +94,7 @@ func TestSystemEvidenceGaps(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, r, e, b := systemInputs()
 			tc.change(s, &r, e, &b)
-			got := CheckSystem(t.Context(), s, r, e, b)
+			got := CheckSystem(t.Context(), s, r, e, nil, b)
 			if got.OK() {
 				t.Fatal("gap produced success")
 			}
@@ -111,12 +111,12 @@ func TestSystemEvidenceGaps(t *testing.T) {
 func TestSystemEmptyCancellationAndLimit(t *testing.T) {
 	s, r, e, _ := systemInputs()
 	r[0].Imports = nil
-	if got := CheckSystem(t.Context(), s, r, e, nil); !got.OK() {
+	if got := CheckSystem(t.Context(), s, r, e, nil, nil); !got.OK() {
 		t.Fatal(got)
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got := CheckSystem(ctx, s, r, e, nil); got.OK() {
+	if got := CheckSystem(ctx, s, r, e, nil, nil); got.OK() {
 		t.Fatal("canceled success")
 	}
 	s, r, e, b := systemInputs()
@@ -125,7 +125,7 @@ func TestSystemEmptyCancellationAndLimit(t *testing.T) {
 		im.Site.Line = i + 8
 		r[0].Imports = append(r[0].Imports, im)
 	}
-	got := CheckSystem(t.Context(), s, r, e, b)
+	got := CheckSystem(t.Context(), s, r, e, nil, b)
 	if got.OK() || len(got.Reports)+len(got.Imports)+len(got.Services)+len(got.Findings)+len(got.Gaps) > 1000 {
 		t.Fatal("overflow not bounded")
 	}
@@ -133,7 +133,7 @@ func TestSystemEmptyCancellationAndLimit(t *testing.T) {
 		t.Fatal(got.Gaps)
 	}
 	a, _ := json.Marshal(got)
-	again, _ := json.Marshal(CheckSystem(t.Context(), s, r, e, b))
+	again, _ := json.Marshal(CheckSystem(t.Context(), s, r, e, nil, b))
 	if string(a) != string(again) {
 		t.Fatal("unstable output")
 	}
@@ -191,7 +191,7 @@ func TestSystemNativeResolution(t *testing.T) {
 			if tc.name != "local replacement" && tc.name != "remote replacement" {
 				b = nil
 			}
-			got := CheckSystem(t.Context(), s, r, e, b)
+			got := CheckSystem(t.Context(), s, r, e, nil, b)
 			assertSystemGap(t, got, tc.rule)
 		})
 	}
@@ -209,11 +209,11 @@ func TestSystemPython(t *testing.T) {
 	r[0].Imports[0].Target = "stock.api"
 	r[0].Imports[0].Resolution = model.Resolution{Kind: model.Python, Package: "stock", Detail: "exact", Revision: r[1].Revision}
 	b[0].Resolution = r[0].Imports[0].Resolution
-	if got := CheckSystem(t.Context(), s, r, e, b); !got.OK() || len(got.Imports) != 1 {
+	if got := CheckSystem(t.Context(), s, r, e, nil, b); !got.OK() || len(got.Imports) != 1 {
 		t.Fatal(got)
 	}
 	r[0].Imports[0].Resolution.Detail = "collapsed"
-	got := CheckSystem(t.Context(), s, r, e, b)
+	got := CheckSystem(t.Context(), s, r, e, nil, b)
 	for _, g := range got.Gaps {
 		if g.Rule == "insufficient-detail" {
 			return
@@ -243,7 +243,7 @@ func TestSystemCollapsedPython(t *testing.T) {
 			r[0].Imports[0].Source = "team.shop"
 			r[0].Imports[0].Target = tc.target
 			r[0].Imports[0].Resolution = model.Resolution{Kind: model.Python, Package: tc.pkg, Detail: "collapsed", Revision: tc.revision}
-			got := CheckSystem(t.Context(), s, r, e, nil)
+			got := CheckSystem(t.Context(), s, r, e, nil, nil)
 			assertSystemGap(t, got, tc.rule)
 			if tc.rule == "insufficient-detail" && got.Gaps[0].Fix != "Supply a report with exact import targets for the provider." {
 				t.Fatal(got.Gaps)
@@ -292,7 +292,7 @@ func assertResultLimit(t *testing.T, duplicates bool) {
 			r[0].Imports = append(r[0].Imports, im)
 		}
 	}
-	got := CheckSystem(t.Context(), s, r, e, b)
+	got := CheckSystem(t.Context(), s, r, e, nil, b)
 	if !got.OK() {
 		t.Fatalf("valid result count failed: %+v", got.Gaps)
 	}

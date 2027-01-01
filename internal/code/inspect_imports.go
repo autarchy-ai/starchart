@@ -36,6 +36,9 @@ func InspectImports(ctx context.Context, dir string, tests bool, header model.Im
 	}
 	header.Version = "1"
 	header.Scope = model.BuildScope{Language: goKind, GOOS: *scope.GOOS, GOARCH: *scope.GOARCH, Tags: scope.Tags, Cgo: scope.Cgo, Tests: tests}
+	if scope.GoVersion != nil {
+		header.Scope.GoVersion = *scope.GoVersion
+	}
 	header.Coverage = model.Coverage{Status: "complete", Gaps: []string{}}
 	header.Imports = evidence.imports(bindings)
 	return encodeImportReport(header)
@@ -89,7 +92,7 @@ func importResolution(o inspectionOccurrence, bindings map[string]model.Binding)
 	}
 	bound := binding.Resolution
 	bound.Revision = ""
-	if sameResolution(selection, bound) {
+	if sameJSON(selection, bound) {
 		return binding.Resolution
 	}
 	if selection.Replacement != nil && selection.Replacement.Local != "" {

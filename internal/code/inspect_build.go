@@ -12,14 +12,29 @@ import (
 // addBuildSettings records the toolchain and the build tags of a loaded build.
 // A setting without evidence stays unknown.
 func addBuildSettings(config *packages.Config, s *InspectionScope, query inspectionLoader) error {
-	installation, err := goInstallation(config, query)
-	if config.Context.Err() != nil {
-		return config.Context.Err()
-	}
-	if err == nil {
+	if installation, err := goInstallation(config, query); err == nil {
 		s.addInstallationSettings(config.Env, installation)
+		if !commandHasVersion(config, query, s.GoVersion) {
+			s.GoVersion = nil
+		}
 	}
-	return nil
+	return config.Context.Err()
+}
+
+// commandHasVersion compares the go command with the version of the installation in GOROOT.
+// The go command sets the release tags, so a different GOROOT is no evidence of them.
+func commandHasVersion(config *packages.Config, query inspectionLoader, installed *string) bool {
+	c := *config
+	c.Env = append(slices.Clone(config.Env), goRoot+"=")
+	// No query can find the go command if the settings file gives GOROOT.
+	if saved, _, err := callerGoSetting(c.Env, goRoot); err != nil || saved != "" {
+		return false
+	}
+	if root, _ := envLookup(config.Env, goRoot); root == "" || installed == nil {
+		return true
+	}
+	command, err := goInstallation(&c, query)
+	return err == nil && toolchainVersion(command) == *installed
 }
 
 func (s *InspectionScope) addInstallationSettings(env []string, installation string) {

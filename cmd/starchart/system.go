@@ -13,14 +13,22 @@ import (
 	"github.com/autarchy-ai/starchart/internal/model"
 )
 
-const inputErrorRule = "input-error"
+const (
+	inputErrorRule     = "input-error"
+	duplicateInputRule = "duplicate-input"
+)
+
+const systemUsage = "usage: starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-expect-scope UNIT=JSON]... [-bind JSON]..."
 
 const systemHelp = `usage: starchart system -model FILE [-format text|json]
-  [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]...
+  [-report UNIT=FILE]... [-expect UNIT=REV]... [-expect-scope UNIT=JSON]... [-bind JSON]...
 -model FILE: version 1 system model (required)
 -format text|json: output format (default text)
 -report UNIT=FILE: local import report for each unit
 -expect UNIT=REV: independent expected checkout revision for each unit
+-expect-scope UNIT=JSON: independent expected build scope for each unit
+  The value is the scope object of an import report, with all settings.
+  If one unit has a value, each unit must have one.
 -bind JSON: independent exact dependency selection and provider revision
 -h, -help: show help
 Only regular files below the working directory are read. Paths use forward slashes.
@@ -30,8 +38,8 @@ Exit 2: help or usage error. Results use stdout; operational errors use stderr.
 `
 
 type systemOptions struct {
-	model, format               string
-	reports, expected, bindings []string
+	model, format                       string
+	reports, expected, scopes, bindings []string
 }
 
 func parseSystem(args []string) (systemOptions, bool) {
@@ -51,7 +59,7 @@ func parseSystem(args []string) (systemOptions, bool) {
 	}
 	flags.Func("model", "model", singleton(&opts.model))
 	flags.Func("format", "format", singleton(&opts.format))
-	for name, dst := range map[string]*[]string{"report": &opts.reports, "expect": &opts.expected, "bind": &opts.bindings} {
+	for name, dst := range map[string]*[]string{"report": &opts.reports, "expect": &opts.expected, "expect-scope": &opts.scopes, "bind": &opts.bindings} {
 		flags.Func(name, name, func(v string) error { *dst = append(*dst, v); return nil })
 	}
 	err := flags.Parse(args)
@@ -108,8 +116,9 @@ func readSystem(ctx context.Context, opts systemOptions, reader *systemReader) c
 	}
 	expected := systemExpectations(opts.expected, units, &result)
 	reports := systemReports(ctx, opts, reader, units, &result)
+	scopes := systemScopes(opts.scopes, units, reader, &result)
 	bindings := systemBindings(opts.bindings, reader, &result)
-	checked := code.CheckSystem(ctx, policy, reports, expected, bindings, result.Gaps...)
+	checked := code.CheckSystem(ctx, policy, reports, expected, scopes, bindings, result.Gaps...)
 	return checked
 }
 
@@ -126,7 +135,7 @@ func systemExpectations(args []string, units map[string]bool, result *code.Syste
 			continue
 		}
 		if _, ok := expected[id]; ok {
-			result.AddGap("duplicate-input", id)
+			result.AddGap(duplicateInputRule, id)
 			continue
 		}
 		expected[id] = rev
@@ -138,17 +147,12 @@ func systemReports(ctx context.Context, opts systemOptions, reader *systemReader
 	seen := map[string]bool{}
 	files := map[string]bool{opts.model: true}
 	for _, arg := range opts.reports {
-		id, name, ok := strings.Cut(arg, "=")
-		if !ok || !model.ValidUnitID(id) {
-			result.AddGap(inputErrorRule, "")
-			continue
-		}
-		if !units[id] {
-			result.AddGap("unknown-unit", "")
+		id, name, ok := unitArgument(arg, units, result)
+		if !ok {
 			continue
 		}
 		if seen[id] || files[name] {
-			result.AddGap("duplicate-input", id)
+			result.AddGap(duplicateInputRule, id)
 			continue
 		}
 		seen[id] = true
@@ -159,6 +163,52 @@ func systemReports(ctx context.Context, opts systemOptions, reader *systemReader
 		}
 	}
 	return reports
+}
+
+// unitArgument splits UNIT=VALUE and accepts only a declared unit.
+func unitArgument(arg string, units map[string]bool, result *code.SystemResult) (id, value string, ok bool) {
+	id, value, ok = strings.Cut(arg, "=")
+	if !ok || !model.ValidUnitID(id) {
+		result.AddGap(inputErrorRule, "")
+		return "", "", false
+	}
+	if !units[id] {
+		result.AddGap("unknown-unit", "")
+		return "", "", false
+	}
+	return id, value, true
+}
+
+// systemScopes returns nil if the run requests no check of the build scopes.
+// A nil entry marks a unit with a rejected value.
+func systemScopes(args []string, units map[string]bool, reader *systemReader, result *code.SystemResult) map[string]*model.BuildScope {
+	if len(args) == 0 {
+		return nil
+	}
+	scopes := map[string]*model.BuildScope{}
+	for _, arg := range args {
+		id, value, ok := unitArgument(arg, units, result)
+		if !ok {
+			continue
+		}
+		if _, ok := scopes[id]; ok {
+			result.AddGap(duplicateInputRule, id)
+			continue
+		}
+		scopes[id] = nil
+		reader.total += len(value)
+		if reader.total > model.AggregateLimit {
+			result.AddGap(model.RuleResourceLimit, id)
+			continue
+		}
+		scope, err := model.ParseScope([]byte(value))
+		if err != nil {
+			result.AddGap(inputRule(err, model.RuleInvalidScope), id)
+			continue
+		}
+		scopes[id] = scope
+	}
+	return scopes
 }
 func systemReport(ctx context.Context, reader *systemReader, id, name string, result *code.SystemResult) *model.ImportReport {
 	data, err := reader.read(ctx, name, model.ReportLimit)

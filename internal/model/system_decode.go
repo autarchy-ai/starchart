@@ -20,6 +20,7 @@ const (
 	RuleInvalidReport  = "invalid-report"
 	RuleInvalidModel   = "invalid-model"
 	RuleInvalidBinding = "invalid-binding"
+	RuleInvalidScope   = "invalid-scope"
 )
 
 // Limits bound input processing before evidence comparison.
@@ -27,6 +28,7 @@ const (
 	ModelLimit     = 1 << 20
 	ReportLimit    = 8 << 20
 	BindingLimit   = 4 << 10
+	ScopeLimit     = 4 << 10
 	AggregateLimit = 32 << 20
 	ImportLimit    = 100000
 	ResultLimit    = 1000
