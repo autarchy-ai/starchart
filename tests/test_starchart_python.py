@@ -1,4 +1,4 @@
-"""The Python producer maps Grimp imports to version 1 import reports."""
+"""The Python producer maps Grimp imports to version 2 import reports."""
 
 import io
 import json
@@ -90,7 +90,7 @@ class EvidenceTest(ProducerCase):
             "resolution": {"kind": "python", "package": "stock", "detail": "exact", "revision": PROVIDER},
         }])
         self.assertEqual(report["producer"], {"name": "starchart-python", "version": starchart_python.VERSION})
-        self.assertEqual((report["version"], report["unit"], report["revision"]), ("1", "shop", CONSUMER))
+        self.assertEqual((report["version"], report["unit"], report["root"], report["revision"]), ("2", "shop", "shop", CONSUMER))
         self.assertEqual(report["scope"], {
             "language": "python", "interpreter": sys.version.split()[0], "platform": sys.platform, "tests": True})
 
@@ -437,7 +437,7 @@ class CommandTest(ProducerCase):
     def test_help(self):
         status, stdout, stderr = self.run_main("--help")
         self.assertEqual((status, stderr), (0, ""))
-        for text in ("--package", "--unit", "--revision", "--source", "--provider", "exit status", "dynamic imports"):
+        for text in ("--package", "--unit", "--revision", "--source", "--provider", "exit status", "dynamic imports", "does not prove the source revision"):
             self.assertIn(text, stdout)
 
     def test_usage_errors(self):

@@ -95,7 +95,8 @@ func TestInspectImportsProviderAndSite(t *testing.T) {
 	resolution := goSelection(stockModule, "v1.2.0", nil)
 	resolution.Revision = stockRevision
 	want := reportHeader()
-	want.Version = "1"
+	want.Version = "2"
+	want.Root = shopModule
 	want.Scope = model.BuildScope{Language: "go", GoVersion: runtime.Version(), GOOS: "linux", GOARCH: "amd64", Tags: []string{"a", "b"}, Cgo: new(false)}
 	want.Coverage = model.Coverage{Status: "complete", Gaps: []string{}}
 	want.Imports = stockImport(resolution)

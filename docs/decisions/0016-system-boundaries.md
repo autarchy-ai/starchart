@@ -27,7 +27,7 @@ Start with imports and declared service use. Leave method resolution to the nati
 | System intent | Unit ID, repository ID, language and native root. Each unit owns its interfaces. |
 | Interface | Owner and local ID, with either explicit public import names or a declared service contract reference. |
 | Permission | Consumer unit and provider interface. A service relationship states intent only. |
-| Evidence | Producer version, unit, revision, build scope, coverage, native source and target names, import site and resolved provider identity when available. |
+| Evidence | Producer version, unit, inspected source root, revision, build scope, coverage, native source and target names, import site and resolved provider identity when available. |
 
 Keep local layer, component and external permissions in their [existing model](0001-one-model-for-structure-and-checks.md).
 System permission cannot override a local finding.
@@ -69,6 +69,12 @@ Include both unit IDs, revision, target and repair advice.
 Show declared service links separately from import evidence in text and JSON.
 
 Reject duplicate owners, stale or missing reports, reports for a different requested build and unsupported formats.
+
+Compare the source root that the producer inspected with the root of the unit, also when the report has no imports.
+A report without this root gives a gap.
+
+The root identifies the module or package. It does not prove the source revision.
+
 An unresolved provider revision or insufficient target detail gives a coverage gap, never a pass.
 
 Use the ordinary check exit codes with status 1 for a gap or violation. Treat paths in reports as data.
@@ -91,3 +97,5 @@ No result establishes dynamic Python imports, runtime traffic or compatibility o
 Use two local repositories with an allowed public import, a private import, a replaced Go module and a Python client.
 Check a declared service without static evidence and a collapsed Python target.
 Change a revision and omit one report to verify that both gaps prevent success.
+
+Inspect a different module and a different Python package with the same unit ID to verify the root check.

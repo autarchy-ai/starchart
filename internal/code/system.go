@@ -15,6 +15,8 @@ const (
 	gapUnresolvedProvider = "unresolved-provider"
 	gapInsufficientDetail = "insufficient-detail"
 	gapUnknownUnit        = "unknown-unit"
+	gapMissingRoot        = "missing-root"
+	gapRootMismatch       = "root-mismatch"
 	gapMissingScope       = "missing-scope"
 	gapScopeMismatch      = "scope-mismatch"
 	ruleMissingPermission = "missing-permission"
@@ -113,6 +115,10 @@ func systemGap(rule, unit string) Gap {
 		fix = "Give the exact provider selection and revision in the report. For a Go report, use starchart inspect -bind."
 	case gapRevisionMismatch:
 		fix = "Regenerate the report at the expected checkout revision."
+	case gapMissingRoot:
+		fix = "Create the report again with a producer that writes import report version 2."
+	case gapRootMismatch:
+		fix = "Create the report from the source root that the system model declares for the unit."
 	case gapMissingScope:
 		fix = "Supply -expect-scope " + unit + "=JSON."
 	case model.RuleInvalidScope:
@@ -522,8 +528,8 @@ func (c *systemChecker) indexReport(r model.ImportReport, expected map[string]st
 		return
 	}
 	c.reports[r.Unit] = r
-	if r.Scope.Language != u.Language {
-		c.block(model.RuleInvalidReport, r.Unit)
+	if rule := c.sourceGap(r, u); rule != "" {
+		c.block(rule, r.Unit)
 	}
 	if revision, exists := expected[r.Unit]; exists && (r.Revision != revision || !model.ValidRevision(r.Revision)) {
 		c.block(gapRevisionMismatch, r.Unit)
@@ -531,8 +537,21 @@ func (c *systemChecker) indexReport(r model.ImportReport, expected map[string]st
 	if r.Coverage.Status != "complete" || len(r.Coverage.Gaps) > 0 {
 		c.block("incomplete-coverage", r.Unit)
 	}
-	if !c.validSources(r, u.Language) {
-		c.block(model.RuleInvalidReport, r.Unit)
+}
+
+// sourceGap returns only the first cause, because a wrong root also makes the import sources wrong.
+func (c *systemChecker) sourceGap(r model.ImportReport, u model.Unit) string {
+	switch {
+	case r.Scope.Language != u.Language:
+		return model.RuleInvalidReport
+	case r.Root == "":
+		return gapMissingRoot
+	case r.Root != u.Root:
+		return gapRootMismatch
+	case !c.validSources(r, u.Language):
+		return model.RuleInvalidReport
+	default:
+		return ""
 	}
 }
 

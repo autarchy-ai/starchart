@@ -23,7 +23,7 @@ The command selects `system` before the module and reservation commands.
 It controls file access, cancellation and output.
 The comparison has no package loader, adapter, credential lookup, network request or subprocess.
 
-The comparison accepts version 1 reports from separate producers.
+The comparison reads [import reports](#import-report) from separate producers.
 `starchart inspect -report` is the [producer for Go](#go-report-producer).
 The [Python producer](python-producer.md) supplies reports for Python packages.
 
@@ -69,12 +69,12 @@ flowchart LR
         Go[Go command]
     end
     subgraph Evidence["Producer boundary"]
-        G([starchart inspect -report]) -->|validated import observations| R[(Local JSON reports)]
-        A[Python producer] -->|import observations| R
+        G([starchart inspect -report]) -->|module path and validated import observations| R[(Local JSON reports)]
+        A[Python producer] -->|package root and import observations| R
         Spec[(Provider OpenAPI contracts)]
     end
     subgraph Local["Checker process boundary"]
-        Read([Read and validate]) -->|units, grants and reports| Compare([Compare evidence and permissions])
+        Read([Read and validate]) -->|units with roots, grants and reports| Compare([Compare evidence and permissions])
         Read -->|contract digests and operation IDs| Compare
         Embedded[(Embedded schemas)] -->|shape rules| Read
         Read -->|input gaps| Write([Format result])
@@ -108,7 +108,7 @@ The null object ID is invalid.
 All regular expressions apply to the complete string.
 A version field for a document contains the string `"1"`.
 
-A system model and its result can also have version `"2"`.
+A system model, its result and an import report can also have version `"2"`.
 
 Producer versions and dependency versions have separate meanings.
 
@@ -265,14 +265,18 @@ To change a version 1 model to version 2, change only its `version` value.
 
 ## Import report
 
-`schema/import-report.schema.json` specifies one JSON object per unit.
+Each report is one JSON object for one unit.
+`schema/import-report-v2.schema.json` specifies version 2 and refers to the version 1 schema for the shared parts.
+`schema/import-report.schema.json` specifies version 1 and does not change.
+
 The example shows one complete Go build.
 
 ```json
 {
-  "version": "1",
+  "version": "2",
   "producer": {"name": "inventory", "version": "0.1.0"},
   "unit": "shop",
+  "root": "example.org/shop",
   "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "scope": {"language": "go", "goos": "linux", "goarch": "amd64",
             "tags": [], "cgo": false, "tests": true},
@@ -289,7 +293,7 @@ The example shows one complete Go build.
 
 The producer name is an ID.
 Its version matches `[A-Za-z0-9][A-Za-z0-9._+-]{0,63}`.
-The unit ID and scope language must agree with the model.
+The unit ID, scope language and [source root](#source-root) must agree with the model.
 
 Each source belongs to the report unit.
 Each target gives the absolute native import name after relative import resolution.
@@ -316,6 +320,43 @@ It has an empty gap list.
 An incomplete report gives a gap even with no imports.
 All units must have reports, including units with only service interfaces.
 Only complete evidence can establish an empty import set.
+
+### Source root
+
+`root` is the native root of the source that the producer inspected.
+It is the module path for Go and the root import package for Python.
+
+It is not a directory, and it must be a valid name of the scope language.
+
+The producer takes the root from the source and not from the unit ID.
+Thus a report with a wrong unit ID keeps the root of the actual source, also without imports.
+
+The comparison needs an exact match with the `root` of the unit in the system model.
+The root of a parent or nested module does not match.
+
+| Report | Gap rule | Repair |
+| --- | --- | --- |
+| Version 2 with a different root | `root-mismatch` | Create the report from the source root that the system model declares for the unit. |
+| Version 1 | `missing-root` | Create the report again with a producer that writes report version 2. |
+
+Each gap names the unit and blocks the decisions that depend on it.
+The gap does not show the root from the report, because that value is not verified.
+
+Version 1 does not give the inspected root.
+An empty import list then agrees with each unit, so a version 1 report cannot pass.
+
+The checker still reads version 1 to give this specific gap.
+An earlier checker rejects version 2 with `unsupported-version`.
+
+A root mismatch also makes the import sources wrong.
+The checker gives only the cause, and not `invalid-report` for the sources.
+If the root agrees, each source must still belong to the unit.
+
+The root identifies a module or package by its name only.
+It does not prove the repository or the revision, because each commit and each fork can declare the same name.
+
+The checker compares `revision` with the expected revision, but the caller supplies both values.
+CI must run the producer in the checkout of the expected revision.
 
 ### Resolution alternatives
 
@@ -377,7 +418,7 @@ The command uses the load, inventory and source evidence of that design.
 
 The caller supplies the facts that the build cannot prove.
 These are the unit ID, the checkout revision and the provider revisions.
-The build supplies all other facts.
+The build supplies all other facts, including the source root.
 
 ### Bindings
 
@@ -450,19 +491,27 @@ Several test variants can contain one file.
 The producer removes identical entries and uses the entry order of the [comparison result](#result-contract).
 The report omits the pseudo-import `C`, because it names no package.
 
+The `root` is the module path that [inspection](inspection.md#package-identity) uses to select the packages.
+Inspection reads it from the `go.mod` file of the current directory.
+It stops if Go loads packages of that directory as a different module.
+
+A nested module has its own `go.mod` file, so its report gives the nested path.
+A local replacement does not change the root of the consumer or of the provider.
+If the provider directory declares a different module path, its report gives `root-mismatch`.
+
 The scope needs explicit or proven `goos`, `goarch`, `tags` and `cgo` values.
 An unknown value stops the report.
 
 The producer also gives the `goVersion` that inspection records. It omits a version that inspection cannot read.
 
-The producer reads no directory name into the report.
+The producer writes no directory name into the report.
 Sites are relative to the module root, and a local replacement gives only the unit ID.
 
 The producer encodes the report once.
 It gives these bytes and the final line feed to `model.ParseImportReport`, which is the parser of the system check.
 
 Only accepted bytes go to standard output.
-This applies the [report schema](../schema/import-report.schema.json), the native name rules and the size limits.
+This applies the [report schema](../schema/import-report-v2.schema.json), the native name rules and the size limits.
 
 ## Command and evidence
 
@@ -545,14 +594,14 @@ Imports from a different build cannot support an `allow` or `deny` decision for 
 1. Validate the model before you index any reports.
 2. Make sure that each unit has exactly one report path and one expected revision.
 3. Reject unknown units, duplicate keys, repeated files and duplicate bindings.
-4. Compare the report ID and revision with the CI unit and expected revision.
+4. Compare the report ID, source root and revision with the CI unit, the system model and the expected revision.
 5. If the run has an expected scope, compare the report scope of each unit with its expected scope.
 6. Compare the provider report with its own expected revision.
 7. Compare the full selection and revision with the binding and the provider evidence.
 8. For each verified cross-unit import, find the exact public name.
 9. Make sure that a grant exists for that consumer, provider and interface.
 
-Gap rules for units and imports are `invalid-model`, `invalid-report`, `unsupported-version`, `missing-report`, `missing-expectation`, `duplicate-input`, `unknown-unit`, `revision-mismatch`, `missing-scope`, `invalid-scope`, `scope-mismatch`, `incomplete-coverage`, `insufficient-detail`, `unresolved-provider`, `invalid-binding`, `missing-binding`, `input-error` and `resource-limit`.
+Gap rules for units and imports are `invalid-model`, `invalid-report`, `unsupported-version`, `missing-report`, `missing-expectation`, `duplicate-input`, `unknown-unit`, `missing-root`, `root-mismatch`, `revision-mismatch`, `missing-scope`, `invalid-scope`, `scope-mismatch`, `incomplete-coverage`, `insufficient-detail`, `unresolved-provider`, `invalid-binding`, `missing-binding`, `input-error` and `resource-limit`.
 A report with a different unit ID gives `invalid-report`.
 
 A collapsed target that needs a submodule gives `insufficient-detail`.
@@ -659,6 +708,7 @@ Both revision fields use the revision type.
 Other scalar fields are strings.
 
 `reports` gives the valid report headers.
+A header has no root, because the root of a valid report equals the root of its unit.
 
 `expectedScope` occurs in a report header only when CI gives an expected scope.
 Only a `scope-mismatch` gap has `expectedScope` and `actualScope`.
@@ -710,11 +760,13 @@ Report sites follow the same syntax without file access.
 | --- | --- | --- | --- |
 | CI to checker, policy integrity | Duplicate or hidden fields | Strict decoding before indexing | Repeat escaped keys and add unknown fields |
 | Producer to checker, evidence integrity | Wrong owner or stale selection | Independent expectations and bindings | Change a replacement, nested root or commit |
+| Producer to checker, evidence integrity | Report of a different module or package with the expected unit ID | Comparison of the inspected root with the system model | Give a nested module and a second Python package the ID of a unit without imports |
+| Producer to checker, evidence integrity | Report without the inspected root | `missing-root` gap for version 1, and a mandatory root in version 2 | Compare a version 1 report, and omit the root from a version 2 report |
 | Producer to checker, evidence integrity | Report for a different build of the expected revision | Expected scope from CI for each unit | Change each setting and compare two builds of one revision |
 | CI to checker, evidence integrity | Unit without an expected scope in a checked run | `missing-scope` gap | Omit the value of one unit |
 | Build to Go producer, evidence integrity | Local replacement by a different module | Comparison with the declared module path | Replace a module with a directory that declares a different path |
 | Caller to Go producer, evidence integrity | Revision for a different selection | Equal full selections before a revision applies | Bind a different version |
-| Go producer to report, host data | Absolute replacement or checkout path | No directory fields in the report type, relative sites and strict path syntax | Use an absolute replacement path and search the report |
+| Go producer to report, host data | Absolute replacement or checkout path | No directory fields in the report type, a native name as root, relative sites and strict path syntax | Use an absolute replacement path and search the report |
 | Files to checker, host data | Path escape or implicit access | Confined explicit reads only | Try links, drive paths, traversal and network paths |
 | Files to checker, availability | Excessive work or output | Input and result limits | Test each limit and one more |
 | Contract to checker, host data and network | External reference to a file or a server | Loader without external references | Refer to a local file and to a test server that records requests |
@@ -757,7 +809,7 @@ Use fixed messages without raw errors, unknown keys, environment values or file 
 Reject control characters and unsafe names before output.
 
 A dishonest producer can omit imports.
-A dishonest producer can also give a false scope.
+A dishonest producer can also give a false root or scope.
 CI must protect producers, policy, expected scopes, bindings, contracts and checkout contents.
 
 Without `-expect-scope`, the checker does not compare the build configuration.
@@ -780,6 +832,13 @@ The Go producer makes reports for two offline modules.
 The system check allows the public package and denies the private package.
 Tests cover a nested module, both replacement forms and a version without a binding.
 
+A nested module and its parent have no imports.
+The report of the nested module with the unit ID of the parent gives `root-mismatch`.
+The report of each module with its own unit ID passes.
+
+A different test uses two Python packages with the same unit ID.
+A version 1 report gives `missing-root`.
+
 Two builds of one consumer revision have different imports, and only one imports a private package.
 With an expected scope, the report of the other build gives a `scope-mismatch` gap.
 Tests change each Go and Python setting, change the tag order and omit the value of one unit.
@@ -792,7 +851,7 @@ A Go provider and a Python consumer in separate source trees use one OpenAPI con
 The check allows a public operation with a permission.
 
 It denies a removed operation, a private operation and a missing permission.
-Version 1 fixtures give the same bytes as before.
+Version 1 system models give the same bytes as before for the same evidence.
 
 Command tests compare both streams and all exit codes.
 Parser fuzz tests verify strict decoding and bounded failure.

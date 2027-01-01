@@ -15,7 +15,7 @@ A system permission cannot change a local result.
 6. To check the operations of a service, [declare its operations](#check-service-operations).
 
 The [system reference](system.md) specifies the input and result formats.
-The [example files](../cmd/starchart/testdata/system) contain version 1 fixtures.
+The [example files](../cmd/starchart/testdata/system) contain a version 1 system model and version 2 reports.
 
 `starchart system` does not make reports.
 For a Go module, [make the report with `starchart inspect`](#make-a-go-import-report).
@@ -62,6 +62,17 @@ The comparison then gives `unresolved-provider` at the import site.
 
 The report contains module paths, relative file names and unit IDs. It contains no checkout directory.
 
+For this example, the report starts with these fields:
+
+```text
+{"version":"2","producer":{"name":"starchart","version":"PRODUCER_VERSION"},"unit":"shop","root":"example.org/shop","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+```
+
+The `root` is the module path of the current directory. It does not depend on the unit ID.
+Thus the comparison finds a report from a nested module or a different module, also if that module has no imports.
+
+The `root` does not prove the revision. Run the command in the checkout of the `-revision` value.
+
 ## Create a Python report
 
 The Python producer is one script, [`starchart_python.py`](../producers/starchart_python.py).
@@ -85,6 +96,15 @@ The option `--no-config` prevents the use of uv configuration files from a check
 Give `--source` for each directory that contains a package.
 Give `--provider` for each Python unit that the package imports.
 Without it, Grimp gives only a collapsed name, and the comparison reports `insufficient-detail`.
+
+The report starts with these fields:
+
+```text
+{"version":"2","producer":{"name":"starchart-python","version":"PRODUCER_VERSION"},"unit":"shop","root":"shop","revision":"SHOP_REVISION",
+```
+
+The `root` is the package from `--package` that the script found and inspected. It does not depend on `--unit`.
+It does not prove the revision or the repository of the package.
 
 Get the revisions from CI, not from a report.
 For each imported provider, add this binding to the comparison:
@@ -256,6 +276,8 @@ The [system reference](system.md#service-operations) gives the rules, the limits
 | `invalid-contract` | Correct the document and its local references. Move each entry of `components.pathItems` to `paths`. |
 | `missing-report` | Supply a report for the named unit, including a unit with only services. |
 | `missing-expectation` | Supply the independent expected revision. |
+| `missing-root` | Create the report again with a producer that writes report version 2. A version 1 report does not show which source the producer inspected. |
+| `root-mismatch` | Create the report in the module, or from the package, that the system model gives as the `root` of the unit. If the model is wrong, correct its `root`. |
 | `revision-mismatch` | Generate the report at the expected revision. |
 | `missing-scope` | Supply the expected build scope of the named unit. |
 | `invalid-scope` | Supply all build settings for the language of the unit. |
@@ -266,7 +288,7 @@ The [system reference](system.md#service-operations) gives the rules, the limits
 | `unresolved-provider` | Give the exact provider selection and revision in the report. For a Go report, add the binding to `starchart inspect`. |
 | `duplicate-input`, `unknown-unit` | Correct duplicate inputs or unit references. |
 | `invalid-model`, `invalid-report` | Correct the input against the schema of its version. |
-| `unsupported-version` | Use a version 1 report, or an OpenAPI 3.0 or 3.1 contract. |
+| `unsupported-version` | Use a version 2 report, or an OpenAPI 3.0 or 3.1 contract. |
 | `input-error` | Use a readable regular file below the working directory. |
 | `resource-limit` | Reduce the input size or split the comparison. |
 

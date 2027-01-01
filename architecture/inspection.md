@@ -110,6 +110,7 @@ Use -generate without -tests, -json or another query. It changes no file.
 Send the model to a new file. The shell empties an existing file before the command reads it.
 Use -report with -revision and without -json or another query. It always writes JSON.
 Set GOOS, GOARCH and CGO_ENABLED for -report.
+The report contains the module path of the build. This path does not prove the checkout revision.
 REV is a full Git object ID. JSON is a -bind value of starchart system for consumer UNIT.
 Without a binding, the report gives no provider revision and the system check reports a gap.
 Use -api without -tests, -json or another query. It does not change the declared interfaces.
@@ -206,7 +207,7 @@ The following errors give status 1.
 | No selected source in the module, or a call query with a caller outside the module | `source package not in module inventory` |
 | No selected target in the graph | `target package not in import graph` |
 | Unknown target, tags or cgo setting for `-report` | `set GOOS, GOARCH and CGO_ENABLED, clear GOEXPERIMENT, GOFIPS140 and settings such as GOAMD64, and omit -race, -msan, -asan and -compiler from GOFLAGS` |
-| Import report outside the version 1 rules | `a name or size does not fit import report version 1` |
+| Import report outside the version 2 rules | `a name or size does not fit import report version 2` |
 | Context cancellation | `inspection canceled` |
 | Decisions for `-generate` that are not one YAML document | `cannot parse decisions` |
 | Existing model for `-generate` with a YAML alias | `the model has a YAML alias: write its value in each location` |

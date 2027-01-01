@@ -1,7 +1,7 @@
 # Python import producer
 
 This design specifies the Python producer of [decision 0016](../docs/decisions/0016-system-boundaries.md).
-The producer writes one version 1 [import report](system-boundaries.md#import-report) for one Python import package.
+The producer writes one version 2 [import report](system-boundaries.md#import-report) for one Python import package.
 
 ## Components
 
@@ -40,7 +40,7 @@ flowchart LR
     C -->|source bytes| Graph
     P -->|source bytes| Graph
     C -->|source bytes| Map
-    Map -->|JSON report on stdout| R[(Report file)]
+    Map -->|JSON report with the package root on stdout| R[(Report file)]
     Map -->|gaps and errors on stderr| CI
     R -->|untrusted bytes| Check([starchart system])
 ```
@@ -100,6 +100,7 @@ A symbolic link in a package gives an error, because Grimp follows links out of 
 | --- | --- |
 | `producer` | The name `starchart-python` and the release version of Starchart. |
 | `unit`, `revision` | The command flags. |
+| `root` | The package from `--package` after the [package lookup](#package-lookup). |
 | `scope` | The interpreter version and platform of the producer process. `tests` is true. |
 | `coverage` | The file comparison in [Coverage](#coverage). |
 | `source` | The Grimp importer, or its package for a [numbered module](#numbered-modules). |
@@ -108,6 +109,12 @@ A symbolic link in a package gives an error, because Grimp follows links out of 
 | `resolution` | `kind: python`, the package root, the detail and the provider revision. |
 
 Release Please updates the version in the producer file.
+
+The `root` does not depend on `--unit`.
+Thus a report of a different package with the same unit ID does not pass the [root check](system-boundaries.md#source-root).
+The `root` is a package name and contains no source directory.
+
+Version 2 of the report keeps the name rules of version 1.
 
 The scope includes each module of the import package, also test modules.
 Tests outside the import package belong to no unit.
@@ -203,6 +210,7 @@ The system model declares a service link, and the check shows it separately from
 | Checkout to producer, host files | A link gives access to other files | Rejection of symbolic links before the graph | Link a file and a directory |
 | Checkout to report, evidence integrity | A private import has the name of a public parent | Exact detail only for a complete match | Import an absent submodule and an extension module |
 | Checkout to report, coverage | Grimp ignores a file or an import statement | File and statement comparison, and an error for an unreadable directory | Add each type of ignored file and statement, and deny access to a directory |
+| Caller to producer, evidence integrity | The unit ID of a different package | The inspected package as `root`, without use of the unit ID | Inspect a second package with the same unit ID |
 | Environment to producer, evidence integrity | An installed copy replaces the checkout | Source directory comparison | Request a package outside the source directories |
 | Checkout to log, terminal and host paths | Grimp diagnostics contain raw file names and absolute paths | No Grimp log or exception text, and ASCII escapes in diagnostics | Use a file name with a control character and a file with a syntax error |
 | Checkout to uv, CI process | A configuration file in the checkout selects another package index | `--no-config` in the documented command | Run the documented command in a checkout with such a file |

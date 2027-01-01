@@ -1,10 +1,11 @@
 {
-  "version": "1",
+  "version": "2",
   "producer": {
     "name": "inventory",
     "version": "0.1.0"
   },
   "unit": "python",
+  "root": "python",
   "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
   "scope": {
     "language": "python",

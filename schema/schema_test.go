@@ -481,7 +481,7 @@ func TestCompileErrors(t *testing.T) {
 func TestSystemSchemas(t *testing.T) {
 	for name, validate := range map[string]func(any) ([]Violation, error){"system": ValidateSystem, "report": ValidateImportReport} {
 		t.Run(name, func(t *testing.T) {
-			for _, doc := range []any{map[string]any{}, map[string]any{"version": "2"}, map[string]any{"version": "1", "extra": true}} {
+			for _, doc := range []any{map[string]any{}, map[string]any{"version": "2"}, map[string]any{"version": "1", "extra": true}, map[string]any{"version": "2", "extra": true}} {
 				v, err := validate(doc)
 				if err != nil || len(v) == 0 {
 					t.Fatalf("invalid document accepted: %v %v", v, err)
