@@ -12,13 +12,22 @@ import (
 
 // ImportReport contains observations for exactly one build configuration.
 type ImportReport struct {
-	Version  string           `json:"version"`
-	Producer Producer         `json:"producer"`
-	Unit     string           `json:"unit"`
-	Revision string           `json:"revision"`
-	Scope    BuildScope       `json:"scope"`
-	Coverage Coverage         `json:"coverage"`
-	Imports  []ImportEvidence `json:"imports"`
+	Version    string              `json:"version"`
+	Producer   Producer            `json:"producer"`
+	Unit       string              `json:"unit"`
+	Revision   string              `json:"revision"`
+	Scope      BuildScope          `json:"scope"`
+	Coverage   Coverage            `json:"coverage"`
+	Imports    []ImportEvidence    `json:"imports"`
+	Services   []string            `json:"services,omitzero"`
+	Operations []OperationEvidence `json:"operations,omitzero"`
+}
+
+// OperationEvidence records one source use of a mapped client method.
+type OperationEvidence struct {
+	Service   string `json:"service"`
+	Operation string `json:"operation,omitempty"`
+	Site      Site   `json:"site"`
 }
 
 // Producer names the independent report producer.
@@ -129,7 +138,7 @@ func ParseImportReport(data []byte) (*ImportReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	if d, ok := doc.(map[string]any); ok && d["version"] != "1" {
+	if d, ok := doc.(map[string]any); ok && d["version"] != "1" && d["version"] != "2" {
 		return nil, invalid(RuleUnsupportedVersion)
 	}
 	v, err := schema.ValidateImportReport(doc)
@@ -148,7 +157,23 @@ func ParseImportReport(data []byte) (*ImportReport, error) {
 			return nil, invalid(RuleInvalidReport)
 		}
 	}
+	if r.Version == "2" && !validOperations(r.Services, r.Operations) {
+		return nil, invalid(RuleInvalidReport)
+	}
 	return &r, nil
+}
+
+func validOperations(services []string, operations []OperationEvidence) bool {
+	known := make(map[string]bool, len(services))
+	for _, s := range services {
+		known[s] = true
+	}
+	for _, op := range operations {
+		if !known[op.Service] || !SafePath(op.Site.Path) {
+			return false
+		}
+	}
+	return true
 }
 
 func validEvidence(language string, im ImportEvidence) bool {

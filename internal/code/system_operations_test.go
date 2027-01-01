@@ -163,3 +163,186 @@ func TestOperationLimits(t *testing.T) {
 		}
 	}
 }
+
+func observedInputs(ops ...model.OperationEvidence) (*model.System, []model.ImportReport, map[string]string, []model.Binding, map[string]*model.Contract) {
+	s, r, e, b, contracts := operationInputs()
+	r[0].Version = "2"
+	r[0].Services = []string{stockContract}
+	r[0].Operations = ops
+	if r[0].Operations == nil {
+		r[0].Operations = []model.OperationEvidence{}
+	}
+	return s, r, e, b, contracts
+}
+
+func TestObservedOperations(t *testing.T) {
+	const reviewed = " after the architecture review."
+	site := model.Site{Path: "shop/app.py", Line: 14, Column: 12}
+	for _, tc := range []struct {
+		name, op, rule, fix string
+		change              func(*model.System, map[string]*model.Contract)
+	}{
+		{"allowed", "getItem", "", "", func(*model.System, map[string]*model.Contract) {}},
+		{"missing", "getItem", "missing-operation", "Require an operation of contracts/stock/v1, or restore getItem in stock.", func(_ *model.System, c map[string]*model.Contract) {
+			delete(c[stockContract].Operations, "getItem")
+		}},
+		{"private", "purge", "private-operation", "Require a public operation of stock/http, or expose purge" + reviewed, func(*model.System, map[string]*model.Contract) {}},
+		{"no permission", "getItem", "missing-permission", "Add permission for shop to use stock/http" + reviewed, func(s *model.System, _ map[string]*model.Contract) {
+			s.Permissions = s.Permissions[:1]
+		}},
+		{"undeclared", "listItems", "undeclared-operation", "Remove the use, or add listItems to the service link" + reviewed, func(*model.System, map[string]*model.Contract) {}},
+		{"opaque link", "getItem", "undeclared-operation", "Remove the use, or add getItem to the service link" + reviewed, func(s *model.System, _ map[string]*model.Contract) {
+			s.Services[0].Operations = nil
+		}},
+		{"no service link", "getItem", "undeclared-operation", "Remove the use, or add getItem to the service link" + reviewed, func(s *model.System, _ map[string]*model.Contract) {
+			s.Services = nil
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, r, e, b, contracts := observedInputs(model.OperationEvidence{Service: stockContract, Operation: tc.op, Site: site})
+			tc.change(s, contracts)
+			got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts)
+			want := Operation{Consumer: "shop", Provider: "stock", ConsumerRevision: e["shop"], ProviderRevision: e["stock"], Interface: "http", Contract: stockContract, ContractRevision: contracts[stockContract].Revision, Operation: tc.op, Site: site, Decision: "allow"}
+			if tc.rule != "" {
+				want.Decision = "deny"
+			}
+			if diff := cmp.Diff([]Operation{want}, got.Operations); diff != "" || len(got.Gaps) != 0 {
+				t.Fatalf("result: %+v\n%s", got, diff)
+			}
+			assertObservedDenial(t, got, want, tc.rule, tc.fix)
+		})
+	}
+}
+
+func assertObservedDenial(t *testing.T, got SystemResult, want Operation, rule, fix string) {
+	t.Helper()
+	if rule == "" {
+		if !got.OK() {
+			t.Fatalf("unexpected findings: %+v", got.Findings)
+		}
+		return
+	}
+	var found *Denial
+	for i := range got.Findings {
+		if got.Findings[i].Operation != nil {
+			found = &got.Findings[i]
+		}
+	}
+	if found == nil || found.Rule != rule || found.Fix != fix || *found.Operation != want {
+		t.Fatalf("denials: %+v", got.Findings)
+	}
+	data, err := json.Marshal(found)
+	if err != nil || strings.Contains(string(data), "observation") || strings.Contains(string(data), "requirement") {
+		t.Fatalf("operation denial leaked other fields: %s %v", data, err)
+	}
+}
+
+func TestObservedOperationGaps(t *testing.T) {
+	t.Run("unresolved even if provider blocked", testUnresolvedOperationGap)
+	t.Run("unmapped service", testUnmappedServiceGap)
+	t.Run("unknown service and same unit service", testUnknownServiceGap)
+	t.Run("v2 report with v1 model", testV2ReportWithV1Model)
+}
+
+func testUnresolvedOperationGap(t *testing.T) {
+	site := model.Site{Path: "shop/app.py", Line: 20, Column: 5}
+	s, r, e, b, contracts := observedInputs(model.OperationEvidence{Service: stockContract, Site: site})
+	delete(e, "stock")
+	got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts)
+	var found *Gap
+	for i := range got.Gaps {
+		if got.Gaps[i].Rule == "unresolved-operation" {
+			found = &got.Gaps[i]
+		}
+	}
+	if found == nil || found.Unit != "shop" || found.Provider != "stock" || found.Contract != stockContract || found.Site == nil || *found.Site != site || found.Fix == "" {
+		t.Fatalf("gaps: %+v", got.Gaps)
+	}
+}
+
+func testUnmappedServiceGap(t *testing.T) {
+	s, r, e, b, contracts := observedInputs()
+	r[0].Services = []string{}
+	got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts)
+	if got.OK() || len(got.Gaps) != 1 || got.Gaps[0].Rule != "unmapped-service" || got.Gaps[0].Unit != "shop" || got.Gaps[0].Provider != "stock" || got.Gaps[0].Contract != stockContract {
+		t.Fatalf("gaps: %+v", got.Gaps)
+	}
+}
+
+func testUnknownServiceGap(t *testing.T) {
+	for _, svc := range []string{"contracts/other/v1", "contracts/shop/v1"} {
+		s, r, e, b, contracts := observedInputs()
+		if svc == "contracts/shop/v1" {
+			s.Interfaces = append(s.Interfaces, model.Interface{Owner: "shop", ID: "self", Service: svc, Operations: []string{"ping"}})
+			contracts[svc] = &model.Contract{Revision: "sha256:" + strings.Repeat("e", 64), Operations: map[string]bool{"ping": true}}
+		}
+		r[0].Services = append(r[0].Services, svc)
+		got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts)
+		if got.OK() || len(got.Gaps) != 1 || got.Gaps[0].Rule != "unknown-service" || got.Gaps[0].Unit != "shop" || got.Gaps[0].Contract != "" || got.Gaps[0].Provider != "" {
+			t.Fatalf("%s gaps: %+v", svc, got.Gaps)
+		}
+	}
+}
+
+func testV2ReportWithV1Model(t *testing.T) {
+	s, r, e, b := systemInputs()
+	r[0].Version = "2"
+	r[0].Services = []string{stockContract}
+	r[0].Operations = []model.OperationEvidence{}
+	got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, nil)
+	if got.OK() || len(got.Gaps) != 1 || got.Gaps[0].Rule != "unknown-service" || got.Gaps[0].Unit != "shop" {
+		t.Fatalf("gaps: %+v", got.Gaps)
+	}
+}
+
+func TestUnusedServiceHasNoFinding(t *testing.T) {
+	s, r, e, b, contracts := observedInputs()
+	got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts)
+	data, err := json.Marshal(got)
+	if err != nil || !got.OK() || !strings.Contains(string(data), `"operations":[]`) {
+		t.Fatalf("unused service: %s %v", data, err)
+	}
+}
+
+func TestObservedOperationsNeedUnitEvidence(t *testing.T) {
+	site := model.Site{Path: "shop/app.py", Line: 14, Column: 12}
+	for _, unit := range []string{"shop", "stock"} {
+		s, r, e, b, contracts := observedInputs(model.OperationEvidence{Service: stockContract, Operation: "getItem", Site: site})
+		delete(e, unit)
+		got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts)
+		if got.OK() || len(got.Operations) != 0 || len(got.Findings) != 0 {
+			t.Fatalf("decision without evidence of %s: %+v", unit, got)
+		}
+	}
+	s, r, e, b, contracts := observedInputs(model.OperationEvidence{Service: stockContract, Operation: "getItem", Site: site})
+	delete(contracts, stockContract)
+	got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts)
+	if got.OK() || len(got.Operations) != 0 || len(got.Findings) != 0 {
+		t.Fatalf("decision without contract: %+v", got)
+	}
+}
+
+func TestObservedOperationLimits(t *testing.T) {
+	// Test ResultLimit: 2 reports + 1 import + 1 service + 1 requirement = 5 existing entries.
+	for _, n := range []int{model.ResultLimit - 5, model.ResultLimit - 4} {
+		var ops []model.OperationEvidence
+		for i := range n {
+			ops = append(ops, model.OperationEvidence{Service: stockContract, Operation: "getItem", Site: model.Site{Path: "shop/app.py", Line: i + 1, Column: 1}})
+		}
+		s, r, e, b, contracts := observedInputs(ops...)
+		got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts)
+		if complete := n <= model.ResultLimit-5; got.OK() != complete || complete && len(got.Operations) != n {
+			t.Fatalf("%d observed operations: %d operations, gaps %+v", n, len(got.Operations), got.Gaps)
+		}
+		if got.entries() > model.ResultLimit {
+			t.Fatalf("%d entries", got.entries())
+		}
+	}
+	// Test ImportLimit (100000 combined imports + operations).
+	s, r, e, b, contracts := observedInputs()
+	r[0].Operations = make([]model.OperationEvidence, model.ImportLimit)
+	got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts)
+	if got.OK() || len(got.Gaps) != 1 || got.Gaps[0].Rule != model.RuleResourceLimit {
+		t.Fatalf("import limit: %+v", got.Gaps)
+	}
+}

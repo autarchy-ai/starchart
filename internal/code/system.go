@@ -18,6 +18,8 @@ const (
 	gapMissingScope       = "missing-scope"
 	gapScopeMismatch      = "scope-mismatch"
 	ruleMissingPermission = "missing-permission"
+	decisionAllow         = "allow"
+	decisionDeny          = "deny"
 )
 
 // SystemResult keeps observed imports separate from declared service intent.
@@ -26,6 +28,7 @@ type SystemResult struct {
 	Version      string        `json:"version"`
 	Reports      []ReportInfo  `json:"reports"`
 	Imports      []Observation `json:"imports"`
+	Operations   []Operation   `json:"operations,omitzero"`
 	Services     []Declaration `json:"services"`
 	Requirements []Requirement `json:"requirements,omitzero"`
 	Findings     []Denial      `json:"findings"`
@@ -64,11 +67,12 @@ type Declaration struct {
 	Service   string `json:"service"`
 }
 
-// Denial includes the full evidence and actionable repair. It has either an
-// observation or a requirement.
+// Denial includes the full evidence and actionable repair. It has an
+// observation, a requirement or an operation.
 type Denial struct {
 	Observation Observation  `json:"observation,omitzero"`
 	Requirement *Requirement `json:"requirement,omitzero"`
+	Operation   *Operation   `json:"operation,omitzero"`
 	Rule        string       `json:"rule"`
 	Message     string       `json:"message"`
 	Fix         string       `json:"fix"`
@@ -131,6 +135,9 @@ func systemGap(rule, unit string) Gap {
 func (r *SystemResult) Normalize() {
 	r.Reports = ordered(r.Reports)
 	r.Imports = ordered(r.Imports)
+	if r.Operations != nil {
+		r.Operations = ordered(r.Operations)
+	}
 	r.Services = ordered(r.Services)
 	if r.Requirements != nil {
 		r.Requirements = ordered(r.Requirements)
@@ -148,6 +155,7 @@ func (r *SystemResult) Normalize() {
 	left := model.ResultLimit - 1
 	r.Reports = take(r.Reports, &left)
 	r.Imports = take(r.Imports, &left)
+	r.Operations = take(r.Operations, &left)
 	r.Services = take(r.Services, &left)
 	r.Requirements = take(r.Requirements, &left)
 	r.Findings = take(r.Findings, &left)
@@ -155,7 +163,7 @@ func (r *SystemResult) Normalize() {
 	r.Gaps = append(r.Gaps, overflow)
 }
 func (r *SystemResult) entries() int {
-	return len(r.Reports) + len(r.Imports) + len(r.Services) + len(r.Requirements) + len(r.Findings) + len(r.Gaps)
+	return len(r.Reports) + len(r.Imports) + len(r.Operations) + len(r.Services) + len(r.Requirements) + len(r.Findings) + len(r.Gaps)
 }
 func take[T any](items []T, left *int) []T { n := min(len(items), *left); *left -= n; return items[:n] }
 func ordered[T any](items []T) []T {
@@ -216,11 +224,11 @@ func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportRep
 	declared := c.declareOperations()
 	count := 0
 	for _, r := range reports {
-		if len(r.Imports) > model.ImportLimit-count {
+		if len(r.Imports)+len(r.Operations) > model.ImportLimit-count {
 			c.addGap(model.RuleResourceLimit, "")
 			return c.result
 		}
-		count += len(r.Imports)
+		count += len(r.Imports) + len(r.Operations)
 	}
 	if len(inputGaps)+declared > model.ResultLimit-1 || len(reports) > model.ResultLimit || len(bindings) > model.ResultLimit || len(expected.Revisions) > model.ResultLimit || len(expected.Scopes) > model.ResultLimit {
 		c.addGap(model.RuleResourceLimit, "")
@@ -236,7 +244,7 @@ func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportRep
 	c.indexReports(reports, expected)
 	c.indexBindings(bindings)
 	c.compareReports(ctx)
-	c.compareOperations(contracts)
+	c.compareOperations(ctx, contracts)
 	for _, key := range slices.Sorted(maps.Keys(c.bindings)) {
 		b := c.bindings[key]
 		// The comparison skips blocked units, so it cannot know that their bindings are unused.
@@ -296,11 +304,19 @@ func (c *systemChecker) indexReports(reports []model.ImportReport, expected Expe
 		c.checkScopes(expected.Scopes)
 	}
 	for _, u := range c.policy.Units {
-		if !c.blocked[u.ID] {
-			r := c.reports[u.ID]
-			addResult(c, "report", &c.result.Reports, ReportInfo{Unit: r.Unit, Revision: r.Revision, Producer: r.Producer, Scope: r.Scope, ExpectedScope: expected.Scopes[u.ID], Coverage: r.Coverage})
-		}
+		c.recordReport(u.ID, expected.Scopes[u.ID])
 	}
+}
+
+func (c *systemChecker) recordReport(unit string, expectedScope *model.BuildScope) {
+	if c.blocked[unit] {
+		return
+	}
+	r := c.reports[unit]
+	if r.Version == "2" && c.result.Operations == nil {
+		c.result.Operations = []Operation{}
+	}
+	addResult(c, "report", &c.result.Reports, ReportInfo{Unit: r.Unit, Revision: r.Revision, Producer: r.Producer, Scope: r.Scope, ExpectedScope: expectedScope, Coverage: r.Coverage})
 }
 
 // checkScopes blocks each unit whose evidence is not from the expected build.
@@ -573,7 +589,7 @@ func (c *systemChecker) consistentReplacement(rep *model.Replacement, provider *
 }
 
 func (c *systemChecker) authorize(r model.ImportReport, im model.ImportEvidence, provider *model.Unit) {
-	observation := Observation{Consumer: r.Unit, Provider: provider.ID, ConsumerRevision: r.Revision, ProviderRevision: im.Resolution.Revision, Source: im.Source, Target: im.Target, Site: im.Site, Resolution: im.Resolution, Decision: "allow"}
+	observation := Observation{Consumer: r.Unit, Provider: provider.ID, ConsumerRevision: r.Revision, ProviderRevision: im.Resolution.Revision, Source: im.Source, Target: im.Target, Site: im.Site, Resolution: im.Resolution, Decision: decisionAllow}
 	in, public := c.public[r.Scope.Language+":"+im.Target]
 	rule, message, fix := "", "", ""
 	if !public {
@@ -589,7 +605,7 @@ func (c *systemChecker) authorize(r model.ImportReport, im model.ImportEvidence,
 		}
 	}
 	if rule != "" {
-		observation.Decision = "deny"
+		observation.Decision = decisionDeny
 		addResult(c, "finding", &c.result.Findings, Denial{Observation: observation, Rule: rule, Message: message, Fix: fix})
 	}
 	addResult(c, "import", &c.result.Imports, observation)

@@ -1,7 +1,8 @@
 # Python import producer
 
 This design specifies the Python producer of [decision 0016](../docs/decisions/0016-system-boundaries.md).
-The producer writes one version 1 [import report](system-boundaries.md#import-report) for one Python import package.
+The producer writes one [import report](system-boundaries.md#import-report) for one Python import package.
+With a client map, the report also contains the [service operations](#service-operations) of [decision 0029](../docs/decisions/0029-python-service-calls.md).
 
 ## Components
 
@@ -13,13 +14,18 @@ The Go checker never starts the producer.
 The Go module gets no Python dependency.
 The two parts share only the JSON report.
 
-The file states its Python version and Grimp dependency as [inline script metadata](https://packaging.python.org/en/latest/specifications/inline-script-metadata/).
-Thus `uv run` installs Grimp in a separate environment without a build of this repository.
+[Jedi](https://jedi.readthedocs.io/en/latest/docs/api.html) infers the types of client objects when the caller gives a client map.
+
+The file states its Python version and its dependencies as [inline script metadata](https://packaging.python.org/en/latest/specifications/inline-script-metadata/).
+Thus `uv run` installs them in a separate environment without a build of this repository.
 The documented command uses `--no-config`, so uv does not read configuration files from a checkout.
 
 The design uses Grimp 3.21.
 It supports Python 3.11 through 3.15, has wheels for CPython and has the BSD 2-Clause license.
 Grimp has no other Python dependencies.
+
+The design uses Jedi 0.20.2 and its dependency Parso 0.8.8.
+They have the MIT license.
 
 ## Data flow
 
@@ -29,10 +35,12 @@ flowchart LR
     subgraph Checkouts["Untrusted checkout boundary"]
         C[(Consumer source)]
         P[(Provider source)]
+        CM[(Client map)]
     end
     subgraph Producer["Producer process boundary"]
         Locate([Locate packages and files]) -->|package names| Graph([Build Grimp graph])
         Graph -->|edges and lines| Map([Map targets and sites])
+        Trace([Trace client operations])
     end
     CI -->|unit, revisions, package names and source directories| Locate
     C -->|source bytes| Locate
@@ -40,6 +48,10 @@ flowchart LR
     C -->|source bytes| Graph
     P -->|source bytes| Graph
     C -->|source bytes| Map
+    CM -->|class, service and method names| Trace
+    C -->|source bytes| Trace
+    P -->|source bytes| Trace
+    Trace -->|operations and unresolved uses| Map
     Map -->|JSON report on stdout| R[(Report file)]
     Map -->|gaps and errors on stderr| CI
     R -->|untrusted bytes| Check([starchart system])
@@ -49,7 +61,7 @@ flowchart LR
 
 ```text
 starchart_python.py --package PACKAGE --unit UNIT --revision REV
-  [--source DIR]... [--provider PACKAGE=REV]...
+  [--source DIR]... [--provider PACKAGE=REV]... [--client-map FILE]
 ```
 
 | Flag | Value |
@@ -59,6 +71,7 @@ starchart_python.py --package PACKAGE --unit UNIT --revision REV
 | `--revision` | Full commit ID of the consumer checkout. |
 | `--source` | Directory that contains an import package. The default is the current directory. |
 | `--provider` | Root import package of a provider and the full commit ID of its checkout. |
+| `--client-map` | One [client map](#client-map). Without it, the report has version 1 and no service operations. |
 | `-h`, `--help` | Help on stdout with status 0. |
 
 The caller supplies each identity and revision.
@@ -69,7 +82,7 @@ Help states the default source, the exit codes and the limit for dynamic imports
 | Exit | Condition | Streams |
 | --- | --- | --- |
 | 0 | Report written, with complete or incomplete coverage | Report on stdout, gaps on stderr |
-| 1 | Lookup, source or write failure | Error on stderr |
+| 1 | Lookup, source, client map or write failure | Error on stderr |
 | 2 | Usage error | Usage and error on stderr |
 
 The command writes nothing to stdout before the report is complete.
@@ -98,6 +111,7 @@ A symbolic link in a package gives an error, because Grimp follows links out of 
 
 | Field | Source |
 | --- | --- |
+| `version` | `"2"` with a client map, and `"1"` without it. |
 | `producer` | The name `starchart-python` and the release version of Starchart. |
 | `unit`, `revision` | The command flags. |
 | `scope` | The interpreter version and platform of the producer process. `tests` is true. |
@@ -126,6 +140,8 @@ The Python version that runs the producer must support the syntax of the source.
 The package root is the unit package or the provider package that contains the target.
 For other targets, it is the target itself.
 Only provider targets have a revision in the resolution.
+
+[Service operations](#service-operations) gives the additional fields of version 2.
 
 ### Numbered modules
 
@@ -190,10 +206,90 @@ The report cannot show these uses:
 
 - Calls to `importlib.import_module` or `__import__`, and changes to the search path.
 - An attribute of an imported package that gives access to a submodule.
-- Requests to a service. An import of an HTTP library is not evidence of a request.
+- Requests to a service. An import of an HTTP library and a use of a client method are not evidence of a request.
 
 Complete coverage applies only to import statements in the scope.
 The system model declares a service link, and the check shows it separately from imports.
+
+## Service operations
+
+### Client map
+
+The client map is one JSON document in the consumer repository.
+
+```json
+{"version": "1", "clients": [{
+  "class": "shop.stock_client.StockClient",
+  "service": "contracts/stock/v1",
+  "methods": {"get_item": "getItem", "list_items": "listItems"}
+}]}
+```
+
+| Field | Value |
+| --- | --- |
+| `class` | Full name of a class at the top level of a module in the `--package` package. Each class occurs once. |
+| `service` | Contract reference in the system model. Several classes can have the same reference. |
+| `methods` | Each method name and its `operationId`. |
+
+All fields are mandatory, and other fields are invalid.
+The body of the class must define each method in the map.
+The map path must be a regular file with no symbolic links.
+
+The producer gives an error for a repeated key, an invalid value, or a class or method that it cannot find.
+Thus an incorrect name cannot give an empty list of operations.
+
+### Uses
+
+The producer examines each loaded attribute on a mapped client or subclass, and each attribute with a mapped method name on an unknown receiver.
+It ignores special methods, for example `__init__`, data attributes, and assignment targets.
+In the body of a client class, it omits only uses of that same client class, because that code implements those operations.
+
+Jedi gives the definitions of the attribute.
+
+| Definitions | Result |
+| --- | --- |
+| One mapped method | The operation of that method |
+| Only names outside the client classes | No use |
+| A method of the class that is not in the map | Unresolved use |
+| A mapped method and a different definition | Unresolved use |
+| None, because the type of the receiver is unknown | Unresolved use for each service with that method name |
+
+A use is a call of the method or a reference to it.
+Thus `load = client.get_item` is a use of `getItem`.
+An import, an annotation or a new client object is not a use.
+
+`getattr` on a client object is an unresolved use.
+`getattr` with a literal method name on an unknown object is also an unresolved use.
+
+Jedi reads only the source directories and its own stubs of the standard library.
+Thus the type of an object from a different library is unknown.
+
+An override in a subclass is a different definition.
+Its body gives a use if it calls the method of the client class.
+
+### Report fields of version 2
+
+| Field | Value |
+| --- | --- |
+| `services` | Each `service` value of the client map. |
+| `operations` | One entry for each use, with `service`, `site` and, for a resolved use, `operation`. |
+
+The line and column of a site give the method name, or the start of a `getattr` call.
+An unresolved use does not change the coverage, because import decisions stay valid.
+The comparison gives an [`unresolved-operation`](system-boundaries.md#observed-operations) gap for it.
+
+### Limits of the trace
+
+The report cannot show these uses:
+
+- `getattr` with a variable name on an object that Jedi cannot identify as a client object or subclass, for example an untyped parameter.
+- Special methods of a client class, for example `__exit__` or `__call__`, invoked implicitly by syntax.
+- An unannotated parameter that one call site passes as a client and another call site passes as an unknown value.
+- Other indirect access, for example `operator.methodcaller` or `vars`.
+- Requests without the client class.
+
+The client check supports Python 3.11 through 3.14.
+A later version gives an error with `--client-map`, because Jedi does not read its full syntax.
 
 ## Protection and verification
 
@@ -206,7 +302,17 @@ The system model declares a service link, and the check shows it separately from
 | Environment to producer, evidence integrity | An installed copy replaces the checkout | Source directory comparison | Request a package outside the source directories |
 | Checkout to log, terminal and host paths | Grimp diagnostics contain raw file names and absolute paths | No Grimp log or exception text, and ASCII escapes in diagnostics | Use a file name with a control character and a file with a syntax error |
 | Checkout to uv, CI process | A configuration file in the checkout selects another package index | `--no-config` in the documented command | Run the documented command in a checkout with such a file |
-| Package index to producer, CI process | A dependency changes | Exact Grimp version, and lock file hashes in CI | Compare the two version declarations |
+| Checkout to Jedi, CI process | Jedi imports an extension module or package of the checkout | Restore `sys.path`, remove checkout modules from `sys.modules`, and use an explicit Jedi project with an empty environment search path | Add a dotted package with an extension module and an `__init__.py` that writes a file |
+| Checkout to log, terminal and host paths | Jedi emits warnings with host paths | Suppress warnings during the trace and use fixed messages | Trigger a Jedi warning and check stderr |
+| Host cache to Jedi, evidence integrity | An old syntax tree replaces the source | New temporary cache directory for each run | Change a file but keep its path and modification time |
+| Client map to report, evidence integrity | An incorrect class or method name hides the uses | Error for each name without a definition | Use an absent class, an absent method and a repeated key |
+| Checkout to report, evidence integrity | A use has an unknown or ambiguous target | Unresolved use at its site | Use `getattr`, an untyped receiver, a method outside the map and two possible classes |
+| Client map to log, confidentiality | Text of the file goes to the log | Fixed messages with valid names only | Put control characters in each field |
+| Package index to producer, CI process | A dependency changes | Exact dependency versions, and lock file hashes in CI | Compare the two version declarations |
+
+A client map can connect a method to an incorrect operation.
+The producer does not compare the map with the HTTP request in the method.
+A review of the consumer must include the map.
 
 A caller can supply an incorrect revision or change a checkout during analysis.
 CI controls the checkouts and flags, and supplies independent expectations and bindings to the checker.

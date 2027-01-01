@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/autarchy-ai/starchart/schema/import-report-v2.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": "2"
+    },
+    "producer": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json#/properties/producer"
+    },
+    "unit": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json#/properties/unit"
+    },
+    "revision": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json#/properties/revision"
+    },
+    "scope": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json#/properties/scope"
+    },
+    "coverage": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json#/properties/coverage"
+    },
+    "imports": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json#/properties/imports"
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/service"
+      },
+      "minItems": 0,
+      "maxItems": 100000,
+      "uniqueItems": true
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "service": {
+            "$ref": "#/$defs/service"
+          },
+          "operation": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_./:-]{0,127}$"
+          },
+          "site": {
+            "$ref": "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json#/properties/imports/items/properties/site"
+          }
+        },
+        "required": [
+          "service",
+          "site"
+        ]
+      },
+      "minItems": 0,
+      "maxItems": 100000
+    }
+  },
+  "required": [
+    "version",
+    "producer",
+    "unit",
+    "revision",
+    "scope",
+    "coverage",
+    "imports",
+    "services",
+    "operations"
+  ],
+  "$defs": {
+    "service": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512,
+      "pattern": "^[a-z][a-z0-9_-]{0,62}(/[a-z][a-z0-9_-]{0,62})*$"
+    }
+  }
+}

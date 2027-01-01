@@ -47,6 +47,7 @@ func systemText(r code.SystemResult) []byte {
 	for _, im := range r.Imports {
 		fmt.Fprintf(&b, "%s@%s -> %s@%s %s:%d:%d %s %s\n", im.Consumer, im.ConsumerRevision, im.Provider, im.ProviderRevision, im.Site.Path, im.Site.Line, im.Site.Column, im.Target, im.Decision)
 	}
+	writeOperations(&b, r.Operations)
 	b.WriteString("Declared services\n")
 	if len(r.Services) == 0 {
 		b.WriteString(noneLine)
@@ -56,29 +57,36 @@ func systemText(r code.SystemResult) []byte {
 	}
 	writeRequirements(&b, r.Requirements)
 	writeDenials(&b, r.Findings)
+	writeGaps(&b, r.Gaps)
+	return b.Bytes()
+}
+
+func writeGaps(b *bytes.Buffer, gaps []code.Gap) {
 	b.WriteString("Coverage gaps\n")
-	if len(r.Gaps) == 0 {
+	if len(gaps) == 0 {
 		b.WriteString(noneLine)
 	}
-	for _, g := range r.Gaps {
-		if g.Contract != "" {
-			fmt.Fprintf(&b, "%s %s %s: %s\nfix: %s\n", g.Rule, g.Provider, g.Contract, g.Message, g.Fix)
+	for _, g := range gaps {
+		if g.Contract != "" && g.Unit == "" {
+			fmt.Fprintf(b, "%s %s %s: %s\nfix: %s\n", g.Rule, g.Provider, g.Contract, g.Message, g.Fix)
 			continue
 		}
-		fmt.Fprintf(&b, "%s %s", g.Rule, g.Unit)
+		fmt.Fprintf(b, "%s %s", g.Rule, g.Unit)
 		if g.Provider != "" {
-			fmt.Fprintf(&b, " -> %s", g.Provider)
+			fmt.Fprintf(b, " -> %s", g.Provider)
 		}
 		if g.Site != nil {
-			fmt.Fprintf(&b, " %s:%d:%d", g.Site.Path, g.Site.Line, g.Site.Column)
+			fmt.Fprintf(b, " %s:%d:%d", g.Site.Path, g.Site.Line, g.Site.Column)
 		}
-		fmt.Fprintf(&b, ": %s\n", g.Message)
+		if g.Contract != "" {
+			fmt.Fprintf(b, " %s", g.Contract)
+		}
+		fmt.Fprintf(b, ": %s\n", g.Message)
 		if g.ExpectedScope != nil && g.ActualScope != nil {
-			fmt.Fprintf(&b, "expected: %s\nactual: %s\n", scopeJSON(*g.ExpectedScope), scopeJSON(*g.ActualScope))
+			fmt.Fprintf(b, "expected: %s\nactual: %s\n", scopeJSON(*g.ExpectedScope), scopeJSON(*g.ActualScope))
 		}
-		fmt.Fprintf(&b, "fix: %s\n", g.Fix)
+		fmt.Fprintf(b, "fix: %s\n", g.Fix)
 	}
-	return b.Bytes()
 }
 
 // scopeText shows the scopes only for a run that requests their check.
@@ -112,7 +120,25 @@ func writeDenials(b *bytes.Buffer, findings []code.Denial) {
 			fmt.Fprintf(b, "%s %s -> %s %s@%s %s: %s\nfix: %s\n", f.Rule, q.Consumer, q.Provider, q.Contract, q.ContractRevision, q.Operation, f.Message, f.Fix)
 			continue
 		}
+		if o := f.Operation; o != nil {
+			fmt.Fprintf(b, "%s %s -> %s %s:%d:%d %s@%s %s: %s\nfix: %s\n", f.Rule, o.Consumer, o.Provider, o.Site.Path, o.Site.Line, o.Site.Column, o.Contract, o.ContractRevision, o.Operation, f.Message, f.Fix)
+			continue
+		}
 		fmt.Fprintf(b, "%s %s:%d:%d: %s\nfix: %s\n", f.Rule, f.Observation.Site.Path, f.Observation.Site.Line, f.Observation.Site.Column, f.Message, f.Fix)
+	}
+}
+
+// writeOperations adds no section when no parsed report has version 2.
+func writeOperations(b *bytes.Buffer, operations []code.Operation) {
+	if operations == nil {
+		return
+	}
+	b.WriteString("Observed operations\n")
+	if len(operations) == 0 {
+		b.WriteString(noneLine)
+	}
+	for _, o := range operations {
+		fmt.Fprintf(b, "%s@%s -> %s@%s %s %s@%s %s %s:%d:%d %s\n", o.Consumer, o.ConsumerRevision, o.Provider, o.ProviderRevision, o.Interface, o.Contract, o.ContractRevision, o.Operation, o.Site.Path, o.Site.Line, o.Site.Column, o.Decision)
 	}
 }
 

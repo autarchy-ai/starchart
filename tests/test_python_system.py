@@ -1,12 +1,14 @@
 """The system check accepts the reports of the Python producer."""
 
 import hashlib
+import http.server
 import json
 import os
 import platform
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 
@@ -164,6 +166,11 @@ paths:
   /orders:
     get: {operationId: listOrders, responses: {"200": {description: All orders}}}
     delete: {operationId: purgeOrders, responses: {"204": {description: No orders}}}
+  /orders/{id}:
+    get:
+      operationId: getOrder
+      parameters: [{name: id, in: path, required: true, schema: {type: string}}]
+      responses: {"200": {description: One order}}
 """
 OPERATIONS_MODEL = """\
 version: "2"
@@ -177,6 +184,30 @@ permissions:
 services:
   - {consumer: shop, provider: orders, interface: http, operations: [listOrders]}
 """
+ORDERS_CLIENT = """\
+import urllib.request
+
+
+class OrdersClient:
+    def __init__(self, base_url: str) -> None:
+        self.base_url = base_url
+
+    def list_orders(self) -> bytes:
+        with urllib.request.urlopen(f"{self.base_url}/orders") as response:
+            return response.read()
+
+    def get_order(self, order_id: str) -> bytes:
+        with urllib.request.urlopen(f"{self.base_url}/orders/{order_id}") as response:
+            return response.read()
+"""
+ORDERS_CLIENT_MAP = {
+    "version": "1",
+    "clients": [{
+        "class": "shop.orders_client.OrdersClient",
+        "service": "contracts/orders/v1",
+        "methods": {"list_orders": "listOrders", "get_order": "getOrder"},
+    }],
+}
 
 
 class ServiceOperationTest(unittest.TestCase):
@@ -189,8 +220,11 @@ class ServiceOperationTest(unittest.TestCase):
         cls.root, cls.starchart = root, starchart
         subprocess.run(["go", "build", "-o", starchart, "./cmd/starchart"], cwd=ROOT, check=True)
         consumer, provider = root / "consumer", root / "provider"
+        cls.consumer, cls.provider = consumer, provider
         (consumer / "shop").mkdir(parents=True)
         (consumer / "shop/__init__.py").write_text("import urllib.request\n", encoding="utf-8")
+        (consumer / "shop/orders_client.py").write_text(ORDERS_CLIENT, encoding="utf-8")
+        (consumer / "client_map.json").write_text(json.dumps(ORDERS_CLIENT_MAP), encoding="utf-8")
         provider.mkdir()
         (provider / "go.mod").write_text("module example.org/orders\n\ngo 1.27\n", encoding="utf-8")
         (provider / "main.go").write_text('package main\n\nimport "net/http"\n\nfunc main() { _ = http.NewServeMux() }\n',
@@ -201,22 +235,41 @@ class ServiceOperationTest(unittest.TestCase):
         cls.report("orders.json", provider, starchart, "inspect", "-report", "orders", "-revision", ORDERS)
 
     @classmethod
-    def report(cls, name, directory, *command):
-        build = {**os.environ, "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0"}
+    def report(cls, name, directory, *command, env=None):
+        build = {**(os.environ if env is None else env), "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0"}
         result = subprocess.run(command, cwd=directory, env=build, capture_output=True, text=True, check=True)
         (cls.root / name).write_text(result.stdout, encoding="utf-8")
 
-    def check(self, model):
+    def run_system(self, model, report_name="shop.json", fmt="json", env=None):
         (self.root / "system.yaml").write_text(model, encoding="utf-8")
         result = subprocess.run(
-            [self.starchart, "system", "-model", "system.yaml", "-format", "json",
-             "-report", "shop=shop.json", "-report", "orders=orders.json",
+            [self.starchart, "system", "-model", "system.yaml", "-format", fmt,
+             "-report", f"shop={report_name}", "-report", "orders=orders.json",
              "-expect", f"shop={SHOP}", "-expect", f"orders={ORDERS}",
              "-contract", "contracts/orders/v1=provider/openapi.yaml"],
-            cwd=self.root, capture_output=True, text=True, check=False,
+            cwd=self.root, env=env, capture_output=True, text=True, check=False,
         )
         self.assertEqual(result.stderr, "")
-        return result.returncode, json.loads(result.stdout)
+        return result.returncode, json.loads(result.stdout) if fmt == "json" else result.stdout
+
+    def check(self, model):
+        return self.run_system(model)
+
+    def produce_calls(self, app_source, client_map=None, report_name="shop_calls.json", env=None):
+        app = self.consumer / "shop/app.py"
+        app.write_text(app_source, encoding="utf-8")
+        self.addCleanup(app.unlink, missing_ok=True)
+        map_path = self.consumer / "client_map.json"
+        if client_map is not None:
+            map_path = self.consumer / "custom_map.json"
+            map_path.write_text(json.dumps(client_map), encoding="utf-8")
+            self.addCleanup(map_path.unlink, missing_ok=True)
+        self.report(
+            report_name, self.consumer, sys.executable, ROOT / "producers/starchart_python.py",
+            "--package", "shop", "--unit", "shop", "--revision", SHOP, "--client-map", str(map_path),
+            env=env,
+        )
+        return report_name
 
     def requirement(self, operation, decision):
         digest = hashlib.sha256(CONTRACT.encode()).hexdigest()
@@ -234,7 +287,7 @@ class ServiceOperationTest(unittest.TestCase):
         required = "operations: [listOrders]}"
         permission = "permissions:\n  - {consumer: shop, provider: orders, interface: http}"
         for rule, operation, model in (
-            ("missing-operation", "getOrder", OPERATIONS_MODEL.replace(required, "operations: [getOrder]}")),
+            ("missing-operation", "missingOp", OPERATIONS_MODEL.replace(required, "operations: [missingOp]}")),
             ("private-operation", "purgeOrders", OPERATIONS_MODEL.replace(required, "operations: [purgeOrders]}")),
             ("missing-permission", "listOrders", OPERATIONS_MODEL.replace(permission, "permissions: []")),
         ):
@@ -244,6 +297,108 @@ class ServiceOperationTest(unittest.TestCase):
                 self.assertEqual([(f["rule"], f["requirement"]) for f in result["findings"]],
                                  [(rule, self.requirement(operation, "deny"))])
                 self.assertTrue(result["findings"][0]["fix"])
+
+    def test_declared_call(self):
+        report = self.produce_calls(
+            "from shop.orders_client import OrdersClient\n"
+            "def run(client: OrdersClient) -> bytes:\n"
+            "    return client.list_orders()\n"
+        )
+        status, data = self.run_system(OPERATIONS_MODEL, report_name=report, fmt="json")
+        self.assertEqual((status, data["findings"], data["gaps"]), (0, [], []))
+        want = {**self.requirement("listOrders", "allow"),
+                "site": {"path": "shop/app.py", "line": 3, "column": 19}}
+        self.assertEqual(data["operations"], [want])
+        text_status, text = self.run_system(OPERATIONS_MODEL, report_name=report, fmt="text")
+        self.assertEqual(text_status, 0)
+        self.assertIn("Observed operations\n", text)
+        self.assertIn(f"shop@{SHOP} -> orders@{ORDERS} http contracts/orders/v1@{want['contractRevision']} listOrders shop/app.py:3:19 allow\n", text)
+
+    def test_undeclared_call(self):
+        report = self.produce_calls(
+            "from shop.orders_client import OrdersClient\n"
+            "def run(client: OrdersClient) -> bytes:\n"
+            "    return client.get_order('42')\n"
+        )
+        status, data = self.run_system(OPERATIONS_MODEL, report_name=report, fmt="json")
+        self.assertEqual((status, data["gaps"]), (1, []))
+        want = {**self.requirement("getOrder", "deny"),
+                "site": {"path": "shop/app.py", "line": 3, "column": 19}}
+        self.assertEqual(data["operations"], [want])
+        self.assertEqual([(f["rule"], f["operation"]) for f in data["findings"]], [("undeclared-operation", want)])
+        self.assertTrue(data["findings"][0]["fix"])
+        text_status, text = self.run_system(OPERATIONS_MODEL, report_name=report, fmt="text")
+        self.assertEqual(text_status, 1)
+        self.assertIn(f"shop@{SHOP} -> orders@{ORDERS} http contracts/orders/v1@{want['contractRevision']} getOrder shop/app.py:3:19 deny\n", text)
+        self.assertIn(f"undeclared-operation shop -> orders shop/app.py:3:19 contracts/orders/v1@{want['contractRevision']} getOrder:", text)
+        self.assertIn("fix: Remove the use, or add getOrder to the service link after the architecture review.\n", text)
+
+    def test_unresolved_and_unused_service(self):
+        # Unresolved dynamic call produces unresolved-operation gap in text and JSON.
+        report = self.produce_calls(
+            "from shop.orders_client import OrdersClient\n"
+            "def run(client: OrdersClient, method: str) -> bytes:\n"
+            "    return getattr(client, method)()\n"
+        )
+        status, data = self.run_system(OPERATIONS_MODEL, report_name=report, fmt="json")
+        self.assertEqual((status, data["operations"], data["findings"]), (1, [], []))
+        self.assertEqual(
+            [(g["rule"], g["unit"], g["provider"], g["contract"], g["site"]) for g in data["gaps"]],
+            [("unresolved-operation", "shop", "orders", "contracts/orders/v1",
+              {"path": "shop/app.py", "line": 3, "column": 12})],
+        )
+        text_status, text = self.run_system(OPERATIONS_MODEL, report_name=report, fmt="text")
+        self.assertEqual(text_status, 1)
+        self.assertIn("unresolved-operation shop -> orders shop/app.py:3:12 contracts/orders/v1:", text)
+        self.assertIn("fix: Call a mapped method on a receiver with the client type.\n", text)
+
+        # Declared but unused service succeeds with empty operations.
+        unused_report = self.produce_calls("from shop.orders_client import OrdersClient\n", report_name="shop_unused.json")
+        status, data = self.run_system(OPERATIONS_MODEL, report_name=unused_report, fmt="json")
+        self.assertEqual((status, data["operations"], data["findings"], data["gaps"]), (0, [], [], []))
+
+        # Missing service from client map produces unmapped-service gap with repair.
+        unmapped_report = self.produce_calls("", client_map={"version": "1", "clients": []}, report_name="shop_unmapped.json")
+        status, text = self.run_system(OPERATIONS_MODEL, report_name=unmapped_report, fmt="text")
+        self.assertEqual(status, 1)
+        self.assertIn("unmapped-service shop -> orders contracts/orders/v1:", text)
+        self.assertIn("fix: Add contracts/orders/v1 to the client map.\n", text)
+
+    def test_no_network(self):
+        requests_seen = []
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                requests_seen.append(self.path)
+                self.send_response(200)
+                self.end_headers()
+
+            def log_message(self, format, *args):
+                pass
+
+        server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        port = server.server_address[1]
+        offline_env = {
+            **os.environ,
+            "HTTP_PROXY": "http://127.0.0.1:1",
+            "HTTPS_PROXY": "http://127.0.0.1:1",
+            "ALL_PROXY": "http://127.0.0.1:1",
+            "NO_PROXY": "",
+        }
+        report = self.produce_calls(
+            "from shop.orders_client import OrdersClient\n"
+            f"OrdersClient('http://127.0.0.1:{port}').list_orders()\n",
+            report_name="shop_offline.json",
+            env=offline_env,
+        )
+        status, data = self.run_system(OPERATIONS_MODEL, report_name=report, fmt="json", env=offline_env)
+        self.assertEqual((status, data["findings"], data["gaps"]), (0, [], []))
+        self.assertEqual(len(data["operations"]), 1)
+        self.assertEqual(requests_seen, [])
 
 
 if __name__ == "__main__":

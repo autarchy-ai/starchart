@@ -1,7 +1,7 @@
 # System comparison reference
 
-`starchart system` compares local version 1 import reports with a separate system model.
-It also compares declared service operations with local OpenAPI contracts.
+`starchart system` compares local version 1 or 2 import reports with a separate system model.
+It also compares declared and observed service operations with local OpenAPI contracts.
 The [component and detailed design](../architecture/system-boundaries.md) specifies the evidence rules and data flow.
 
 For operating instructions, see [Check system interface permissions](check-system.md).
@@ -113,6 +113,22 @@ The first applicable rule gives the denial.
 | 2 | `private-operation` | The contract has the operation, but the interface does not list it. |
 | 3 | `missing-permission` | The consumer has no permission for the interface. |
 
+For each resolved operation in a version 2 report, the comparison applies the three rules above, then this rule:
+
+| Order | Rule | Condition |
+| --- | --- | --- |
+| 4 | `undeclared-operation` | The service link of the consumer does not list the operation, or the consumer has no service link. |
+
+These gaps apply to observed operations and prevent success:
+
+| Gap rule | Condition |
+| --- | --- |
+| `unresolved-operation` | A version 2 report has a use without an `operation`. The gap gives its site. |
+| `unmapped-service` | A version 2 report omits a service whose operations the consumer declares. |
+| `unknown-service` | A version 2 report names a service with no provider interface with `operations` in a different unit. |
+
+A declared operation without a source use gives no finding.
+
 ### Contract input
 
 A contract is one OpenAPI 3.0 or 3.1 document in YAML or JSON.
@@ -154,8 +170,12 @@ They prevent success and block the decisions for that contract only.
 
 ## Report and binding
 
-The [report schema](../schema/import-report.schema.json) specifies all fields and alternatives.
-Each report has string `version: "1"`, `producer`, `unit`, `revision`, `scope`, `coverage` and `imports`.
+The [report schema](../schema/import-report.schema.json) specifies version 1, and the [version 2 schema](../schema/import-report-v2.schema.json) specifies version 2.
+Each report has string `version` (`"1"` or `"2"`), `producer`, `unit`, `revision`, `scope`, `coverage` and `imports`.
+
+Version 2 also requires `services` (distinct contract references that the producer examined) and `operations` (each with `service`, `site`, and optional `operation`).
+Each `operations[].service` must occur in `services`.
+An entry without `operation` is an unresolved use.
 
 A producer has a name ID and a separate version string.
 Revisions contain 40 or 64 lowercase hexadecimal digits and cannot be null object IDs.
@@ -287,7 +307,7 @@ For instructions, see [Create a Python report](check-system.md#create-a-python-r
 
 ```text
 starchart_python.py --package PACKAGE --unit UNIT --revision REV
-  [--source DIR]... [--provider PACKAGE=REV]...
+  [--source DIR]... [--provider PACKAGE=REV]... [--client-map FILE]
 ```
 
 | Flag | Value |
@@ -297,7 +317,21 @@ starchart_python.py --package PACKAGE --unit UNIT --revision REV
 | `--revision` | Required full commit ID of the checkout of the unit. |
 | `--source` | Directory that contains an import package. The default is the current directory. |
 | `--provider` | Root import package of a provider and the full commit ID of its checkout. |
+| `--client-map` | Client map JSON file. Produces a version 2 report with `services` and `operations`. |
 | `-h`, `--help` | Help on stdout with status 0. |
+
+The client map is a regular JSON file with no symbolic links:
+
+```json
+{"version": "1", "clients": [{
+  "class": "shop.stock_client.StockClient",
+  "service": "contracts/stock/v1",
+  "methods": {"get_item": "getItem", "list_items": "listItems"}
+}]}
+```
+
+Each `class` must be a top-level class in the `--package` package, and its body must define each mapped method.
+`--client-map` supports Python 3.11 through 3.14 and rejects newer versions.
 
 Package roots must not overlap.
 Each parent of a dotted root must be a namespace package.
@@ -306,7 +340,7 @@ A package cannot contain symbolic links.
 | Status | Meaning |
 | --- | --- |
 | 0 | Report written, with complete or incomplete coverage. |
-| 1 | Lookup, source or write failure. No complete report. |
+| 1 | Lookup, source, client map or write failure. No complete report. |
 | 2 | Usage error. |
 
 The detail is `exact` only when Grimp finds the full target in a package from `--package` or `--provider`.
@@ -316,6 +350,8 @@ A `.py` file name that matches `[0-9][A-Za-z0-9_]*` uses its package as `source`
 ## Results and limits
 
 Text has four sections: `Observed imports`, `Declared services`, `Findings` and `Coverage gaps`.
+If any parsed report has version 2, `Observed operations` comes after `Observed imports`.
+
 A version 2 result also has `Declared requirements` after `Declared services`.
 Empty sections show `none`.
 
@@ -331,20 +367,28 @@ The location format is `CONSUMER -> PROVIDER PATH:LINE:COLUMN`.
 An unknown provider omits ` -> PROVIDER`.
 
 A requirement line includes both unit IDs and revisions, the interface, the contract and its revision, the operation and the decision.
+An operation line includes the same fields and the site after the operation.
+
 The location of a requirement denial is `CONSUMER -> PROVIDER CONTRACT@REVISION OPERATION`.
+The location of an operation denial is `CONSUMER -> PROVIDER PATH:LINE:COLUMN CONTRACT@REVISION OPERATION`.
+
 The location of a contract gap is `PROVIDER CONTRACT`.
+An `unresolved-operation` gap gives `CONSUMER -> PROVIDER PATH:LINE:COLUMN CONTRACT`, and an `unmapped-service` gap gives `CONSUMER -> PROVIDER CONTRACT`.
 
 JSON has string `version: "1"` and five arrays, including empty arrays.
 For a version 2 model, it has `version: "2"` and the additional array `requirements`.
+
+If any parsed report has version 2, it also has the array `operations`.
 Each array removes only identical entries and uses compact deterministic JSON byte order, except for a final overflow gap.
 
 | Array | Entry fields |
 | --- | --- |
 | `reports` | `unit`, `revision`, `producer`, `scope`, optional `expectedScope`, `coverage`. |
 | `imports` | `consumer`, `provider`, both `consumerRevision` and `providerRevision`, `source`, `target`, `site`, `resolution`, optional `interface`, `decision`. |
+| `operations` | `consumer`, `provider`, both `consumerRevision` and `providerRevision`, `interface`, `contract`, `contractRevision`, `operation`, `site`, `decision`. Present when any parsed report has version 2. |
 | `services` | `consumer`, `provider`, `interface`, `service`. |
 | `requirements` | `consumer`, `provider`, both `consumerRevision` and `providerRevision`, `interface`, `contract`, `contractRevision`, `operation`, `decision`. Version 2 only. |
-| `findings` | Full `observation` or full `requirement`, plus `rule`, `message`, `fix`. |
+| `findings` | Full `observation`, full `requirement`, or full `operation`, plus `rule`, `message`, `fix`. |
 | `gaps` | `rule`, optional `unit`, `provider`, `contract`, `site`, `expectedScope` and `actualScope`, plus `message` and `fix`. |
 
 Only verified cross-unit imports appear in `imports`.
@@ -367,7 +411,7 @@ The decision `allow` does not show that source code calls the operation or that 
 | Aggregate input | 32 MiB |
 | Container depth | 16 |
 | Units | 256 |
-| Imports across all reports | 100000 |
+| Imports and operations across all reports | 100000 |
 | String | 512 bytes |
 | Result entries | 1000, including the final overflow gap |
 

@@ -1,0 +1,61 @@
+# A version 2 report shows one permitted observed operation.
+exitcode 0 starchart system -report shop=allowed.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=openapi.yaml -model model.yaml
+cmp stdout allowed.txt
+! stderr .
+exitcode 0 starchart system -report shop=allowed.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=openapi.yaml -model model.yaml -format json
+stdout '"operations":\[{"consumer":"shop","provider":"stock","consumerRevision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","providerRevision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","interface":"http","contract":"contracts/stock/v1","contractRevision":"sha256:75958445594f3399a5d8a2c8472fa909ecdd00c394cade45ffb557608422d55d","operation":"listItems","site":{"path":"shop/app.py","line":14,"column":12},"decision":"allow"}\]'
+# An undeclared operation is denied with site, operation, contract revision, and revisions in Observed operations.
+exitcode 1 starchart system -report shop=undeclared.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=openapi.yaml -model model.yaml
+stdout '^shop@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -> stock@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb http contracts/stock/v1@sha256:75958445594f3399a5d8a2c8472fa909ecdd00c394cade45ffb557608422d55d getItem shop/app.py:18:8 deny$'
+stdout '^undeclared-operation shop -> stock shop/app.py:18:8 contracts/stock/v1@sha256:75958445594f3399a5d8a2c8472fa909ecdd00c394cade45ffb557608422d55d getItem: The consumer does not declare this operation.$'
+stdout '^fix: Remove the use, or add getItem to the service link after the architecture review.$'
+# An unresolved operation gives a gap with consumer, provider, site, and repair.
+exitcode 1 starchart system -report shop=unresolved.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=openapi.yaml -model model.yaml
+stdout '^unresolved-operation shop -> stock shop/app.py:20:5 contracts/stock/v1: The comparison lacks valid evidence.$'
+stdout '^fix: Call a mapped method on a receiver with the client type.$'
+# An unmapped service gives a gap with consumer, provider, contract, and repair.
+exitcode 1 starchart system -report shop=unmapped.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=openapi.yaml -model model.yaml
+stdout '^unmapped-service shop -> stock contracts/stock/v1: The comparison lacks valid evidence.$'
+stdout '^fix: Add contracts/stock/v1 to the client map.$'
+# An unknown service gives a gap with consumer and no contract name.
+exitcode 1 starchart system -report shop=unknown.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=openapi.yaml -model model.yaml
+stdout '^unknown-service shop: The comparison lacks valid evidence.$'
+stdout '^fix: Correct the client map or the system model.$'
+# Help states that observed operations are source uses, not requests.
+exitcode 2 starchart system -help
+stderr 'observed operations are source uses'
+
+-- model.yaml --
+{"version": "2", "units": [{"id": "shop", "repo": "team/shop", "language": "python", "root": "shop"}, {"id": "stock", "repo": "team/stock", "language": "go", "root": "example.org/stock"}], "interfaces": [{"owner": "stock", "id": "http", "service": "contracts/stock/v1", "operations": ["listItems", "getItem"]}], "permissions": [{"consumer": "shop", "provider": "stock", "interface": "http"}], "services": [{"consumer": "shop", "provider": "stock", "interface": "http", "operations": ["listItems"]}]}
+-- allowed.txt --
+Observed imports
+none
+Observed operations
+shop@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -> stock@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb http contracts/stock/v1@sha256:75958445594f3399a5d8a2c8472fa909ecdd00c394cade45ffb557608422d55d listItems shop/app.py:14:12 allow
+Declared services
+shop -> stock/http contracts/stock/v1
+Declared requirements
+shop@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -> stock@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb http contracts/stock/v1@sha256:75958445594f3399a5d8a2c8472fa909ecdd00c394cade45ffb557608422d55d listItems allow
+Findings
+none
+Coverage gaps
+none
+-- allowed.json --
+{"version": "2", "producer": {"name": "starchart-python", "version": "1.2.1"}, "unit": "shop", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "scope": {"language": "python", "interpreter": "3.14.0", "platform": "linux", "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": [], "services": ["contracts/stock/v1"], "operations": [{"service": "contracts/stock/v1", "operation": "listItems", "site": {"path": "shop/app.py", "line": 14, "column": 12}}]}
+-- undeclared.json --
+{"version": "2", "producer": {"name": "starchart-python", "version": "1.2.1"}, "unit": "shop", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "scope": {"language": "python", "interpreter": "3.14.0", "platform": "linux", "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": [], "services": ["contracts/stock/v1"], "operations": [{"service": "contracts/stock/v1", "operation": "getItem", "site": {"path": "shop/app.py", "line": 18, "column": 8}}]}
+-- unresolved.json --
+{"version": "2", "producer": {"name": "starchart-python", "version": "1.2.1"}, "unit": "shop", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "scope": {"language": "python", "interpreter": "3.14.0", "platform": "linux", "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": [], "services": ["contracts/stock/v1"], "operations": [{"service": "contracts/stock/v1", "site": {"path": "shop/app.py", "line": 20, "column": 5}}]}
+-- unmapped.json --
+{"version": "2", "producer": {"name": "starchart-python", "version": "1.2.1"}, "unit": "shop", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "scope": {"language": "python", "interpreter": "3.14.0", "platform": "linux", "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": [], "services": [], "operations": []}
+-- unknown.json --
+{"version": "2", "producer": {"name": "starchart-python", "version": "1.2.1"}, "unit": "shop", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "scope": {"language": "python", "interpreter": "3.14.0", "platform": "linux", "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": [], "services": ["contracts/stock/v1", "contracts/other/v1"], "operations": []}
+-- provider.json --
+{"version": "1", "producer": {"name": "inventory", "version": "0.1.0"}, "unit": "stock", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "scope": {"language": "go", "goos": "linux", "goarch": "amd64", "tags": [], "cgo": false, "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": []}
+-- openapi.yaml --
+openapi: 3.1.0
+info: {title: Stock, version: "1"}
+paths:
+  /items:
+    get: {operationId: listItems, responses: {"200": {description: All items}}}
+    post: {operationId: getItem, responses: {"200": {description: One item}}}

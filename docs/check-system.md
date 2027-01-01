@@ -105,15 +105,15 @@ Extension modules, directories without `__init__.py` and two files with one modu
 
 ### Limits of the Python evidence
 
-The report shows import statements only.
+Without `--client-map`, the report shows import statements only.
 Complete coverage does not include these uses:
 
 - Dynamic imports, for example `importlib.import_module` or `__import__`.
 - Access to a submodule through an attribute of an imported package.
-- Requests to a service. An import of an HTTP library is not evidence of a request.
+- Requests to a service. An import of an HTTP library and a use of a client method are not evidence of a request.
 
 Declare each service link in the system model.
-The comparison shows the link separately and keeps its runtime use unknown.
+To trace mapped client method uses in Python source, [give a client map](#trace-python-client-calls).
 
 ## Run the comparison
 
@@ -240,6 +240,36 @@ It shows the consumer, the provider, the contract revision and the operation.
 These decisions compare declarations.
 They do not show that the source code calls an operation or that a request occurred.
 
+### Trace Python client calls
+
+Use a client map in the consumer repository to trace Python client method uses to provider operations.
+The consumer must put each service client in a top-level class of its package, with one method for each operation.
+
+1. Write a client map JSON file in the consumer repository.
+2. Map each client class to its `service` reference and each public method to its `operationId`.
+3. Run the Python producer with `--client-map FILE` on Python 3.11 through 3.14.
+4. Run `starchart system` with the resulting version 2 report.
+
+```json
+{"version": "1", "clients": [{
+  "class": "shop.stock_client.StockClient",
+  "service": "contracts/stock/v1",
+  "methods": {"get_item": "getItem", "list_items": "listItems"}
+}]}
+```
+
+```sh
+uv run --no-config --no-build --script starchart_python.py \
+  --package shop --unit shop --revision "$SHOP_REVISION" \
+  --source shop/src --client-map shop/client_map.json > shop.json
+```
+
+The section `Observed operations` gives the decision for each resolved method use, with its file, line, column and revisions.
+An observed operation is a source use, not evidence of a network request.
+
+If a receiver has no type annotation, or uses a pattern that static analysis cannot infer, add a type annotation for the client class.
+Examples are `isinstance` narrowing, `match` class patterns, bounded type parameters and `x or StockClient()`.
+
 The [system reference](system.md#service-operations) gives the rules, the limits and the compatibility with service links.
 
 ## Correct a failure
@@ -250,6 +280,10 @@ The [system reference](system.md#service-operations) gives the rules, the limits
 | `missing-permission` | Add the specified permission after the architecture review. |
 | `missing-operation` | Require an operation of the contract, or restore the operation in the provider. |
 | `private-operation` | Require a public operation, or add the operation to the interface after the architecture review. |
+| `undeclared-operation` | Remove the client call, or add the operation to the service link after the architecture review. |
+| `unresolved-operation` | Call a mapped method on a receiver with an explicit client type annotation. |
+| `unmapped-service` | Add the declared service and its client class to the client map. |
+| `unknown-service` | Remove the unknown or same-unit service from the client map, or add its provider interface with `operations` to the model. |
 | `missing-contract`, `unknown-contract` | Give one `-contract` for each interface with `operations`. Use its `service` value. |
 | `external-reference` | Bundle the contract into one file. |
 | `ambiguous-operation` | Give each operation a different `operationId`, and each path a different template. |
@@ -266,7 +300,7 @@ The [system reference](system.md#service-operations) gives the rules, the limits
 | `unresolved-provider` | Give the exact provider selection and revision in the report. For a Go report, add the binding to `starchart inspect`. |
 | `duplicate-input`, `unknown-unit` | Correct duplicate inputs or unit references. |
 | `invalid-model`, `invalid-report` | Correct the input against the schema of its version. |
-| `unsupported-version` | Use a version 1 report, or an OpenAPI 3.0 or 3.1 contract. |
+| `unsupported-version` | Use a version 1 or 2 report, or an OpenAPI 3.0 or 3.1 contract. |
 | `input-error` | Use a readable regular file below the working directory. |
 | `resource-limit` | Reduce the input size or split the comparison. |
 
