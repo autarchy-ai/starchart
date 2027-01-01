@@ -68,6 +68,8 @@ const inspectHelp = inspectUsage + "\n" +
 	"Use only one of -omit and -model, without -component, -base or -propose. A trial changes no file.\n" +
 	"Use -select with -propose and without -json. It changes no file.\n" +
 	"Give the package with the import first in -omit. Use two package paths of this module.\n" +
+	"A trial applies the rules of the model. -omit hides an import and keeps each call and use in the source.\n" +
+	"An uncertain line names a check that needs changed source, a new build or an examination.\n" +
 	"Set GOOS, GOARCH and CGO_ENABLED for a trial. After an edit, run starchart and the tests.\n" +
 	"For -components, write FILE with starchart inspect -components -json in the base checkout.\n" +
 	"Each FILE must be a regular file below the current directory. Use forward slashes.\n" +

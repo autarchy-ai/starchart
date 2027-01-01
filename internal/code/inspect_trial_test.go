@@ -92,7 +92,7 @@ func TestTrialRemainingPair(t *testing.T) {
 	r := runTrial(t, trialBuild("p/client>p/store", "p/client>p/store", "p/jobs>p/store", "p/store>p/types"), apiAndStore(), omit("client", "store"))
 	client := ComponentImport{From: testModule + "p/client", To: testModule + "p/store", Sites: componentSites("p/client.go", [2]int{1, 8}, [2]int{2, 8})}
 	jobs, back := testImport("p/jobs", "p/store", 3), testEdge("store", "api", testImport("p/store", "p/types", 4))
-	wantDiff(t, "header", []string{"component-trial", "4"}, []string{r.Query, r.Version})
+	wantDiff(t, "header", []string{"component-trial", "5"}, []string{r.Query, r.Version})
 	wantDiff(t, "assumption", TrialAssumption{Omitted: &client}, r.Assumption)
 	wantDiff(t, "imports", ImportChanges{Added: []ComponentImport{}, Removed: []ComponentImport{client}, Changed: []SiteChange{}}, r.Imports)
 	wantDiff(t, "edges", EdgeChanges{Added: []ExplainedEdge{}, Removed: []ComponentEdge{}}, r.Edges)
@@ -130,8 +130,8 @@ func TestTrialRemoval(t *testing.T) {
 	wantDiff(t, "after", CycleWitness{
 		Sites: 1, ForwardPath: []ComponentEdge{}, ReturnPath: []ComponentEdge{testEdge("store", "api", testImport("p/store", "p/types", 2))},
 	}, r.Cycle.After)
-	wantDiff(t, "findings", FindingChanges{
-		Added: []finding.Finding{}, Removed: []finding.Finding{apiFinding("p/client.go:1", "store")},
+	wantDiff(t, "findings", TrialFindingChanges{
+		Added: []finding.Finding{}, Removed: []finding.Finding{apiFinding("p/client.go:1", "store")}, Changed: []ChangedFinding{},
 	}, r.Findings)
 }
 
@@ -148,9 +148,10 @@ func TestTrialOwnerChange(t *testing.T) {
 		From: "api", To: "store", Added: []ComponentImport{testImport("p/client", "p/shared", 1)}, Removed: []ComponentImport{testImport("p/shared", "p/store", 3)},
 	}}, r.Support)
 	// The finding of jobs is in both views, so it is absent.
-	wantDiff(t, "findings", FindingChanges{
+	wantDiff(t, "findings", TrialFindingChanges{
 		Added:   []finding.Finding{apiFinding("p/client.go:1", "shared")},
 		Removed: []finding.Finding{apiFinding("p/shared.go:3", "store")},
+		Changed: []ChangedFinding{},
 	}, r.Findings)
 	// A new dependency is an added edge and not a change of support.
 	r = runTrial(t, build, m, Trial{Model: trialModel("api=client", "jobs=jobs,shared", "store=store")})
@@ -402,7 +403,7 @@ func TestTrialKeepsInputs(t *testing.T) {
 
 func TestTrialUnevaluated(t *testing.T) {
 	want := []string{
-		"compilation", "tests", "runtime behavior", "symbol rules", "import path rules", "call path rules", "method rules", "exported APIs", "test files", "files outside this build",
+		"compilation", "tests", "runtime behavior", "exported APIs", "test files", "files outside this build",
 		"component patterns without a package", "unused dependencies", "owners of test support packages", "design records",
 	}
 	build := trialBuild("p/client>p/store")
@@ -414,7 +415,7 @@ func TestTrialUnevaluated(t *testing.T) {
 		}
 	}
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(encodeReport(t, runTrial(t, build, apiAndStore(), omit("client", "store"))), &fields); err != nil || string(fields["query"]) != `"component-trial"` || fields["unevaluated"] == nil {
+	if err := json.Unmarshal(encodeReport(t, runTrial(t, build, apiAndStore(), omit("client", "store"))), &fields); err != nil || string(fields["query"]) != `"component-trial"` || fields["unevaluated"] == nil || fields["requires"] == nil || fields["uses"] == nil || fields["uncertain"] == nil {
 		t.Errorf("fields = %v, %v", fields, err)
 	}
 }

@@ -1,10 +1,12 @@
 # Component trial of an import removal or an ownership change
 
 This design tries one change on a production build in memory.
-It applies the rules in [decision 0015](../docs/decisions/0015-refactoring.md).
+It applies the rules in [decision 0015](../docs/decisions/0015-refactoring.md) and [decision 0029](../docs/decisions/0029-rules-in-a-trial.md).
 
 [Component comparison](component-comparison.md) defines the comparison, the edge query and the return path search.
 [Inspection](inspection.md) defines the build, the common streams and the help text.
+
+The [rule design](architecture-policy.md) defines the path, call and method evidence.
 
 [Component moves](component-moves.md) uses the two views to find and compare ownership changes.
 The [model](model.yaml) gives the component boundaries.
@@ -51,11 +53,13 @@ The function gives one report or an error category.
 
 | Existing part | Use |
 | --- | --- |
-| `Inspect` | One load supplies both views |
+| `loadInspection` | One load supplies both views, with the types, the import sites and the calls |
 | `measureComponents` | Measures each view with its model |
 | `compareComponentReports` | Compares the views and checks that the evidence is complete |
 | Return path search of `explainEdges` | Finds the paths of the selected cycle in each view |
 | `checker.checkPackage` | Gives the direct findings of each view |
+| `activeChecker` | Gives the path, call and method findings of each view, as in the ordinary check |
+| `scanFileSymbolRefs` | Gives the symbol uses of the build, as in the ordinary check |
 | `confinedModel` | Reads and validates the second model |
 
 The dependencies between components and layers stay the same.
@@ -71,6 +75,9 @@ The second view differs in one input.
 - For `-model`, the inventory stays the same and the second model replaces the current model.
 
 The first view never changes, because the omission copies each list that it shortens.
+
+An omission hides the import also from the import path search.
+It changes no symbol use, no method use and no call, because these facts come from the source.
 
 The pair must be a direct import between two packages of the module in the production build.
 It can join two packages of one component, or include a test support package.
@@ -102,7 +109,9 @@ The report has these parts:
 2. The changed support of each dependency that both views contain.
 3. The selected cycle in each view.
 4. The changed permissions and restrictions.
-5. The changed direct findings.
+5. The observed uses of a prohibited API that the trial affects.
+6. The changed findings, which are the effect of the assumption.
+7. The uncertain checks.
 
 ### Changed support
 
@@ -186,28 +195,90 @@ A wider policy thus stays visible when a finding disappears.
 
 For `-omit`, all these lists are empty.
 
-### Direct findings
+### Findings
 
-Each view uses the import checks of the ordinary checker.
-These checks cover layers, test support, components, external modules and `forbid_imports`.
+Each view uses these checks of the ordinary checker:
+
+- The direct import checks: layers, test support, components, external modules and `forbid_imports`.
+- The model rules `forbid_symbols`, `forbid_methods`, `forbid_reachable` and `forbid_call_paths`.
+
+Each rule applies its own scope, exceptions and permitted packages to each view.
+With a second model, the rule findings of the second view are those of the ordinary check for the production files of this build.
 
 The report compares complete findings.
 A finding that names a changed owner is thus a removed finding and an added finding.
 A finding that both views contain is not in the report.
 
+A path finding contains one shortest path, so its text can change while the prohibited target stays reachable.
+`changed` has such a finding with its text in each view.
+
+It is the same finding when the field, the rule, the source package and the target are equal.
+The target of `forbid_reachable` is a package. The target of `forbid_call_paths` is a function.
+
+For example, `service` reaches `store` through `cache` and through `queue`.
+Without the import in `cache`, the finding stays and shows the path through `queue`.
+
+Without the import in `queue`, the displayed path through `cache` stays equal, so the finding is unchanged and does not appear in `removed` or `changed`.
+If only `cache` imports `store`, the omission removes the finding.
+
+`requires` lists what the changed findings need before they are true for the module.
+
+| Trial | `requires` | Reason |
+| --- | --- | --- |
+| `-omit` | `changed source`, `new build` | The source still has the import. |
+| `-model` | Empty | The build stays the same, and only the policy changes. |
+
+### Observed uses
+
+`uses` lists symbol, method and call path findings.
+The source has each of these uses in both views.
+`before` and `after` show if a rule prohibits the use in each view.
+
+| Trial | Listed use |
+| --- | --- |
+| `-model` | The finding is in only one view. |
+| `-omit` | The finding depends on the hidden import. |
+
+With `-model`, a removed finding thus stays visible as a use that no rule prohibits.
+The comparison matches uses by field, rule, source site (or source package for call paths) and target, not by finding text.
+A changed rule description or fix text alone does not add a `uses` entry.
+
+With `-omit`, a finding depends on the hidden import when these conditions are true for the use or for one call of the path:
+
+- The use or call is in the source package of the omission.
+- The declaring package is not empty (builtins do not depend on an import).
+- The second view has no direct import of the declaring package in that source package.
+- The declaring package is the hidden target package, or is reachable from it through imports in the loaded build.
+
+The last condition includes a method that the source gets through a type of the hidden package, and excludes unrelated imports.
+`before` and `after` are then true, because the omission removes no use.
+
+### Uncertain checks
+
+`uncertain` has one entry for each conclusion that the second view cannot give.
+Each entry names the model field and the rule.
+
+| `reason` | Condition | Necessary action |
+| --- | --- | --- |
+| `changed-source` | `uses` has an entry for this field and rule, and the trial is an omission. | Change the source and load a new build. |
+| `test-files` | The rule has `test_files: true`. | Load a build with tests. The ordinary check does this. |
+| `unresolved-call` | The call search finds a use without a known runtime target. | Examine the runtime target. |
+| `untyped-source` | The check needs a package with a cgo file, which has no typed syntax. | Examine the file. |
+
+The reason `test-files` applies to each prohibition field of the rule, also to `forbid_imports`.
+
+The ordinary check stops when a file has no typed syntax.
+The trial continues with the known uses, because one entry cannot hide the other results.
+
 ### Unevaluated checks
 
-`unevaluated` has these values in this order in each report:
+`unevaluated` has the checks that no trial makes, in this order:
 
 | Value | Reason |
 | --- | --- |
 | `compilation` | An omitted import can leave unresolved references. |
 | `tests` | The trial runs no tests. |
 | `runtime behavior` | The trial runs no code. |
-| `symbol rules` | The inventory has no symbol uses. |
-| `import path rules` | `forbid_reachable` applies to paths. |
-| `call path rules` | The inventory has no calls. |
-| `method rules` | The inventory has no method uses. |
 | `exported APIs` | The trial does not load the declared build configurations. |
 | `test files` | The inventory has production files only. |
 | `files outside this build` | The trial uses one target. |
@@ -224,19 +295,28 @@ A finding that both views contain is not in the report.
 All fields are mandatory. Empty lists are `[]`.
 
 ```text
-Report     = {query: "component-trial", version: "4", scope: Scope, gaps: [string],
+Report     = {query: "component-trial", version: "5", scope: Scope, gaps: [string],
               testSupport: [string], packages: Packages, imports: Imports, edges: Edges,
-              cycles: [CycleChange], components: [Change], assumption: Assumption, unevaluated: [string],
+              cycles: [CycleChange], components: [Change], assumption: Assumption, requires: [string], unevaluated: [string],
               support: [Support], cycle: Cycle?, permissions: Policy, restrictions: Policy,
-              findings: {added: [Finding], removed: [Finding]}}
+              uses: [Use], findings: Findings, uncertain: [Uncertain]}
 Assumption = {omitted: Pair?, model: string?}
 Support    = {from: string, to: string, added: [Pair], removed: [Pair]}
 Cycle      = {from: string, to: string, before: Witness, after: Witness}
 Witness    = {found: bool, sites: integer, forwardPath: [Edge], returnPath: [Edge]}
 Policy     = {added: [Entry], removed: [Entry]}
 Entry      = {field: string, id: string, value: string}
+Use        = {check: string, before: bool, after: bool, ...Finding}
+Findings   = {added: [Finding], removed: [Finding], changed: [{before: Finding, after: Finding}]}
+Uncertain  = {check: string, reason: string, ...Finding}
 Finding    = {location: string, rule: string, message: string, fix: string}
 ```
+
+`...Finding` shows that the object also has the four fields of `Finding`.
+`check` is the prohibition field of the rule, for example `forbid_methods`.
+
+`location` is empty in an uncertain entry that applies to a full rule or a full package.
+`message` gives the cause, and `fix` gives the necessary action.
 
 One `scope` applies to both views.
 In each `Change`, `base` is the first view and `current` is the second view.
@@ -245,6 +325,8 @@ Version 1 had no package groups and no ratio in `Change`.
 Version 2 had no `changed` list in `imports`.
 Version 3 had no `cycles`.
 
+Version 4 had no `requires`, `uses`, `uncertain` and `findings.changed`, and it listed the four rule checks in `unevaluated`.
+
 In `imports`, `changed` is always empty. An omission hides all sites of its package pair, and a second model changes no import.
 
 Exactly one field of `assumption` is not null.
@@ -252,15 +334,20 @@ Exactly one field of `assumption` is not null.
 
 Permissions and restrictions are in the order of `field`, `id` and `value`.
 Findings are in the order of the ordinary checker.
+Changed findings are in the order of their `before` value.
+
+Uses are in the order of their finding, and then of `check`.
+Uncertain entries are in the order of `check`, `reason` and their finding.
 
 ```text
-query "component-trial" version="4"
+query "component-trial" version="5"
 scope <module> go=<goVersion> goos=<goos> goarch=<goarch> tags=<tags> cgo=<cgo> tests=false
 gaps []
 testSupport <testSupport>
 assumption omitted <from> <to>
     site <file>:<line>:<column>
 assumption model <model>
+requires <requires>
 unevaluated <unevaluated>
 support <from> <to>
   import added <from> <to>
@@ -280,8 +367,12 @@ permission added <field> <id> <value>
 permission removed <field> <id> <value>
 restriction added <field> <id> <value>
 restriction removed <field> <id> <value>
+use <check> before=<before> after=<after> <location> <rule> <message> <fix>
 finding added <location> <rule> <message> <fix>
 finding removed <location> <rule> <message> <fix>
+finding changed before <location> <rule> <message> <fix>
+finding changed after <location> <rule> <message> <fix>
+uncertain <check> <reason> <location> <rule> <message> <fix>
 ```
 
 One `assumption` line occurs.
@@ -292,13 +383,14 @@ In this example, `client` and `jobs` in component `api` import `store`, and `sto
 The trial omits the import in `client`. The import in `jobs` keeps the cycle.
 
 ```text
-query "component-trial" version="4"
+query "component-trial" version="5"
 scope "example.com/m" go="go1.27.5" goos="linux" goarch="amd64" tags=[] cgo=false tests=false
 gaps []
 testSupport []
 assumption omitted "example.com/m/client" "example.com/m/store"
     site "client/client.go":3:10
-unevaluated ["compilation","tests","runtime behavior","symbol rules","import path rules","call path rules","method rules","exported APIs","test files","files outside this build","component patterns without a package","unused dependencies","owners of test support packages","design records"]
+requires ["changed source","new build"]
+unevaluated ["compilation","tests","runtime behavior","exported APIs","test files","files outside this build","component patterns without a package","unused dependencies","owners of test support packages","design records"]
 import removed "example.com/m/client" "example.com/m/store"
     site "client/client.go":3:10
 cycleChange "existing" cause=null
@@ -340,6 +432,14 @@ return "store" "api"
     site "store/store.go":3:10
 ```
 
+In the next example, `no-delete` prohibits the method `store.Store.Delete` and has an exception for component `admin`.
+The second model moves the package `purge` from `admin` to `api`. These are the last lines of the report:
+
+```text
+use "forbid_methods" before=false after=true "purge/purge.go:5" "no-delete" "use of example.com/m/store.Store.Delete at purge/purge.go:5:40 breaks the rule: Only admin deletes data." "Call the admin component."
+finding added "purge/purge.go:5" "no-delete" "use of example.com/m/store.Store.Delete at purge/purge.go:5:40 breaks the rule: Only admin deletes data." "Call the admin component."
+```
+
 ## Failures
 
 The first failure stops the command with status 1 and no report.
@@ -366,7 +466,8 @@ Cancellation gives `inspection canceled` at each stage.
 ## Independence of the ordinary checker
 
 The ordinary check does not call the trial and reads no trial model.
-The trial calls the import checks of the checker and does not change them.
+The trial calls the import checks and the rule checks of the ordinary check.
+It gives them a build or a model, and the checks are the same for both callers.
 
 The trial has no saved state. After an edit, the ordinary checker loads the real files.
 A trial thus cannot give permission for a change.
@@ -388,6 +489,7 @@ flowchart LR
         Views[Two views]
         Compare[Comparison and path search]
         Check[Direct import checks]
+        Rules[Model rule checks]
     end
     Go[Go toolchain]
     Caller -->|Flags, package pair and model path| CLI
@@ -402,8 +504,11 @@ flowchart LR
     Load -->|Inventory and gaps| Views
     Views -->|Two measurements| Compare
     Views -->|Packages and imports| Check
+    Load -->|Types, calls and import sites| Rules
+    Views -->|Hidden import and the two models| Rules
     Compare -->|Changes and witnesses| CLI
     Check -->|Findings of each view| CLI
+    Rules -->|Findings, observed uses and uncertain checks| CLI
     CLI -->|Report on stdout| Caller
     CLI -->|Diagnostics on stderr| Caller
 ```
@@ -418,12 +523,22 @@ The second model crosses a trust boundary, because a different person or agent c
 | A stale selection gives a false result | Both selections must exist in the current build | An absent edge or import stops the command |
 | An incomplete model or build hides a dependency | Complete owners and complete build evidence | A package without an owner and each null field stop the command |
 | A wider grant looks like a repair | Separate permissions, restrictions and import changes | A grant or a dropped rule removes a finding. The report shows the wider policy and no removed import |
+| An owner change removes a rule exception or adds one without a sign | The same rule checks apply to each view, and `uses` shows the use that stays | A move out of an exception adds the finding of the ordinary check. The opposite move shows a use with `after=false` |
+| A hidden import looks like a removed call | Only the import path search reads the omission | The symbol, method and call path findings stay, with `after=true` and `changed-source` |
+| A path through a different package disappears from the report | The search runs again in the second view, and `changed` joins the two paths | One of two paths gives a changed finding. The last path gives a removed finding |
+| Missing types, tests or call targets look like a passed check | One `uncertain` entry for each rule, field and cause | A cgo file, a rule with tests and an interface call each give their entry in text and JSON |
 | A trial changes the first view or a file | The omission copies its lists, and the command writes only its streams | The inventory, the files and the component report stay equal after success and failure |
 | A trial result replaces the ordinary check | The ordinary check has no connection to the trial, and the report names its limits | The ordinary check gives the same result before and after a trial |
 | Model or source names add terminal lines or leak through errors | JSON fields and fixed messages | Control characters stay escaped, and marker text never reaches standard error |
 
 The second model has no size limit, as with `-suggest`. A large model can exhaust job resources.
 The files must stay unchanged while the command reads them.
+
+The path and call searches run two times for each rule and source, without a second load.
+A large module can thus need more time.
+
+A source package can import the declaring package and also get the same type through the hidden import.
+The report then does not show the use as dependent on the omission.
 
 The report discloses package names, file names, ownership and rule text, so the caller must protect it.
 Go can run build tools during the load. The [inspection design](inspection.md#data-flow-and-protection) gives those risks.

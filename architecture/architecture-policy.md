@@ -32,6 +32,9 @@ For a path, call or method prohibition, `code.CheckActive(ctx, dir, m)` gives th
 Without these prohibitions, it does no load.
 It makes the call graph only for a rule with `forbid_call_paths`.
 
+A [trial](component-trial.md#findings) applies the same path, call and method checks to its own build, with each of two models.
+A file without typed syntax stops `CheckActive`. The trial reports it as an uncertain check.
+
 The command combines the lists of findings with the record findings and uses `finding.Sort`.
 It keeps the unresolved calls in a separate list.
 A code check error stops the command before output of findings.

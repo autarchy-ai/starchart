@@ -56,16 +56,25 @@ func inspectPathWithLoader(ctx context.Context, dir string, tests bool, from, to
 
 // loadInspectionGraph loads one build with its inventory, source evidence and import graph.
 func loadInspectionGraph(ctx context.Context, dir string, tests bool, query inspectionLoader) (Inspection, *inspectionEvidence, inspectionPathGraph, error) {
-	evidence := &inspectionEvidence{sources: make(map[*packages.Package]InspectionSelector)}
-	build, err := loadInspection(ctx, dir, tests, true, query, evidence)
-	if err != nil {
-		return Inspection{}, nil, inspectionPathGraph{}, err
-	}
-	graph, err := buildInspectionPathGraph(ctx, evidence, tests)
+	build, evidence, graph, err := loadInspectionBuildGraph(ctx, dir, tests, query)
 	if err != nil {
 		return Inspection{}, nil, inspectionPathGraph{}, err
 	}
 	return build.report, evidence, graph, nil
+}
+
+// loadInspectionBuildGraph loads one typed build with its inventory, source evidence and import graph.
+func loadInspectionBuildGraph(ctx context.Context, dir string, tests bool, query inspectionLoader) (inspectionBuild, *inspectionEvidence, inspectionPathGraph, error) {
+	evidence := &inspectionEvidence{sources: make(map[*packages.Package]InspectionSelector)}
+	build, err := loadInspection(ctx, dir, tests, true, query, evidence)
+	if err != nil {
+		return inspectionBuild{}, nil, inspectionPathGraph{}, err
+	}
+	graph, err := buildInspectionPathGraph(ctx, evidence, tests)
+	if err != nil {
+		return inspectionBuild{}, nil, inspectionPathGraph{}, err
+	}
+	return build, evidence, graph, nil
 }
 
 // path searches the graph of the build that report describes.

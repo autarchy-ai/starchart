@@ -207,7 +207,7 @@ func proposeMoves(ctx context.Context, graph Graph, build Inspection, m *model.M
 		Gaps:        build.Gaps,
 		TestSupport: mc.before.report.TestSupport,
 		Component:   id,
-		Unevaluated: unevaluatedChecks(),
+		Unevaluated: moveUnevaluatedChecks(),
 		Moves:       []ComponentMove{},
 		Rejected:    []RejectedMove{},
 	}
@@ -317,8 +317,10 @@ func (mc *moveContext) evaluate(ctx context.Context, unit moveUnit, dstIndex int
 	if err != nil {
 		return nil, nil, err
 	}
-	findings := compared.Findings
-	findings.Added = mergeFindings(findings.Added, addedRuleFindings)
+	findings := FindingChanges{
+		Added:   mergeFindings(compared.Findings.Added, addedRuleFindings),
+		Removed: compared.Findings.Removed,
+	}
 	moveID := MoveSelection{Kind: unit.kind, Path: unit.path, Owner: mc.model.Components[dstIndex].ID}.ID()
 	useful := len(addedRuleFindings) == 0 && !mc.losesRuleCoverage(unit, dstIndex) && isUsefulMove(mc.before.findings, after.findings, compared.ComponentComparison, grants)
 	return &ComponentMove{

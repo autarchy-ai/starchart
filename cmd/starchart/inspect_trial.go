@@ -40,19 +40,17 @@ func renderTrial(w io.Writer, r code.ComponentTrial, jsonOutput bool) error {
 	if err := renderAssumption(w, r.Assumption); err != nil {
 		return err
 	}
+	if err := inspectionLine(w, "requires %s\n", r.Requires); err != nil {
+		return err
+	}
 	if err := inspectionLine(w, "unevaluated %s\n", r.Unevaluated); err != nil {
 		return err
 	}
 	if err := renderComparisonChanges(w, r.ComponentComparison); err != nil {
 		return err
 	}
-	for _, s := range r.Support {
-		if err := inspectionLine(w, "support %s %s\n", s.From, s.To); err != nil {
-			return err
-		}
-		if err := renderImportChanges(w, "  ", code.ImportChanges{Added: s.Added, Removed: s.Removed}); err != nil {
-			return err
-		}
+	if err := renderTrialSupport(w, r.Support); err != nil {
+		return err
 	}
 	if err := renderCycle(w, r.Cycle); err != nil {
 		return err
@@ -63,7 +61,29 @@ func renderTrial(w io.Writer, r code.ComponentTrial, jsonOutput bool) error {
 	if err := renderPolicyChanges(w, "restriction", r.Restrictions); err != nil {
 		return err
 	}
-	return renderFindingChanges(w, r.Findings)
+	return renderTrialOutcomes(w, r)
+}
+
+func renderTrialSupport(w io.Writer, support []code.SupportChange) error {
+	for _, s := range support {
+		if err := inspectionLine(w, "support %s %s\n", s.From, s.To); err != nil {
+			return err
+		}
+		if err := renderImportChanges(w, "  ", code.ImportChanges{Added: s.Added, Removed: s.Removed}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renderTrialOutcomes(w io.Writer, r code.ComponentTrial) error {
+	if err := renderTrialUses(w, r.Uses); err != nil {
+		return err
+	}
+	if err := renderTrialFindingChanges(w, r.Findings); err != nil {
+		return err
+	}
+	return renderTrialUncertain(w, r.Uncertain)
 }
 
 func renderAssumption(w io.Writer, a code.TrialAssumption) error {
@@ -113,6 +133,39 @@ func renderPolicyChanges(w io.Writer, label string, changes code.PolicyChanges) 
 	}
 	for _, p := range changes.Removed {
 		if err := inspectionLine(w, label+" removed %s %s %s\n", p.Field, p.ID, p.Value); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renderTrialUses(w io.Writer, uses []code.TrialUse) error {
+	for _, u := range uses {
+		if err := inspectionLine(w, "use %s before=%s after=%s %s %s %s %s\n", u.Check, u.Before, u.After, u.Location, u.Rule, u.Message, u.Fix); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renderTrialFindingChanges(w io.Writer, changes code.TrialFindingChanges) error {
+	if err := renderFindingChanges(w, code.FindingChanges{Added: changes.Added, Removed: changes.Removed}); err != nil {
+		return err
+	}
+	for _, c := range changes.Changed {
+		if err := renderFinding(w, "finding changed before", c.Before); err != nil {
+			return err
+		}
+		if err := renderFinding(w, "finding changed after", c.After); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func renderTrialUncertain(w io.Writer, items []code.TrialUncertain) error {
+	for _, u := range items {
+		if err := inspectionLine(w, "uncertain %s %s %s %s %s %s\n", u.Check, u.Reason, u.Location, u.Rule, u.Message, u.Fix); err != nil {
 			return err
 		}
 	}

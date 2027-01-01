@@ -822,6 +822,26 @@ func TestMovesReadOnly(t *testing.T) {
 	}
 }
 
+func TestMovesUnevaluated(t *testing.T) {
+	want := []string{
+		"compilation", "tests", "runtime behavior",
+		"symbol rules", "import path rules", "call path rules", "method rules",
+		"exported APIs", "test files", "files outside this build",
+		"component patterns without a package", "unused dependencies", "owners of test support packages", "design records",
+	}
+	build := trialBuild("p/client>p/store")
+	r, err := proposeMoves(t.Context(), graphFromBuild(build), build, apiAndStore(), "api")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDiff(t, "version", "1", r.Version)
+	wantDiff(t, "unevaluated", want, r.Unevaluated)
+	data := encodeReport(t, r)
+	if strings.Contains(string(data), `"changed"`) {
+		t.Errorf("moves JSON contains changed field: %s", data)
+	}
+}
+
 func snapshotTree(t *testing.T, root string) map[string]string {
 	t.Helper()
 	files := map[string]string{}
