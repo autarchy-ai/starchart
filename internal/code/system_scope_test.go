@@ -27,7 +27,7 @@ func checkScoped(t *testing.T, change func(reports []model.ImportReport, scopes 
 	shop, stock, tool := goScope(), goScope(), pythonScope()
 	scopes := map[string]*model.BuildScope{"shop": &shop, "stock": &stock, "tool": &tool}
 	change(r, scopes)
-	return CheckSystem(t.Context(), s, r, e, scopes, b)
+	return CheckSystem(t.Context(), s, r, e, scopes, b, nil)
 }
 
 func gapRules(r SystemResult) []string {
@@ -54,6 +54,25 @@ func TestSystemMixedScopes(t *testing.T) {
 	for _, r := range got.Reports {
 		if r.ExpectedScope == nil || !sameScope(*r.ExpectedScope, r.Scope) {
 			t.Fatalf("report without its expected scope: %+v", r)
+		}
+	}
+}
+
+// A report of a different build is no evidence for the operation decisions of its unit.
+func TestSystemScopeBlocksOperations(t *testing.T) {
+	for _, unit := range []string{"", "shop", "stock"} {
+		s, r, e, b, contracts := operationInputs()
+		r[0].Scope, r[1].Scope = goScope(), goScope()
+		shop, stock := goScope(), goScope()
+		scopes := map[string]*model.BuildScope{"shop": &shop, "stock": &stock}
+		want, rules := 1, []string{}
+		if unit != "" {
+			scopes[unit].GOOS = "windows"
+			want, rules = 0, []string{"scope-mismatch " + unit}
+		}
+		got := CheckSystem(t.Context(), s, r, e, scopes, b, contracts)
+		if len(got.Requirements) != want || len(got.Findings) != 0 || !slices.Equal(gapRules(got), rules) {
+			t.Errorf("mismatch of %q: %+v", unit, got)
 		}
 	}
 }

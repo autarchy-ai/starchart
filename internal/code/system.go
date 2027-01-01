@@ -16,16 +16,19 @@ const (
 	gapInsufficientDetail = "insufficient-detail"
 	gapMissingScope       = "missing-scope"
 	gapScopeMismatch      = "scope-mismatch"
+	ruleMissingPermission = "missing-permission"
 )
 
 // SystemResult keeps observed imports separate from declared service intent.
+// Requirements is nil for a version 1 model, which keeps the version 1 result.
 type SystemResult struct {
-	Version  string        `json:"version"`
-	Reports  []ReportInfo  `json:"reports"`
-	Imports  []Observation `json:"imports"`
-	Services []Declaration `json:"services"`
-	Findings []Denial      `json:"findings"`
-	Gaps     []Gap         `json:"gaps"`
+	Version      string        `json:"version"`
+	Reports      []ReportInfo  `json:"reports"`
+	Imports      []Observation `json:"imports"`
+	Services     []Declaration `json:"services"`
+	Requirements []Requirement `json:"requirements,omitzero"`
+	Findings     []Denial      `json:"findings"`
+	Gaps         []Gap         `json:"gaps"`
 }
 
 // ReportInfo preserves the scope and provenance of valid evidence.
@@ -60,12 +63,14 @@ type Declaration struct {
 	Service   string `json:"service"`
 }
 
-// Denial includes the full evidence and actionable repair.
+// Denial includes the full evidence and actionable repair. It has either an
+// observation or a requirement.
 type Denial struct {
-	Observation Observation `json:"observation"`
-	Rule        string      `json:"rule"`
-	Message     string      `json:"message"`
-	Fix         string      `json:"fix"`
+	Observation Observation  `json:"observation,omitzero"`
+	Requirement *Requirement `json:"requirement,omitzero"`
+	Rule        string       `json:"rule"`
+	Message     string       `json:"message"`
+	Fix         string       `json:"fix"`
 }
 
 // Gap prevents success when evidence is incomplete or invalid.
@@ -73,6 +78,7 @@ type Gap struct {
 	Rule          string            `json:"rule"`
 	Unit          string            `json:"unit,omitempty"`
 	Provider      string            `json:"provider,omitempty"`
+	Contract      string            `json:"contract,omitempty"`
 	Site          *model.Site       `json:"site,omitempty"`
 	ExpectedScope *model.BuildScope `json:"expectedScope,omitempty"`
 	ActualScope   *model.BuildScope `json:"actualScope,omitempty"`
@@ -125,14 +131,16 @@ func (r *SystemResult) Normalize() {
 	r.Reports = ordered(r.Reports)
 	r.Imports = ordered(r.Imports)
 	r.Services = ordered(r.Services)
+	if r.Requirements != nil {
+		r.Requirements = ordered(r.Requirements)
+	}
 	r.Findings = ordered(r.Findings)
 	r.Gaps = ordered(r.Gaps)
 	overflow := systemGap(model.RuleResourceLimit, "")
 	if i := slices.Index(r.Gaps, overflow); i >= 0 {
 		r.Gaps = append(slices.Delete(r.Gaps, i, i+1), overflow)
 	}
-	count := len(r.Reports) + len(r.Imports) + len(r.Services) + len(r.Findings) + len(r.Gaps)
-	if count <= model.ResultLimit {
+	if r.entries() <= model.ResultLimit {
 		return
 	}
 	r.Gaps = slices.DeleteFunc(r.Gaps, func(g Gap) bool { return g == overflow })
@@ -140,9 +148,13 @@ func (r *SystemResult) Normalize() {
 	r.Reports = take(r.Reports, &left)
 	r.Imports = take(r.Imports, &left)
 	r.Services = take(r.Services, &left)
+	r.Requirements = take(r.Requirements, &left)
 	r.Findings = take(r.Findings, &left)
 	r.Gaps = take(r.Gaps, &left)
 	r.Gaps = append(r.Gaps, overflow)
+}
+func (r *SystemResult) entries() int {
+	return len(r.Reports) + len(r.Imports) + len(r.Services) + len(r.Requirements) + len(r.Findings) + len(r.Gaps)
 }
 func take[T any](items []T, left *int) []T { n := min(len(items), *left); *left -= n; return items[:n] }
 func ordered[T any](items []T) []T {
@@ -186,12 +198,15 @@ type systemChecker struct {
 // CheckSystem compares already validated local evidence. It never loads code.
 // Nil scopes request no check of the build scopes. Otherwise each unit needs an
 // expected scope, and a nil entry stands for a value that the caller rejected.
-func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportReport, expected map[string]string, scopes map[string]*model.BuildScope, bindings []model.Binding, inputGaps ...Gap) SystemResult {
+// The key of a contract is the service reference of its interface. A nil
+// contract is an invalid input that already has an input gap.
+func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportReport, expected map[string]string, scopes map[string]*model.BuildScope, bindings []model.Binding, contracts map[string]*model.Contract, inputGaps ...Gap) SystemResult {
 	c := systemChecker{policy: s, result: NewSystemResult(), units: map[string]model.Unit{}, reports: map[string]model.ImportReport{}, bindings: map[string]model.Binding{}, used: map[string]bool{}, blocked: map[string]bool{}, invalidBindings: map[string]bool{}, seen: map[resultKey]bool{}, public: map[string]model.Interface{}, grants: map[model.Grant]bool{}}
 	if s == nil || s.Validate() != nil {
 		c.addGap(model.RuleInvalidModel, "")
 		return c.result
 	}
+	declared := c.declareOperations()
 	count := 0
 	for _, r := range reports {
 		if len(r.Imports) > model.ImportLimit-count {
@@ -200,7 +215,7 @@ func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportRep
 		}
 		count += len(r.Imports)
 	}
-	if len(inputGaps)+len(s.Services) > model.ResultLimit-1 || len(reports) > model.ResultLimit || len(bindings) > model.ResultLimit || len(expected) > model.ResultLimit || len(scopes) > model.ResultLimit {
+	if len(inputGaps)+declared > model.ResultLimit-1 || len(reports) > model.ResultLimit || len(bindings) > model.ResultLimit || len(expected) > model.ResultLimit || len(scopes) > model.ResultLimit {
 		c.addGap(model.RuleResourceLimit, "")
 		return c.result
 	}
@@ -214,6 +229,7 @@ func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportRep
 	c.indexReports(reports, expected, scopes)
 	c.indexBindings(bindings)
 	c.compareReports(ctx)
+	c.compareOperations(contracts)
 	for _, key := range slices.Sorted(maps.Keys(c.bindings)) {
 		b := c.bindings[key]
 		// The comparison skips blocked units, so it cannot know that their bindings are unused.
@@ -235,7 +251,7 @@ func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportRep
 type resultKey struct{ kind, value string }
 
 func addResult[T any](c *systemChecker, kind string, entries *[]T, entry T) {
-	if c.entries() > model.ResultLimit {
+	if c.result.entries() > model.ResultLimit {
 		return
 	}
 	data, _ := json.Marshal(entry, json.Deterministic(true))
@@ -251,10 +267,6 @@ func (c *systemChecker) addGap(rule, unit string) {
 	addResult(c, "gap", &c.result.Gaps, systemGap(rule, unit))
 }
 
-func (c *systemChecker) entries() int {
-	r := c.result
-	return len(r.Reports) + len(r.Imports) + len(r.Services) + len(r.Findings) + len(r.Gaps)
-}
 func (c *systemChecker) block(rule, unit string) { c.addGap(rule, unit); c.blocked[unit] = true }
 func (c *systemChecker) indexReports(reports []model.ImportReport, expected map[string]string, scopes map[string]*model.BuildScope) {
 	for id := range expected {
@@ -485,7 +497,7 @@ func (c *systemChecker) compareReports(ctx context.Context) {
 				return
 			}
 			c.compare(r, im)
-			if c.entries() > model.ResultLimit {
+			if c.result.entries() > model.ResultLimit {
 				return
 			}
 		}
@@ -564,7 +576,7 @@ func (c *systemChecker) authorize(r model.ImportReport, im model.ImportEvidence,
 	} else {
 		observation.Interface = in.ID
 		if !c.grants[model.Grant{Consumer: r.Unit, Provider: provider.ID, Interface: in.ID}] {
-			rule = "missing-permission"
+			rule = ruleMissingPermission
 			message = "The consumer has no permission for this interface."
 			fix = "Add permission for " + r.Unit + " to use " + provider.ID + "/" + in.ID + "."
 		}

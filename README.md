@@ -34,6 +34,7 @@ A successful check prints `starchart: no findings`.
 - [Install Starchart and check your module](docs/check-module.md)
 - [Look up the model, flags and exit codes](docs/model.md)
 - [Check permissions between repositories](docs/check-system.md), with import reports from [Python packages](docs/check-system.md#create-a-python-report)
+- [Check service operations](docs/check-system.md#check-service-operations) against a local OpenAPI contract
 - [Look up system models, reports and results](docs/system.md)
 - [Read the design decisions](docs/decisions/README.md)
 

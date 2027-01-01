@@ -1,9 +1,12 @@
 package model
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // FuzzParse checks that Parse never panics, and that it returns exactly one
@@ -116,6 +119,24 @@ func FuzzParseScope(f *testing.F) {
 		s, err := ParseScope(data)
 		if (err == nil) != (s != nil) {
 			t.Fatal("ParseScope() must return either a scope or an error")
+		}
+	})
+}
+
+func FuzzParseContract(f *testing.F) {
+	for _, seed := range []string{contractFixture, contractJSON, "openapi: 3.1.0\n", "openapi: &a 3.0.3\npaths: *a\n", "", "---\n---\n", "[1, 2]\n"} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+		defer cancel()
+		c, err := ParseContract(ctx, data)
+		if (err == nil) == (c == nil) {
+			t.Fatalf("ParseContract() = %v, %v, want one result", c, err)
+		}
+		var input *InputError
+		if err != nil && !errors.As(err, &input) {
+			t.Fatalf("raw error: %v", err)
 		}
 	})
 }

@@ -54,18 +54,17 @@ func systemText(r code.SystemResult) []byte {
 	for _, s := range r.Services {
 		fmt.Fprintf(&b, "%s -> %s/%s %s\n", s.Consumer, s.Provider, s.Interface, s.Service)
 	}
-	b.WriteString("Findings\n")
-	if len(r.Findings) == 0 {
-		b.WriteString(noneLine)
-	}
-	for _, f := range r.Findings {
-		fmt.Fprintf(&b, "%s %s:%d:%d: %s\nfix: %s\n", f.Rule, f.Observation.Site.Path, f.Observation.Site.Line, f.Observation.Site.Column, f.Message, f.Fix)
-	}
+	writeRequirements(&b, r.Requirements)
+	writeDenials(&b, r.Findings)
 	b.WriteString("Coverage gaps\n")
 	if len(r.Gaps) == 0 {
 		b.WriteString(noneLine)
 	}
 	for _, g := range r.Gaps {
+		if g.Contract != "" {
+			fmt.Fprintf(&b, "%s %s %s: %s\nfix: %s\n", g.Rule, g.Provider, g.Contract, g.Message, g.Fix)
+			continue
+		}
 		fmt.Fprintf(&b, "%s %s", g.Rule, g.Unit)
 		if g.Provider != "" {
 			fmt.Fprintf(&b, " -> %s", g.Provider)
@@ -101,4 +100,32 @@ func scopeText(reports []code.ReportInfo) []byte {
 func scopeJSON(scope model.BuildScope) []byte {
 	data, _ := json.Marshal(scope, json.Deterministic(true))
 	return data
+}
+
+func writeDenials(b *bytes.Buffer, findings []code.Denial) {
+	b.WriteString("Findings\n")
+	if len(findings) == 0 {
+		b.WriteString(noneLine)
+	}
+	for _, f := range findings {
+		if q := f.Requirement; q != nil {
+			fmt.Fprintf(b, "%s %s -> %s %s@%s %s: %s\nfix: %s\n", f.Rule, q.Consumer, q.Provider, q.Contract, q.ContractRevision, q.Operation, f.Message, f.Fix)
+			continue
+		}
+		fmt.Fprintf(b, "%s %s:%d:%d: %s\nfix: %s\n", f.Rule, f.Observation.Site.Path, f.Observation.Site.Line, f.Observation.Site.Column, f.Message, f.Fix)
+	}
+}
+
+// writeRequirements adds no section to the result of a version 1 model.
+func writeRequirements(b *bytes.Buffer, requirements []code.Requirement) {
+	if requirements == nil {
+		return
+	}
+	b.WriteString("Declared requirements\n")
+	if len(requirements) == 0 {
+		b.WriteString(noneLine)
+	}
+	for _, q := range requirements {
+		fmt.Fprintf(b, "%s@%s -> %s@%s %s %s@%s %s %s\n", q.Consumer, q.ConsumerRevision, q.Provider, q.ProviderRevision, q.Interface, q.Contract, q.ContractRevision, q.Operation, q.Decision)
+	}
 }

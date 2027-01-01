@@ -1,6 +1,7 @@
 # System interface checks
 
 This design specifies the local comparison in [decision 0016](../docs/decisions/0016-system-boundaries.md).
+It also specifies the operation checks in [decision 0028](../docs/decisions/0028-service-operation-contracts.md).
 Each Go module keeps its own model and check result.
 
 Each local check and the system check must pass in CI.
@@ -14,6 +15,7 @@ flowchart TD
     C -->|validated inputs and context| K[internal/code]
     C -->|unit, revision, bindings and build directory| K
     M -->|document values| S[schema]
+    M -->|contract bytes| O[kin-openapi]
     K -->|types and native names| M
 ```
 
@@ -31,6 +33,8 @@ The schema package compiles each embedded schema with its own identifier.
 It shares the compiler and the sorted leaf errors with the module check.
 The model package validates references.
 
+It also reads OpenAPI contracts and returns only a digest and the operation IDs.
+
 The code package builds indexes for owners, public names and permissions.
 
 The code package compares reports with these indexes.
@@ -45,6 +49,8 @@ The schema package shares validation logic, but the system path does not use the
 
 The comparison checks input counts before it builds indexes.
 It bounds input gaps and service declarations before it adds results.
+
+Each required operation counts toward the result limit.
 
 Owner indexes use native name segments for Go and Python.
 The comparison builds these indexes once per check.
@@ -65,25 +71,28 @@ flowchart LR
     subgraph Evidence["Producer boundary"]
         G([starchart inspect -report]) -->|validated import observations| R[(Local JSON reports)]
         A[Python producer] -->|import observations| R
+        Spec[(Provider OpenAPI contracts)]
     end
     subgraph Local["Checker process boundary"]
         Read([Read and validate]) -->|units, grants and reports| Compare([Compare evidence and permissions])
+        Read -->|contract digests and operation IDs| Compare
         Embedded[(Embedded schemas)] -->|shape rules| Read
         Read -->|input gaps| Write([Format result])
-        Compare -->|observations, declarations, gaps and denials| Write
+        Compare -->|observations, declarations, requirements, gaps and denials| Write
     end
     CI -->|unit, revision and bindings| G
     Go -->|packages, module selections and directories| G
     Policy -->|intent| Read
-    CI -->|paths, expected revisions, expected scopes and bindings| Read
+    CI -->|paths, contract references, expected revisions, expected scopes and bindings| Read
     R -->|untrusted bytes| Read
+    Spec -->|untrusted bytes| Read
     Write -->|stdout result and exit status| CI
     Write -->|stderr diagnostics| User[Local operator]
 ```
 
 ## Document conventions
 
-Both schemas use [JSON Schema 2020-12](https://json-schema.org/draft/2020-12).
+The schemas use [JSON Schema 2020-12](https://json-schema.org/draft/2020-12).
 Each object has only the fields that its definition lists.
 All fields are mandatory unless the definition specifies an alternative or an optional field.
 
@@ -99,12 +108,15 @@ The null object ID is invalid.
 All regular expressions apply to the complete string.
 A version field for a document contains the string `"1"`.
 
+A system model and its result can also have version `"2"`.
+
 Producer versions and dependency versions have separate meanings.
 
 ## System model
 
-`schema/system.schema.json` specifies one YAML document.
-This example gives the complete shape.
+`schema/system.schema.json` specifies one YAML document of version 1.
+This example gives the complete version 1 shape.
+[Service operations](#service-operations) gives the additions of version 2.
 
 ```yaml
 version: "1"
@@ -124,7 +136,7 @@ services:
 - `language` is `go` or `python`. Each language and root pair has one owner.
 - Each owner and interface ID pair occurs once. Exactly one of `imports` and `service` occurs.
 - `imports` lists one or more exact public names. Each name occurs once per language across all interfaces. Wildcards give no access.
-- `service` is an opaque contract reference. Each reference has one interface. The checker never opens it.
+- `service` is an opaque contract reference. Each reference has one interface. The checker never opens the reference.
 - Each grant list has unique triples. The consumer and provider IDs must differ. All units and provider interfaces must exist.
 - `permissions` accepts only import interfaces in the consumer language. `services` accepts only service interfaces and permits different languages.
 - A service grant declares intent only. It gives no import permission. Cycles between units are valid.
@@ -143,6 +155,113 @@ This subset avoids Unicode normalization conflicts.
 [PEP 8](https://peps.python.org/pep-0008/#package-and-module-names) gives style guidance only.
 Equal roots and roots that contain another root at a dot boundary cause an ownership error.
 Public names must equal the owner root or start with that root and a dot.
+
+## Service operations
+
+System model version 2 has all the version 1 fields and an optional `operations` list on service interfaces.
+`schema/system-v2.schema.json` specifies it and refers to the version 1 schema for the shared parts.
+The version 1 schema does not change.
+
+```yaml
+version: "2"
+units:
+  - {id: shop, repo: team/shop, language: python, root: shop}
+  - {id: stock, repo: team/stock, language: go, root: example.org/stock}
+interfaces:
+  - {owner: stock, id: http, service: contracts/stock/v1, operations: [getItem, listItems]}
+permissions:
+  - {consumer: shop, provider: stock, interface: http}
+services:
+  - {consumer: shop, provider: stock, interface: http, operations: [getItem]}
+```
+
+- `operations` on an interface lists the public operations of the provider. It needs `service`.
+- `operations` on a service link lists the operations that the consumer requires.
+- Each list has at least one entry and no duplicates.
+- An operation ID matches `[A-Za-z0-9_][A-Za-z0-9_./:-]{0,127}`.
+- A link can have `operations` only if its interface has `operations`. Otherwise the model gives `invalid-model`.
+- A link without `operations` stays opaque and gives no decision, also when its interface has `operations`.
+- `permissions` also accepts a service interface with `operations`, for each pair of languages.
+
+A required operation that the interface does not list is valid policy data.
+The comparison reports it, because the consumer and the provider can change independently.
+
+### Contract evidence
+
+CI supplies one `-contract REFERENCE=FILE` for each interface with `operations`.
+`REFERENCE` is the `service` value of that interface.
+
+`model.ParseContract` does these steps:
+
+1. Reject more than 8 MiB of data and text that is not UTF-8.
+2. Read the `openapi` field and reject a second YAML document.
+3. Accept OpenAPI 3.0 and 3.1 only.
+4. Load the bytes with the default `openapi3.Loader`, which refuses each `$ref` to a different document.
+5. Validate the document without the checks of examples, default values and patterns.
+6. Return the SHA-256 digest of the bytes and the set of `operationId` values below `paths`.
+
+The size limit does not limit the time to resolve references.
+A small document with nested references can take an exponential time.
+Thus the command gives all contracts together 10 seconds, and then the result has a `resource-limit` gap.
+
+The loader keeps other external links, for example `externalValue` and `operationRef`, as data.
+It never opens them.
+
+The omitted checks do not affect operation identity.
+The pattern check rejects valid expressions that the Go regular expression package does not support.
+
+Webhooks and callbacks are requests that the provider sends.
+Thus their operations are not in the set, and the check for duplicate IDs does not include them.
+
+The library does not read `components.pathItems` of OpenAPI 3.1.
+A contract with this field gives `invalid-contract`.
+The library resolves each local `$ref` from the root of the document, also in a schema with `$id`.
+
+A contract gap names the provider and the contract reference.
+It names no unit, because a gap with a unit blocks all decisions of that unit.
+It blocks the operation decisions for that contract, but it does not block import decisions.
+
+| Gap rule | Condition |
+| --- | --- |
+| `missing-contract` | An interface with `operations` has no contract input. |
+| `unknown-contract` | An input names no interface with `operations`. This gap has no names, because the reference is unverified input. |
+| `unsupported-version` | The document is not OpenAPI 3.0 or 3.1. |
+| `external-reference` | A `$ref` names a different document. |
+| `ambiguous-operation` | Two operations have one `operationId`, or two paths differ only in the names of their parameters. |
+| `invalid-contract` | The document is invalid, or a local reference has no target. |
+
+`duplicate-input`, `input-error` and `resource-limit` also apply to contracts.
+
+### Operation decisions
+
+The comparison makes one decision for each required operation.
+It needs valid evidence for the consumer, the provider and the contract.
+The first applicable rule gives the denial.
+
+| Order | Condition | Rule | Repair |
+| --- | --- | --- | --- |
+| 1 | The contract does not have the operation. | `missing-operation` | Require an operation of the contract, or restore the operation. |
+| 2 | The interface does not expose the operation. | `private-operation` | Require an exposed operation, or expose this operation after a review. |
+| 3 | The consumer has no permission for the interface. | `missing-permission` | Add the permission after a review. |
+
+Each decision gives the consumer and provider revisions, the contract reference, the contract revision and the operation.
+The contract revision is `sha256:` and the hexadecimal digest.
+
+The digest identifies the bytes that the checker read.
+It does not prove that the contract belongs to the provider revision.
+CI must take the file from the provider checkout at the expected revision.
+
+### Compatibility
+
+| Input | Result |
+| --- | --- |
+| Version 1 model | The same result as before, with result version `"1"`. |
+| Version 1 model with `operations` | `invalid-model` |
+| Version 1 model with a `-contract` input | `unknown-contract` |
+| Version 2 model without `operations` | The same decisions as for version 1, with result version `"2"`. Each service link stays opaque. |
+| Version 2 model with `operations` | One decision for each required operation and an independent list of declared services. |
+
+To change a version 1 model to version 2, change only its `version` value.
 
 ## Import report
 
@@ -350,6 +469,7 @@ This applies the [report schema](../schema/import-report.schema.json), the nativ
 ```text
 starchart system -model FILE [-format text|json]
   [-report UNIT=FILE]... [-expect UNIT=REV]... [-expect-scope UNIT=JSON]... [-bind JSON]...
+  [-contract REFERENCE=FILE]...
 ```
 
 The flags `-h` and `-help` show help.
@@ -432,7 +552,7 @@ Imports from a different build cannot support an `allow` or `deny` decision for 
 8. For each verified cross-unit import, find the exact public name.
 9. Make sure that a grant exists for that consumer, provider and interface.
 
-Gap rules are `invalid-model`, `invalid-report`, `unsupported-version`, `missing-report`, `missing-expectation`, `duplicate-input`, `unknown-unit`, `revision-mismatch`, `missing-scope`, `invalid-scope`, `scope-mismatch`, `incomplete-coverage`, `insufficient-detail`, `unresolved-provider`, `invalid-binding`, `missing-binding`, `input-error` and `resource-limit`.
+Gap rules for units and imports are `invalid-model`, `invalid-report`, `unsupported-version`, `missing-report`, `missing-expectation`, `duplicate-input`, `unknown-unit`, `revision-mismatch`, `missing-scope`, `invalid-scope`, `scope-mismatch`, `incomplete-coverage`, `insufficient-detail`, `unresolved-provider`, `invalid-binding`, `missing-binding`, `input-error` and `resource-limit`.
 A report with a different unit ID gives `invalid-report`.
 
 A collapsed target that needs a submodule gives `insufficient-detail`.
@@ -461,6 +581,8 @@ For missing grants, it identifies the necessary permission.
 
 Text has four sections in order.
 They are `Observed imports`, `Declared services`, `Findings` and `Coverage gaps`.
+
+Version 2 adds `Declared requirements` after `Declared services`.
 Empty sections show `none`.
 
 If a valid report has an expected scope, the section `Build scopes` comes first.
@@ -475,11 +597,16 @@ The text shows each scope as compact JSON.
 Import lines give both units and revisions, site, target and decision.
 Service lines give the consumer, provider, interface and contract.
 
+Requirement lines give both units and revisions, interface, contract, contract revision, operation and decision.
+
 Diagnostics give a rule, location, message and repair.
 Import gaps include the consumer, provider when known, and physical site.
 
 The location format is `CONSUMER -> PROVIDER PATH:LINE:COLUMN`.
 An unknown provider omits ` -> PROVIDER`.
+
+A requirement denial uses the location `CONSUMER -> PROVIDER CONTRACT@REVISION OPERATION`.
+A contract gap uses the location `PROVIDER CONTRACT`.
 For example:
 
 ```text
@@ -511,6 +638,22 @@ Denial = {observation:Observation, rule, message, fix}
 Gap = {rule, unit?, provider?, site?, expectedScope?, actualScope?, message, fix}
 ```
 
+Result version 2 has these additions.
+A denial has either an observation or a requirement.
+
+```text
+Result = {version:"2", ..., requirements:[Requirement]}
+Requirement = {consumer, provider, consumerRevision, providerRevision,
+               interface, contract, contractRevision, operation, decision}
+Denial = {observation:Observation | requirement:Requirement, rule, message, fix}
+Gap = {..., contract?}
+```
+
+`requirements` contains declarations only, and `imports` contains observations only.
+A decision `allow` for a requirement does not show source use or traffic.
+
+If the checker cannot read the model, the result has version `"1"`.
+
 Fields with input names keep their input types.
 Both revision fields use the revision type.
 Other scalar fields are strings.
@@ -519,12 +662,12 @@ Other scalar fields are strings.
 
 `expectedScope` occurs in a report header only when CI gives an expected scope.
 Only a `scope-mismatch` gap has `expectedScope` and `actualScope`.
-The result version stays `"1"`, because a run without `-expect-scope` never has these fields.
+These fields do not change the result version, because a run without `-expect-scope` never has these fields.
 
 `imports` contains verified cross-unit observations with decision `allow` or `deny`.
 Only private imports omit the interface.
 
-Each denial contains its full observation.
+Each denial contains its full observation or requirement.
 Service declarations come only from valid policy.
 Gaps identify the affected units and site when available.
 
@@ -574,6 +717,10 @@ Report sites follow the same syntax without file access.
 | Go producer to report, host data | Absolute replacement or checkout path | No directory fields in the report type, relative sites and strict path syntax | Use an absolute replacement path and search the report |
 | Files to checker, host data | Path escape or implicit access | Confined explicit reads only | Try links, drive paths, traversal and network paths |
 | Files to checker, availability | Excessive work or output | Input and result limits | Test each limit and one more |
+| Contract to checker, host data and network | External reference to a file or a server | Loader without external references | Refer to a local file and to a test server that records requests |
+| Contract to checker, policy integrity | Two meanings for one operation | Rejection of duplicate keys, duplicate IDs and extra documents | Repeat a key, an `operationId` and a YAML document |
+| Contract to checker, availability | Alias expansion, deep, recursive or nested references | Byte limit, library limits and one time limit for all contracts | Use an alias bomb, a recursive schema and nested references |
+| Contract to log, confidentiality | Terminal commands in contract text | Output of model values and the digest only | Put control codes in the contract title |
 | Checker to log, confidentiality | Terminal commands or host paths | Fixed diagnostics and safe fields | Inject control codes and absolute paths |
 | Checker to CI, result integrity | False success | Checked writes and context | Cancel and simulate a short write |
 
@@ -588,7 +735,9 @@ Reject aliases, anchors, merge keys, explicit tags and extra documents.
 These checks preserve information that a map conversion can lose.
 Validate the resulting values against the embedded schemas before typed decoding.
 
-The size limits are 1 MiB per model and 8 MiB per report.
+The size limits are 1 MiB per model, 8 MiB per report and 8 MiB per contract.
+
+The time limit is 10 seconds for all contracts together.
 The other limits are 4 KiB per binding, 4 KiB per expected scope and 32 MiB for all inputs together.
 Read one extra byte to detect excess data.
 
@@ -609,12 +758,13 @@ Reject control characters and unsafe names before output.
 
 A dishonest producer can omit imports.
 A dishonest producer can also give a false scope.
-CI must protect producers, policy, expected scopes, bindings and checkout contents.
+CI must protect producers, policy, expected scopes, bindings, contracts and checkout contents.
 
 Without `-expect-scope`, the checker does not compare the build configuration.
 CI must then compare the scopes itself.
 
-The checker cannot authenticate revisions or detect dynamic imports, service traffic or API compatibility.
+The checker cannot authenticate revisions or detect dynamic imports or service traffic.
+It does not compare the parameters or schemas of API versions.
 CI must isolate special files and prevent changes during file access.
 
 ## Acceptance test cases
@@ -637,6 +787,12 @@ Tests change each Go and Python setting, change the tag order and omit the value
 They also omit the Go release from a report.
 
 A mixed Go and Python system passes with a different scope for each unit.
+
+A Go provider and a Python consumer in separate source trees use one OpenAPI contract.
+The check allows a public operation with a permission.
+
+It denies a removed operation, a private operation and a missing permission.
+Version 1 fixtures give the same bytes as before.
 
 Command tests compare both streams and all exit codes.
 Parser fuzz tests verify strict decoding and bounded failure.

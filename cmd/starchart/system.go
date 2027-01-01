@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/autarchy-ai/starchart/internal/code"
 	"github.com/autarchy-ai/starchart/internal/model"
@@ -16,13 +17,16 @@ import (
 const (
 	inputErrorRule     = "input-error"
 	duplicateInputRule = "duplicate-input"
+	systemUsage        = "usage: starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-expect-scope UNIT=JSON]... [-bind JSON]... [-contract REFERENCE=FILE]..."
+	// contractTime limits the work for all contracts together, because the size
+	// of a document does not limit the time to resolve its references.
+	contractTime = 10 * time.Second
 )
-
-const systemUsage = "usage: starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-expect-scope UNIT=JSON]... [-bind JSON]..."
 
 const systemHelp = `usage: starchart system -model FILE [-format text|json]
   [-report UNIT=FILE]... [-expect UNIT=REV]... [-expect-scope UNIT=JSON]... [-bind JSON]...
--model FILE: version 1 system model (required)
+  [-contract REFERENCE=FILE]...
+-model FILE: version 1 or 2 system model (required)
 -format text|json: output format (default text)
 -report UNIT=FILE: local import report for each unit
 -expect UNIT=REV: independent expected checkout revision for each unit
@@ -30,16 +34,20 @@ const systemHelp = `usage: starchart system -model FILE [-format text|json]
   The value is the scope object of an import report, with all settings.
   If one unit has a value, each unit must have one.
 -bind JSON: independent exact dependency selection and provider revision
+-contract REFERENCE=FILE: local OpenAPI 3.0 or 3.1 document for each service
+  interface with operations
 -h, -help: show help
 Only regular files below the working directory are read. Paths use forward slashes.
-Symlinks and parent paths are rejected. Embedded paths and contracts are data.
+Symlinks and parent paths are rejected. Embedded paths and references are data.
+A contract must be one file. References to other documents are rejected.
+Operations are declarations, not evidence of source use or traffic.
 Exit 0: complete evidence with no denials. Exit 1: denial, gap or failure.
 Exit 2: help or usage error. Results use stdout; operational errors use stderr.
 `
 
 type systemOptions struct {
-	model, format                       string
-	reports, expected, scopes, bindings []string
+	model, format                                  string
+	reports, expected, scopes, bindings, contracts []string
 }
 
 func parseSystem(args []string) (systemOptions, bool) {
@@ -59,7 +67,7 @@ func parseSystem(args []string) (systemOptions, bool) {
 	}
 	flags.Func("model", "model", singleton(&opts.model))
 	flags.Func("format", "format", singleton(&opts.format))
-	for name, dst := range map[string]*[]string{"report": &opts.reports, "expect": &opts.expected, "expect-scope": &opts.scopes, "bind": &opts.bindings} {
+	for name, dst := range map[string]*[]string{"report": &opts.reports, "expect": &opts.expected, "expect-scope": &opts.scopes, "bind": &opts.bindings, "contract": &opts.contracts} {
 		flags.Func(name, name, func(v string) error { *dst = append(*dst, v); return nil })
 	}
 	err := flags.Parse(args)
@@ -115,11 +123,12 @@ func readSystem(ctx context.Context, opts systemOptions, reader *systemReader) c
 		units[u.ID] = true
 	}
 	expected := systemExpectations(opts.expected, units, &result)
-	reports := systemReports(ctx, opts, reader, units, &result)
+	files := map[string]bool{opts.model: true}
+	reports := systemReports(ctx, opts.reports, reader, units, files, &result)
 	scopes := systemScopes(opts.scopes, units, reader, &result)
 	bindings := systemBindings(opts.bindings, reader, &result)
-	checked := code.CheckSystem(ctx, policy, reports, expected, scopes, bindings, result.Gaps...)
-	return checked
+	contracts := systemContracts(ctx, contractTime, opts.contracts, policy, reader, files, &result)
+	return code.CheckSystem(ctx, policy, reports, expected, scopes, bindings, contracts, result.Gaps...)
 }
 
 func systemExpectations(args []string, units map[string]bool, result *code.SystemResult) map[string]string {
@@ -142,11 +151,10 @@ func systemExpectations(args []string, units map[string]bool, result *code.Syste
 	}
 	return expected
 }
-func systemReports(ctx context.Context, opts systemOptions, reader *systemReader, units map[string]bool, result *code.SystemResult) []model.ImportReport {
+func systemReports(ctx context.Context, args []string, reader *systemReader, units, files map[string]bool, result *code.SystemResult) []model.ImportReport {
 	reports := []model.ImportReport{}
 	seen := map[string]bool{}
-	files := map[string]bool{opts.model: true}
-	for _, arg := range opts.reports {
+	for _, arg := range args {
 		id, name, ok := unitArgument(arg, units, result)
 		if !ok {
 			continue
@@ -226,6 +234,54 @@ func systemReport(ctx context.Context, reader *systemReader, id, name string, re
 		return nil
 	}
 	return report
+}
+
+// systemContracts reads the contract of each interface with operations. An
+// invalid contract gives a nil value and a gap.
+func systemContracts(ctx context.Context, limit time.Duration, args []string, policy *model.System, reader *systemReader, files map[string]bool, result *code.SystemResult) map[string]*model.Contract {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	providers := map[string]string{}
+	for _, in := range policy.Interfaces {
+		if len(in.Operations) > 0 {
+			providers[in.Service] = in.Owner
+		}
+	}
+	contracts := map[string]*model.Contract{}
+	for _, arg := range args {
+		reference, name, ok := strings.Cut(arg, "=")
+		if !ok {
+			result.AddGap(inputErrorRule, "")
+			continue
+		}
+		provider, known := providers[reference]
+		if !known {
+			result.AddContractGap("unknown-contract", "", "")
+			continue
+		}
+		if _, repeated := contracts[reference]; repeated || files[name] {
+			contracts[reference] = nil
+			result.AddContractGap(duplicateInputRule, provider, reference)
+			continue
+		}
+		files[name] = true
+		contract, err := systemContract(ctx, reader, name)
+		if err != nil {
+			result.AddContractGap(inputRule(err, inputErrorRule), provider, reference)
+		}
+		contracts[reference] = contract
+	}
+	return contracts
+}
+func systemContract(ctx context.Context, reader *systemReader, name string) (*model.Contract, error) {
+	data, err := reader.read(ctx, name, model.ContractLimit)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return nil, errors.New(model.RuleResourceLimit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return model.ParseContract(ctx, data)
 }
 func systemBindings(args []string, reader *systemReader, result *code.SystemResult) []model.Binding {
 	bindings := []model.Binding{}

@@ -22,7 +22,7 @@ func TestSystemImportBoundaryBeforeIndexing(t *testing.T) {
 				im.Source = s.Units[ri].Root
 				r[ri].Imports = slices.Repeat([]model.ImportEvidence{im}, size)
 			}
-			got := CheckSystem(t.Context(), s, r, e, nil, nil)
+			got := CheckSystem(t.Context(), s, r, e, nil, nil, nil)
 			if n == model.ImportLimit {
 				assertSystemGap(t, got, "")
 				return
@@ -46,7 +46,7 @@ func TestSystemInitialGapLimit(t *testing.T) {
 	for i := range gaps {
 		gaps[i] = Gap{Rule: "invalid-report"}
 	}
-	got := CheckSystem(t.Context(), s, r, e, nil, b, gaps...)
+	got := CheckSystem(t.Context(), s, r, e, nil, b, nil, gaps...)
 	if len(got.Reports) != 0 || len(got.Services) != 0 {
 		t.Fatal("expanded inputs after gap overflow")
 	}
@@ -81,7 +81,7 @@ func TestSystemAdditionalDecisions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, r, e, b := systemInputs()
 			tc.change(s, r, b)
-			assertSystemGap(t, CheckSystem(t.Context(), s, r, e, nil, b), tc.rule)
+			assertSystemGap(t, CheckSystem(t.Context(), s, r, e, nil, b, nil), tc.rule)
 		})
 	}
 }
@@ -90,7 +90,7 @@ func TestSystemIndependentEvidence(t *testing.T) {
 	s, r, e, b := systemInputs()
 	s.Units = append(s.Units, model.Unit{ID: "broken", Repo: "team/broken", Language: "go", Root: "example.org/broken"})
 	e["broken"] = e["shop"]
-	got := CheckSystem(t.Context(), s, r, e, nil, b)
+	got := CheckSystem(t.Context(), s, r, e, nil, b, nil)
 	assertSystemGap(t, got, "missing-report")
 	if len(got.Imports) != 1 || got.Imports[0].Decision != "allow" {
 		t.Fatal("independent comparison lost", got)
@@ -109,7 +109,7 @@ func TestSystemPythonRootConsistency(t *testing.T) {
 	r[0].Imports[0].Target = "stock.api"
 	r[0].Imports[0].Resolution = model.Resolution{Kind: model.Python, Package: "stock.api", Detail: "exact", Revision: r[1].Revision}
 	b[0].Resolution = r[0].Imports[0].Resolution
-	assertSystemGap(t, CheckSystem(t.Context(), s, r, e, nil, b), "unresolved-provider")
+	assertSystemGap(t, CheckSystem(t.Context(), s, r, e, nil, b, nil), "unresolved-provider")
 }
 
 func TestSystemServiceLimitBeforeIndexing(t *testing.T) {
@@ -119,9 +119,9 @@ func TestSystemServiceLimitBeforeIndexing(t *testing.T) {
 	for i := range model.ResultLimit {
 		id := "service" + strconv.Itoa(i)
 		s.Interfaces = append(s.Interfaces, model.Interface{Owner: "stock", ID: id, Service: "contracts/" + id})
-		s.Services = append(s.Services, model.Grant{Consumer: "shop", Provider: "stock", Interface: id})
+		s.Services = append(s.Services, model.ServiceLink{Consumer: "shop", Provider: "stock", Interface: id})
 	}
-	got := CheckSystem(t.Context(), s, r, e, nil, nil)
+	got := CheckSystem(t.Context(), s, r, e, nil, nil, nil)
 	if len(got.Services) != 0 || len(got.Reports) != 0 || len(got.Gaps) != 1 || got.Gaps[0].Rule != "resource-limit" {
 		t.Fatalf("service overflow expanded: services=%d reports=%d gaps=%v", len(got.Services), len(got.Reports), got.Gaps)
 	}
@@ -137,13 +137,13 @@ func TestSystemIndexedOwnerSegments(t *testing.T) {
 	extra := r[1]
 	extra.Unit = "nested"
 	r = append(r, extra)
-	got := CheckSystem(t.Context(), s, r, e, nil, nil)
+	got := CheckSystem(t.Context(), s, r, e, nil, nil, nil)
 	if !got.OK() || len(got.Imports) != 0 {
 		t.Fatal(got)
 	}
 	// A source in the nested module cannot be attributed to its parent.
 	r[0].Imports[0].Source = "example.org/stock/nested/source"
-	got = CheckSystem(t.Context(), s, r, e, nil, b)
+	got = CheckSystem(t.Context(), s, r, e, nil, b, nil)
 	assertSystemGap(t, got, "invalid-report")
 }
 
@@ -154,7 +154,7 @@ func TestSystemObservedUnitCycle(t *testing.T) {
 	reverse := model.Resolution{Kind: "go", Module: "example.org/shop", Version: "v1.0.0", Revision: e["shop"]}
 	r[1].Imports = []model.ImportEvidence{{Source: "example.org/stock", Target: "example.org/shop/api", Site: model.Site{Path: "stock.go", Line: 1, Column: 1}, Resolution: reverse}}
 	b = append(b, model.Binding{Consumer: "stock", Provider: "shop", Resolution: reverse})
-	got := CheckSystem(t.Context(), s, r, e, nil, b)
+	got := CheckSystem(t.Context(), s, r, e, nil, b, nil)
 	if !got.OK() || len(got.Imports) != 2 {
 		t.Fatal(got)
 	}
@@ -171,7 +171,7 @@ func TestSystemPythonAncestorResolution(t *testing.T) {
 	r[0].Imports[0].Source = "team.shop"
 	r[0].Imports[0].Target = "team.external"
 	r[0].Imports[0].Resolution = model.Resolution{Kind: model.Python, Package: "team", Detail: "exact"}
-	assertSystemGap(t, CheckSystem(t.Context(), s, r, e, nil, nil), "unresolved-provider")
+	assertSystemGap(t, CheckSystem(t.Context(), s, r, e, nil, nil, nil), "unresolved-provider")
 }
 
 func TestSystemBindingIsolation(t *testing.T) {
@@ -194,7 +194,7 @@ func TestSystemBindingIsolation(t *testing.T) {
 				bad.Provider = "absent"
 			}
 			b = append(b, bad, model.Binding{Consumer: "shop", Provider: "third", Resolution: forward}, model.Binding{Consumer: "third", Provider: "shop", Resolution: reverse})
-			got := CheckSystem(t.Context(), s, r, e, nil, b)
+			got := CheckSystem(t.Context(), s, r, e, nil, b, nil)
 			assertSystemGap(t, got, "invalid-binding")
 			assertIndependentSystemDecisions(t, got)
 			if invalid == "duplicate" && slices.ContainsFunc(got.Imports, func(im Observation) bool { return im.Consumer == "shop" && im.Provider == "stock" }) {
@@ -223,7 +223,7 @@ func TestSystemLocalReplacementIdentity(t *testing.T) {
 			rep := &model.Replacement{Local: local}
 			r[0].Imports[0].Resolution.Replacement = rep
 			b[0].Resolution.Replacement = rep
-			got := CheckSystem(t.Context(), s, r, e, nil, b)
+			got := CheckSystem(t.Context(), s, r, e, nil, b, nil)
 			assertSystemGap(t, got, "unresolved-provider")
 			if len(got.Imports) != 0 {
 				t.Fatal("wrong build input authorized", got)
@@ -235,7 +235,7 @@ func TestSystemLocalReplacementIdentity(t *testing.T) {
 func TestSystemMissingExpectation(t *testing.T) {
 	s, r, e, b := systemInputs()
 	delete(e, "stock")
-	got := CheckSystem(t.Context(), s, r, e, nil, b)
+	got := CheckSystem(t.Context(), s, r, e, nil, b, nil)
 	assertSystemGap(t, got, "missing-expectation")
 	if slices.ContainsFunc(got.Gaps, func(g Gap) bool { return g.Rule == "revision-mismatch" }) {
 		t.Fatal("revision advice without expectation", got.Gaps)
@@ -258,7 +258,7 @@ func TestSystemResultLimitLinearTail(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	var got SystemResult
-	allocations := testing.AllocsPerRun(1, func() { got = CheckSystem(ctx, s, r, e, nil, b) })
+	allocations := testing.AllocsPerRun(1, func() { got = CheckSystem(ctx, s, r, e, nil, b, nil) })
 	if !got.OK() || len(got.Imports) != 997 {
 		t.Fatalf("exact limit rejected: imports=%d gaps=%v", len(got.Imports), got.Gaps)
 	}
@@ -268,7 +268,7 @@ func TestSystemResultLimitLinearTail(t *testing.T) {
 	}
 	im.Site.Line = 998
 	r[0].Imports = append(r[0].Imports, im)
-	got = CheckSystem(t.Context(), s, r, e, nil, b)
+	got = CheckSystem(t.Context(), s, r, e, nil, b, nil)
 	if got.OK() || len(got.Reports)+len(got.Imports)+len(got.Services)+len(got.Findings)+len(got.Gaps) != model.ResultLimit {
 		t.Fatal("overflow not bounded", got.Gaps)
 	}
@@ -284,7 +284,7 @@ func TestSystemOverflowGapLast(t *testing.T) {
 		im.Site.Line = i + 1
 		r[0].Imports = append(r[0].Imports, im)
 	}
-	got := CheckSystem(t.Context(), s, r, e, nil, nil)
+	got := CheckSystem(t.Context(), s, r, e, nil, nil, nil)
 	for range 2 {
 		if len(got.Reports)+len(got.Imports)+len(got.Services)+len(got.Findings)+len(got.Gaps) != model.ResultLimit || got.Gaps[len(got.Gaps)-1].Rule != "resource-limit" {
 			t.Fatal("overflow gap is not entry 1000", got.Gaps[len(got.Gaps)-1])

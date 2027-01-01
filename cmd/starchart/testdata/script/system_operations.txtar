@@ -1,0 +1,97 @@
+# A Python consumer has permission for a public operation of a Go provider.
+exitcode 0 starchart system -report shop=consumer.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=openapi.yaml -model allowed.yaml
+cmp stdout allowed.txt
+! stderr .
+exitcode 0 starchart system -report shop=consumer.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=openapi.yaml -model allowed.yaml -format json
+stdout '"requirements":\[{"consumer":"shop","provider":"stock",.*"operation":"listItems","decision":"allow"}\]'
+stdout '"imports":\[\]'
+# The contract does not have the operation.
+exitcode 1 starchart system -report shop=consumer.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=openapi.yaml -model removed.yaml
+stdout '^missing-operation shop -> stock contracts/stock/v1@sha256:109b4240c77e333568d471e9408c4c996f219ed354c4b3c2f05acdeaabf80935 getItem: The contract does not have this operation.$'
+stdout '^fix: Require an operation of contracts/stock/v1, or restore getItem in stock.$'
+# The provider does not expose the operation.
+exitcode 1 starchart system -report shop=consumer.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=openapi.yaml -model private.yaml
+stdout '^private-operation shop -> stock contracts/stock/v1@sha256:109b4240c77e333568d471e9408c4c996f219ed354c4b3c2f05acdeaabf80935 purgeItems: '
+stdout '^fix: Require a public operation of stock/http, or expose purgeItems after the architecture review.$'
+# The consumer has no permission.
+exitcode 1 starchart system -report shop=consumer.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=openapi.yaml -model denied.yaml
+stdout '^missing-permission shop -> stock contracts/stock/v1@sha256:109b4240c77e333568d471e9408c4c996f219ed354c4b3c2f05acdeaabf80935 listItems: '
+stdout '^fix: Add permission for shop to use stock/http after the architecture review.$'
+# Each invalid contract gives a gap and no decision.
+exitcode 1 starchart system -report shop=consumer.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=invalid.yaml -model allowed.yaml
+stdout '^invalid-contract stock contracts/stock/v1: '
+stdout 'Declared requirements\nnone'
+exitcode 1 starchart system -report shop=consumer.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=reference.yaml -model allowed.yaml
+stdout '^invalid-contract stock contracts/stock/v1: '
+exitcode 1 starchart system -report shop=consumer.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=external.yaml -model allowed.yaml
+stdout '^external-reference stock contracts/stock/v1: '
+exitcode 1 starchart system -report shop=consumer.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=ambiguous.yaml -model allowed.yaml
+stdout '^ambiguous-operation stock contracts/stock/v1: '
+exitcode 1 starchart system -report shop=consumer.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -contract contracts/stock/v1=version.yaml -model allowed.yaml
+stdout '^unsupported-version stock contracts/stock/v1: '
+stdout '^fix: Supply an OpenAPI 3.0 or 3.1 document.$'
+exitcode 1 starchart system -report shop=consumer.json -report stock=provider.json -expect shop=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -expect stock=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb -model allowed.yaml
+stdout '^missing-contract stock contracts/stock/v1: '
+stdout '^fix: Supply -contract contracts/stock/v1=FILE.$'
+
+-- allowed.yaml --
+{"version": "2", "units": [{"id": "shop", "repo": "team/shop", "language": "python", "root": "shop"}, {"id": "stock", "repo": "team/stock", "language": "go", "root": "example.org/stock"}], "interfaces": [{"owner": "stock", "id": "http", "service": "contracts/stock/v1", "operations": ["listItems"]}], "permissions": [{"consumer": "shop", "provider": "stock", "interface": "http"}], "services": [{"consumer": "shop", "provider": "stock", "interface": "http", "operations": ["listItems"]}]}
+-- removed.yaml --
+{"version": "2", "units": [{"id": "shop", "repo": "team/shop", "language": "python", "root": "shop"}, {"id": "stock", "repo": "team/stock", "language": "go", "root": "example.org/stock"}], "interfaces": [{"owner": "stock", "id": "http", "service": "contracts/stock/v1", "operations": ["getItem", "listItems"]}], "permissions": [{"consumer": "shop", "provider": "stock", "interface": "http"}], "services": [{"consumer": "shop", "provider": "stock", "interface": "http", "operations": ["getItem"]}]}
+-- private.yaml --
+{"version": "2", "units": [{"id": "shop", "repo": "team/shop", "language": "python", "root": "shop"}, {"id": "stock", "repo": "team/stock", "language": "go", "root": "example.org/stock"}], "interfaces": [{"owner": "stock", "id": "http", "service": "contracts/stock/v1", "operations": ["listItems"]}], "permissions": [{"consumer": "shop", "provider": "stock", "interface": "http"}], "services": [{"consumer": "shop", "provider": "stock", "interface": "http", "operations": ["purgeItems"]}]}
+-- denied.yaml --
+{"version": "2", "units": [{"id": "shop", "repo": "team/shop", "language": "python", "root": "shop"}, {"id": "stock", "repo": "team/stock", "language": "go", "root": "example.org/stock"}], "interfaces": [{"owner": "stock", "id": "http", "service": "contracts/stock/v1", "operations": ["listItems"]}], "permissions": [], "services": [{"consumer": "shop", "provider": "stock", "interface": "http", "operations": ["listItems"]}]}
+-- allowed.txt --
+Observed imports
+none
+Declared services
+shop -> stock/http contracts/stock/v1
+Declared requirements
+shop@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -> stock@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb http contracts/stock/v1@sha256:109b4240c77e333568d471e9408c4c996f219ed354c4b3c2f05acdeaabf80935 listItems allow
+Findings
+none
+Coverage gaps
+none
+-- consumer.json --
+{"version": "1", "producer": {"name": "inventory", "version": "0.1.0"}, "unit": "shop", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "scope": {"language": "python", "interpreter": "3.14.0", "platform": "linux", "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": []}
+-- provider.json --
+{"version": "1", "producer": {"name": "inventory", "version": "0.1.0"}, "unit": "stock", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "scope": {"language": "go", "goos": "linux", "goarch": "amd64", "tags": [], "cgo": false, "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": []}
+-- openapi.yaml --
+openapi: 3.1.0
+info: {title: Stock, version: "1"}
+paths:
+  /items:
+    get: {operationId: listItems, responses: {"200": {description: All items}}}
+    delete: {operationId: purgeItems, responses: {"204": {description: No items}}}
+-- invalid.yaml --
+openapi: 3.1.0
+paths: []
+-- reference.yaml --
+openapi: 3.1.0
+info: {title: Stock, version: "1"}
+paths:
+  /items:
+    get: {operationId: listItems, responses: {"200": {$ref: '#/components/responses/Absent'}}}
+    delete: {operationId: purgeItems, responses: {"204": {description: No items}}}
+-- external.yaml --
+openapi: 3.1.0
+info: {title: Stock, version: "1"}
+paths:
+  /items:
+    get: {operationId: listItems, responses: {"200": {$ref: 'openapi.yaml#/paths'}}}
+    delete: {operationId: purgeItems, responses: {"204": {description: No items}}}
+-- ambiguous.yaml --
+openapi: 3.1.0
+info: {title: Stock, version: "1"}
+paths:
+  /items:
+    get: {operationId: listItems, responses: {"200": {description: All items}}}
+    delete: {operationId: listItems, responses: {"204": {description: No items}}}
+-- version.yaml --
+openapi: 3.2.0
+info: {title: Stock, version: "1"}
+paths:
+  /items:
+    get: {operationId: listItems, responses: {"200": {description: All items}}}
+    delete: {operationId: purgeItems, responses: {"204": {description: No items}}}

@@ -130,7 +130,7 @@ func ParseImportReport(data []byte) (*ImportReport, error) {
 		return nil, err
 	}
 	if d, ok := doc.(map[string]any); ok && d["version"] != "1" {
-		return nil, invalid("unsupported-version")
+		return nil, invalid(RuleUnsupportedVersion)
 	}
 	v, err := schema.ValidateImportReport(doc)
 	if err != nil || len(v) > 0 {

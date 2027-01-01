@@ -113,6 +113,7 @@ fuzz:
 	$(GO) test -run='^$$' -fuzz='^FuzzParseImportReport$$' -fuzztime=15s ./internal/model
 	$(GO) test -run='^$$' -fuzz='^FuzzParseBinding$$' -fuzztime=15s ./internal/model
 	$(GO) test -run='^$$' -fuzz='^FuzzParseScope$$' -fuzztime=15s ./internal/model
+	$(GO) test -run='^$$' -fuzz='^FuzzParseContract$$' -fuzztime=15s ./internal/model
 	$(GO) test -run='^$$' -fuzz='^FuzzParseSelector$$' -fuzztime=15s ./internal/code
 	$(GO) test -run='^$$' -fuzz='^FuzzParseView$$' -fuzztime=15s ./cmd/starchart
 	$(GO) test -run='^$$' -fuzz='^FuzzSplitGoFlags$$' -fuzztime=15s ./internal/code
