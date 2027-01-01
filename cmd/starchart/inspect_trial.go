@@ -70,7 +70,15 @@ func renderAssumption(w io.Writer, a code.TrialAssumption) error {
 	if a.Omitted != nil {
 		return renderComponentImport(w, "assumption omitted", *a.Omitted)
 	}
-	return inspectionLine(w, "assumption model %s\n", a.Model)
+	if a.Model != nil {
+		return inspectionLine(w, "assumption model %s\n", a.Model)
+	}
+	for _, pair := range a.Pairs {
+		if err := renderComponentImport(w, "assumption omitted", pair); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func renderCycle(w io.Writer, c *code.TrialCycle) error {

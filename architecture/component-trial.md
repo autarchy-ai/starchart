@@ -1,9 +1,11 @@
 # Component trial of an import removal or an ownership change
 
-This design tries one change on a production build in memory.
+This design tries one or more import removals, or one second model, on a production build in memory.
 It applies the rules in [decision 0015](../docs/decisions/0015-refactoring.md).
 
 [Component comparison](component-comparison.md) defines the comparison, the edge query and the return path search.
+[Component breaks](component-breaks.md) finds the import removals that break a cycle.
+
 [Inspection](inspection.md) defines the build, the common streams and the help text.
 
 [Component moves](component-moves.md) uses the two views to find and compare ownership changes.
@@ -12,7 +14,7 @@ The [model](model.yaml) gives the component boundaries.
 ## Command interface
 
 ```text
-starchart inspect -components [-edge FROM:TO] (-omit PATH:PATH | -model path) [-json]
+starchart inspect -components [-edge FROM:TO] (-omit PATH:PATH... | -model path) [-json]
 ```
 
 | Command | Result |
@@ -24,6 +26,8 @@ starchart inspect -components [-edge FROM:TO] (-omit PATH:PATH | -model path) [-
 `-omit` or `-model` selects a trial. `-edge` is optional and selects a cycle.
 The first component ID of `-edge` is the source of the dependency.
 
+Each `-omit` adds one package pair to the same trial.
+
 A colon separates the two package paths of `-omit`. Each path obeys the [selector path rules](inspection.md#command-interface).
 `-model` obeys the path rules of [model input](inspection.md#model-input).
 
@@ -31,7 +35,7 @@ These conditions are usage errors with status 2 before file access:
 
 - An incorrect package path, model path or `-edge` value.
 - `-omit` without `-components`.
-- `-omit` with `-model`.
+- `-omit` with `-model`, or two times with the same package pair.
 - `-omit` or `-model` with `-component`, `-base` or `-reject-new-cycles`.
 - `-components` with `-tests` or another query, as before.
 
@@ -46,7 +50,7 @@ The command writes only the report. It writes no project file and no model.
 | `code` | Loads the build once, makes the second view and compares the two views. |
 
 `code.TryComponents(ctx, dir, m, trial)` accepts the current model and one trial.
-The trial has the optional component IDs, and a package pair or a valid second model with its name.
+The trial has the optional component IDs, and one or more package pairs or a valid second model with its name.
 The function gives one report or an error category.
 
 | Existing part | Use |
@@ -66,13 +70,13 @@ Only descriptions change in the model, so the change needs no design record.
 The first view is the inventory with the current model.
 The second view differs in one input.
 
-- For `-omit`, a copy of the inventory has no import of the target package in the source package.
-  All sites of the pair are absent from the copy. The model stays the same.
+- For `-omit`, a copy of the inventory has no import of the target package in the source package, for each pair.
+  All sites of the pairs are absent from the copy. The model stays the same.
 - For `-model`, the inventory stays the same and the second model replaces the current model.
 
 The first view never changes, because the omission copies each list that it shortens.
 
-The pair must be a direct import between two packages of the module in the production build.
+Each pair must be a direct import between two packages of the module in the production build.
 It can join two packages of one component, or include a test support package.
 The component comparison excludes both cases from `edges`, but a direct finding can still change.
 
@@ -84,7 +88,7 @@ A selection from an earlier build is stale when the current build does not conta
 | Input | Control |
 | --- | --- |
 | `-edge` | The dependency must exist in the first view. |
-| `-omit` | The import must exist in the first view. |
+| `-omit` | Each import must exist in the first view. |
 | Second model, structure | The schema and semantic checks must give no finding. |
 | Second model, scope | The version, the module and the test support patterns must equal the values in the current model. |
 | Second model, owners | Each production package outside test support must have a component. |
@@ -224,12 +228,12 @@ A finding that both views contain is not in the report.
 All fields are mandatory. Empty lists are `[]`.
 
 ```text
-Report     = {query: "component-trial", version: "4", scope: Scope, gaps: [string],
+Report     = {query: "component-trial", version: "5", scope: Scope, gaps: [string],
               testSupport: [string], packages: Packages, imports: Imports, edges: Edges,
               cycles: [CycleChange], components: [Change], assumption: Assumption, unevaluated: [string],
               support: [Support], cycle: Cycle?, permissions: Policy, restrictions: Policy,
               findings: {added: [Finding], removed: [Finding]}}
-Assumption = {omitted: Pair?, model: string?}
+Assumption = {omitted: null, model: null, pairs: [Pair]}
 Support    = {from: string, to: string, added: [Pair], removed: [Pair]}
 Cycle      = {from: string, to: string, before: Witness, after: Witness}
 Witness    = {found: bool, sites: integer, forwardPath: [Edge], returnPath: [Edge]}
@@ -245,16 +249,21 @@ Version 1 had no package groups and no ratio in `Change`.
 Version 2 had no `changed` list in `imports`.
 Version 3 had no `cycles`.
 
-In `imports`, `changed` is always empty. An omission hides all sites of its package pair, and a second model changes no import.
+One omission or a second model still gives version 4. Its assumption has only `omitted` and `model`.
 
-Exactly one field of `assumption` is not null.
-`omitted` keeps the original sites. `model` is the path from the command.
+Version 5 applies only to two or more omissions. The list `pairs` gives all omissions.
+
+In `imports`, `changed` is always empty. An omission hides all sites of each package pair, and a second model changes no import.
+
+In version 4, `omitted` is the single pair or null for a second model. Without a second model, `model` is null.
+
+Each pair keeps the original sites, in the order of the package pairs and not of the flags. `model` is the path from the command.
 
 Permissions and restrictions are in the order of `field`, `id` and `value`.
 Findings are in the order of the ordinary checker.
 
 ```text
-query "component-trial" version="4"
+query "component-trial" version=<version>
 scope <module> go=<goVersion> goos=<goos> goarch=<goarch> tags=<tags> cgo=<cgo> tests=false
 gaps []
 testSupport <testSupport>
@@ -284,7 +293,8 @@ finding added <location> <rule> <message> <fix>
 finding removed <location> <rule> <message> <fix>
 ```
 
-One `assumption` line occurs.
+One `assumption omitted` line occurs for each pair, or one `assumption model` line.
+
 The lines of the comparison, from `package added` to `component`, come between `unevaluated` and `support`.
 The `forward` and `return` lines also follow `after`.
 
@@ -354,7 +364,7 @@ The errors of the [component report](inspection.md#failures) also apply to the c
 | After the load | Null scope field | `current report is incomplete: unknown <field>` |
 | After the load | Other gap | `current report is incomplete: evidence gap` |
 | After the load | No current edge between the components of `-edge` | `component dependency not found` |
-| After the load | No current import for `-omit` | `package import not found` |
+| After the load | No current import for a pair of `-omit` | `package import not found` |
 | After the load | Production package without a component in the second model | `proposed model is incomplete: package has no component` |
 
 `<item>` is the first difference in the order `version`, `module`, `test_support`.
@@ -390,7 +400,7 @@ flowchart LR
         Check[Direct import checks]
     end
     Go[Go toolchain]
-    Caller -->|Flags, package pair and model path| CLI
+    Caller -->|Flags, package pairs and model path| CLI
     CLI -->|Confined model path| Validate
     Current -->|YAML| Validate
     Proposed -->|YAML| Validate
@@ -414,7 +424,7 @@ The second model crosses a trust boundary, because a different person or agent c
 | Boundary and threat | Control | Verification |
 | --- | --- | --- |
 | The model path selects a file outside the module | Safe relative names, no links, regular files only, `os.Root` | Parent paths, absolute paths, links and directories fail |
-| A package path adds a Go flag or pattern | The path rules apply, and only the comparison receives the pair | A flag, a pattern or traversal gives status 2 |
+| A package path adds a Go flag or pattern | The path rules apply, and only the comparison receives the pairs | A flag, a pattern or traversal gives status 2 |
 | A stale selection gives a false result | Both selections must exist in the current build | An absent edge or import stops the command |
 | An incomplete model or build hides a dependency | Complete owners and complete build evidence | A package without an owner and each null field stop the command |
 | A wider grant looks like a repair | Separate permissions, restrictions and import changes | A grant or a dropped rule removes a finding. The report shows the wider policy and no removed import |

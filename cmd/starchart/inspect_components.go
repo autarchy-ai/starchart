@@ -39,6 +39,14 @@ func runInspectComponents(ctx context.Context, opts inspectOptions, fsys fs.FS, 
 }
 
 func componentRenderer(ctx context.Context, dir string, m *model.Model, opts inspectOptions) (func(io.Writer) error, error) {
+	if opts.breaks {
+		selection := code.BreakSelection{Component: &opts.component}
+		if opts.edgeFrom != "" {
+			selection = code.BreakSelection{From: &opts.edgeFrom, To: &opts.edgeTo}
+		}
+		r, err := code.BreakComponents(ctx, dir, m, selection)
+		return func(w io.Writer) error { return renderBreaks(w, r, opts.json) }, err
+	}
 	if opts.propose != "" {
 		r, err := code.ProposeMoves(ctx, dir, m, opts.propose)
 		return func(w io.Writer) error { return renderMoves(w, r, opts.json) }, err

@@ -485,6 +485,46 @@ The rule has these limits:
 - A renamed component in an old cycle is a new member, so it fails the rule.
 - The rule examines one build. It does not find a cycle in files for a different target.
 
+### Find ways to break a cycle
+
+1. Set the target for one production build.
+
+   ```sh
+   export GOOS=linux GOARCH=amd64 CGO_ENABLED=0
+   ```
+
+2. Select a component or a dependency. Add `-json` for a JSON report.
+
+   ```sh
+   starchart inspect -components -component api -breaks
+   starchart inspect -components -edge api:store -breaks
+   ```
+
+   With `-component`, each option removes all cycles through the component.
+   With `-edge`, no cycle still contains both components. Each component can stay in a different cycle.
+
+3. Read the `omission` lines and the paths that remain.
+
+   For example, `client` and `jobs` both import `store`. The dependency stays if you remove only one import.
+   If you remove the direct return import, a path through `queue` can keep the cycle.
+
+4. Compare the package pairs, sites, cycles and changes to findings below each `option`.
+
+   The search stops after 1000 sets or 10 options to limit the work and the report size.
+   With `complete=false`, other options can exist. An empty `selected` path means that the selection has no cycle.
+
+5. To try an option, replace `-breaks` with one `-omit` for each pair below its `remove` lines.
+   Keep `-edge` or remove `-component ID` for the trial.
+
+   ```sh
+   starchart inspect -components -edge api:store \
+     -omit example.com/m/client:example.com/m/store \
+     -omit example.com/m/jobs:example.com/m/store
+   ```
+
+The report shows the effects on the observed imports. It cannot show that the code will compile.
+After an edit, run the checker and the tests.
+
 ### Propose component ownership changes
 
 Use `-propose` to evaluate moves of packages or connected groups from one component to each other component.

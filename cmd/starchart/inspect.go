@@ -16,7 +16,7 @@ import (
 	"github.com/autarchy-ai/starchart/internal/model"
 )
 
-const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path] | -propose ID [-select KIND:PATH:OWNER]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]"
+const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | (-component ID | -edge FROM:TO) -breaks | [-edge FROM:TO] [-omit PATH:PATH... | -model path] | -propose ID [-select KIND:PATH:OWNER]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]"
 const inspectHelp = inspectUsage + "\n" +
 	"Inspect one Go build in the current module.\n" +
 	"With no query, show packages and direct imports.\n" +
@@ -41,7 +41,8 @@ const inspectHelp = inspectUsage + "\n" +
 	"  -reject-new-cycles   With -components and -base, give status 1 for a new or expanded component cycle.\n" +
 	"  -edge FROM:TO        With -components, show one dependency and its shortest return path.\n" +
 	"                       With -omit or -model, show this cycle before and after the trial.\n" +
-	"  -omit PATH:PATH      With -components, try the build without one package import.\n" +
+	"  -omit PATH:PATH      With -components, try the build without one package import. Repeat for each import.\n" +
+	"  -breaks              With -components and -component or -edge, show import sets whose removal breaks the cycle.\n" +
 	"  -propose ID          With -components, propose moves of packages or groups from component ID.\n" +
 	"  -select MOVE         With -propose, write the model with move KIND:PATH:OWNER to standard output.\n" +
 	"  -suggest             Show candidate layers, component owners and package groups from imports.\n" +
@@ -64,9 +65,10 @@ const inspectHelp = inspectUsage + "\n" +
 	"Use -components without -tests or another query. It reads architecture/model.yaml.\n" +
 	"The ratio and the groups do not show a common purpose or give a quality grade.\n" +
 	"Use only one of -component, -base, -edge and -propose.\n" +
-	"Use -reject-new-cycles to permit old cycles and reject new ones. The command writes the report first.\n" +
 	"Use only one of -omit and -model, without -component, -base or -propose. A trial changes no file.\n" +
 	"Use -select with -propose and without -json. It changes no file.\n" +
+	"Use -breaks without -omit, -model, -base or -propose. To try an option, give each of its imports to one -omit.\n" +
+	"Options are in order of package pairs and sites for this build and selection. This order does not show repair cost.\n" +
 	"Give the package with the import first in -omit. Use two package paths of this module.\n" +
 	"Set GOOS, GOARCH and CGO_ENABLED for a trial. After an edit, run starchart and the tests.\n" +
 	"For -components, write FILE with starchart inspect -components -json in the base checkout.\n" +
@@ -115,7 +117,7 @@ type inspectOptions struct {
 	impact             bool
 	pkg, head, changes string
 	baseRev, headRev   string
-	components         bool
+	components, breaks bool
 	component, base    string
 	rejectCycles       bool
 	edgeFrom, edgeTo   string
@@ -172,6 +174,7 @@ func inspectFlags(opts *inspectOptions) *flag.FlagSet {
 	flags.Func("generate", "", validFlag(&opts.generate, inputPath))
 	flags.Func("model", "", validFlag(&opts.model, inputPath))
 	flags.BoolVar(&opts.components, "components", false, "")
+	flags.BoolVar(&opts.breaks, "breaks", false, "")
 	impactFlags(flags, opts)
 	reportFlags(flags, &opts.report)
 	flags.Func("api", "", nonemptyFlag(&opts.api))
@@ -192,7 +195,11 @@ func inspectFlags(opts *inspectOptions) *flag.FlagSet {
 		if !code.InspectionSelectorPath(from) || !code.InspectionSelectorPath(to) {
 			return errInspectArguments
 		}
-		opts.trial.OmitFrom, opts.trial.OmitTo = from, to
+		pair := code.PackagePair{From: from, To: to}
+		if slices.Contains(opts.trial.Omit, pair) {
+			return errInspectArguments
+		}
+		opts.trial.Omit = append(opts.trial.Omit, pair)
 		return nil
 	})
 	flags.Func("edge", "", func(value string) error {
@@ -309,12 +316,12 @@ func validModelInput(opts inspectOptions) bool {
 
 // trying reports whether a component query has a trial.
 func (o *inspectOptions) trying() bool {
-	return o.components && (o.trial.OmitFrom != "" || o.model != "")
+	return o.components && (len(o.trial.Omit) > 0 || o.model != "")
 }
 
 // validateTrial permits one trial of the complete component report.
 func validateTrial(opts inspectOptions) error {
-	if opts.trial.OmitFrom != "" && (!opts.components || opts.model != "") {
+	if len(opts.trial.Omit) > 0 && (!opts.components || opts.model != "") {
 		return errInspectArguments
 	}
 	if opts.trying() && (opts.component != "" || opts.base != "" || opts.propose != "") {
@@ -343,10 +350,7 @@ func validImpactInputs(opts inspectOptions) bool {
 // An impact query reads a base snapshot with the same flag. The rule for new cycles
 // needs a base report.
 func validateComponentQueries(opts inspectOptions) error {
-	if opts.rejectCycles && (!opts.components || opts.base == "") {
-		return errInspectArguments
-	}
-	if opts.selectMove != (code.MoveSelection{}) && (opts.propose == "" || opts.json) {
+	if !validComponentModifiers(opts) {
 		return errInspectArguments
 	}
 	selected := 0
@@ -556,4 +560,18 @@ func inspectionLine(w io.Writer, format string, values ...any) error {
 	}
 	_, err := fmt.Fprintf(w, format, fields...)
 	return err
+}
+
+// validComponentModifiers checks options that qualify a component query.
+func validComponentModifiers(opts inspectOptions) bool {
+	if opts.breaks && (!opts.components || opts.trying() || opts.component == "" && opts.edgeFrom == "") {
+		return false
+	}
+	if opts.rejectCycles && (!opts.components || opts.base == "") {
+		return false
+	}
+	if opts.selectMove != (code.MoveSelection{}) && (opts.propose == "" || opts.json) {
+		return false
+	}
+	return true
 }

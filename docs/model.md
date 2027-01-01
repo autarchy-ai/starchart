@@ -465,7 +465,7 @@ See [Check reservation tags](check-module.md#check-reservation-tags) for the ste
 starchart [-model path] [-designs dir] [-base-model path -base-designs path] [-reservations path] [-code=false] [-fail-on-unresolved]
 starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 starchart reserve -repo owner/name -issue N [-designs dir]
-starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path] | -propose ID [-select KIND:PATH:OWNER]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | (-component ID | -edge FROM:TO) -breaks | [-edge FROM:TO] [-omit PATH:PATH... | -model path] | -propose ID [-select KIND:PATH:OWNER]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 ```
 
 All forms use the module root as the working directory.
@@ -495,7 +495,7 @@ Module checks and `reserve` also accept a leading `./`, a trailing separator and
 
 ## Inspection
 
-`starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path] | -propose ID [-select KIND:PATH:OWNER]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]` reads one active build without design records.
+`starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | (-component ID | -edge FROM:TO) -breaks | [-edge FROM:TO] [-omit PATH:PATH... | -model path] | -propose ID [-select KIND:PATH:OWNER]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]` reads one active build without design records.
 
 Only `-components`, `-api`, `-suggest -model path`, `-generate FILE -model path` and `-snapshot REVISION -model path` read an architecture model.
 With `-model path`, `-components` reads a second model for a [trial](#component-trial).
@@ -509,7 +509,7 @@ It does not combine files from other targets as the ordinary checker does.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-tests` | `false` | Include separate test variants. |
-| `-json` | `false` | Write compact JSON. Component reports, component comparisons and component trials have version `"4"`. Path reports, ownership reports, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
+| `-json` | `false` | Write compact JSON. Component reports, component comparisons and component trials have version `"4"`. A trial with multiple omissions has version `"5"`. Path reports, ownership reports, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
 | `-symbol` | Empty | Select a declaration and its uses in this module. With `-impact`, propose a change to one exported function, method or type. |
 | `-callers` | Empty | Show the direct calls that lead to a [function or method](#call-queries). |
 | `-callees` | Empty | Show the direct calls that start at a function or method. |
@@ -522,7 +522,8 @@ It does not combine files from other targets as the ordinary checker does.
 | `-base` | Empty | Show the changes since the component report in this file, with the changed import sites. Requires `-components`. With `-impact`, read the base snapshot from this file. |
 | `-reject-new-cycles` | `false` | Give status `1` for a [new or expanded component cycle](#component-comparison). Requires `-components` and `-base`. |
 | `-edge` | Empty | Show one component dependency and its return path. Requires `-components` and `FROM:TO`. With a trial, select the cycle. |
-| `-omit` | Empty | Try the build without the imports of the second package in the first package. Requires `-components` and `PATH:PATH`. |
+| `-breaks` | `false` | Find [sets of imports](#component-breaks) that break a cycle. Requires `-components` and either `-component` or `-edge`. |
+| `-omit` | Empty | Repeat for each different package pair. Try the build without the imports of the second package in the first package. Requires `-components` and `PATH:PATH`. |
 | `-propose` | Empty | Propose moves of packages or connected groups from one component. Requires `-components` and a component ID. |
 | `-select` | Empty | Write the model with one proposed move `KIND:PATH:OWNER` to standard output. Requires `-propose` and does not permit `-json`. |
 | `-suggest` | `false` | Show candidate layers, component owners and package groups from imports. |
@@ -539,9 +540,9 @@ It does not combine files from other targets as the ordinary checker does.
 | `-bind` | None | Revision of one selected module as a [binding](system.md#report-and-binding). Requires `-report`. Repeat for each module. |
 | `-api` | Empty | Print the actual Go interfaces for this API configuration ID. Does not permit `-tests`, `-json` or another query. |
 
-All seven Boolean flags accept explicit values.
+All eight Boolean flags accept explicit values.
 All flags accept any order, one or two hyphens, and repetition.
-The last value applies.
+The last value applies, except that each `-bind` adds one binding and each `-omit` adds one pair.
 
 `--` or the first operand ends flag processing.
 Without `-path`, no operands are valid.
@@ -559,11 +560,13 @@ A syntax error in any occurrence gives status 2 before file access.
 
 The command rejects `-path` with `-symbol`, `-callers`, `-callees`, `-to`, `-type` or `-interface` before the load.
 It also rejects `-components` with `-tests` or another query.
-Only one of `-component`, `-base` and `-edge` is valid, and none of them permits an empty value.
+Only one of `-component`, `-base`, `-edge` and `-propose` is valid, and none of them permits an empty value.
 
 `-reject-new-cycles` is valid only with `-components` and `-base`.
 
-Only one of `-omit` and `-model` is valid with `-components`. The command rejects both with `-component` and `-base`.
+The command rejects `-breaks` with `-omit`, `-model`, `-base` or `-propose`. A duplicate pair in `-omit` is a usage error.
+
+Only one of `-omit` and `-model` is valid with `-components`. The command rejects both with `-component`, `-base` and `-propose`.
 
 The command rejects `-snapshot` and `-impact` with `-tests` or another query.
 `-impact` requires exactly one of `-package`, `-symbol`, and `-head` with `-revisions` and `-changes`.
@@ -1388,6 +1391,33 @@ Each of these conditions gives status `1` and no report, in addition to the cond
 
 The [comparison design](../architecture/component-comparison.md) defines the complete contract.
 
+### Component breaks
+
+The `-breaks` query uses the same complete production build as a [trial](#component-trial).
+The JSON report has `query` equal to `"component-breaks"` and `version` equal to `"1"`.
+
+| Field | Value |
+| --- | --- |
+| `scope`, `gaps`, `testSupport`, `unevaluated` | The build and limits of the trial. |
+| `selection` | `component` or the dependency from `from` to `to`. Other fields are null. |
+| `search` | The number of sets examined, the set limit, the option limit and `complete`. |
+| `findings` | All direct findings before the trial. |
+| `path` | One closed path through the selection, or an empty list for no cycle. |
+| `omissions` | Each pair on that path once, with its sites, the result `breaks` and one `remaining` path if the cycle stays. |
+| `options` | Each set with its `pairs` and `sites` counts, dependencies to `remove`, remaining `cycles` and changes to `findings`. |
+
+Each removed dependency gives all package pairs and source sites. Each remaining path of an omission shows one supporting pair per dependency.
+
+The trial gives all remaining cycles, including cycles outside the selection. Findings outside the changes stay the same.
+
+The order is by number of pairs, then number of sites, then dependencies in report order.
+The search examines at most 1000 sets because the number of sets can increase exponentially.
+It gives at most 10 options because each option includes cycles and findings.
+
+If sets remain, `complete` is false. The order does not measure the cost of a code change.
+
+See the [search design](../architecture/component-breaks.md) for the algorithm, fields and text format.
+
 ### Component trial
 
 `-components` with `-omit PATH:PATH` or `-model path` compares two views of one production build.
@@ -1406,7 +1436,11 @@ It must have the `version`, `module` and `test_support` of the current model.
 
 It must give each production package a component. This rule excludes test support packages.
 
-The JSON report has the fields of a [component comparison](#component-comparison), with the `query` value `"component-trial"` and version `"4"`.
+The JSON report has the fields of a [component comparison](#component-comparison), with the `query` value `"component-trial"` and version `"4"` for one omission or a model.
+
+For two or more omissions, version `"5"` adds `pairs` to the assumption. Both `omitted` and `model` are null.
+The list gives the imports with sites in package pair order.
+
 `base` is the first view and `current` is the second view.
 The `changed` list of `imports` is always empty.
 
@@ -1415,7 +1449,7 @@ These fields follow in the order below.
 | Report element | Fields |
 | --- | --- |
 | Report | `assumption`, `unevaluated`, `support`, `cycle`, `permissions`, `restrictions`, `findings`. |
-| Assumption | `omitted` with the package import and its sites, or `model` with the path. The other field is `null`. |
+| Assumption | In version 4, `omitted` with the package import and its sites, or `model` with the path. The other field is `null`. |
 | Support | `from`, `to`, `added`, `removed` with package imports. |
 | Cycle | `from`, `to`, `before`, `after`. The value is `null` without `-edge`. |
 | Before, after | `found`, `sites`, `forwardPath`, `returnPath`. |
