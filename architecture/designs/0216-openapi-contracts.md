@@ -21,7 +21,7 @@ Thus no other layer uses the types of the library.
 
 The layers, the components and their dependencies stay the same.
 The [detailed design](../system-boundaries.md#service-operations) specifies the checks.
-[Decision 0027](../../docs/decisions/0027-service-operation-contracts.md) gives the reasons for the library.
+[Decision 0028](../../docs/decisions/0028-service-operation-contracts.md) gives the reasons for the library.
 
 ## Alternatives
 

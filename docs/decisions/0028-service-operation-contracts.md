@@ -1,4 +1,4 @@
-# 0027: Check declared service operations against a local OpenAPI contract
+# 0028: Check declared service operations against a local OpenAPI contract
 
 Date: 2026-12-31.
 

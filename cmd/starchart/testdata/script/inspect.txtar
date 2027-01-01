@@ -81,7 +81,7 @@ package "example.com/m/z" "z" "production" null
 -- inventory.json --
 {"version":"1","scope":{"module":"example.com/m","goVersion":"$GOVERSION","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"gaps":[],"packages":[{"path":"example.com/m","name":"m","variant":"production","forTest":null,"files":[{"path":"p.go","imports":[{"path":"example.com/m/z","kind":"main","module":"example.com/m","replacement":"none","line":2,"column":10}]}]},{"path":"example.com/m/z","name":"z","variant":"production","forTest":null,"files":[{"path":"z/z.go","imports":[]}]}]}
 -- help.txt --
-usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path] | -propose ID [-select KIND:PATH:OWNER]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 Inspect one Go build in the current module.
 With no query, show packages and direct imports.
   -tests               Include separate test variants for inventory, -symbol, -callers, -callees, -interface, -path, -suggest or -report.
@@ -106,6 +106,8 @@ With no query, show packages and direct imports.
   -edge FROM:TO        With -components, show one dependency and its shortest return path.
                        With -omit or -model, show this cycle before and after the trial.
   -omit PATH:PATH      With -components, try the build without one package import.
+  -propose ID          With -components, propose moves of packages or groups from component ID.
+  -select MOVE         With -propose, write the model with move KIND:PATH:OWNER to standard output.
   -suggest             Show candidate layers, component owners and package groups from imports.
   -generate FILE       Write a model from the decisions in FILE. Write the permission proposals to standard error.
   -model path          With -suggest, compare the packages with a local model.
@@ -125,9 +127,10 @@ With no query, show packages and direct imports.
   -api ID              Print the actual Go interfaces for one API configuration of the model.
 Use -components without -tests or another query. It reads architecture/model.yaml.
 The ratio and the groups do not show a common purpose or give a quality grade.
-Use only one of -component, -base and -edge.
+Use only one of -component, -base, -edge and -propose.
 Use -reject-new-cycles to permit old cycles and reject new ones. The command writes the report first.
-Use only one of -omit and -model, without -component or -base. A trial changes no file.
+Use only one of -omit and -model, without -component, -base or -propose. A trial changes no file.
+Use -select with -propose and without -json. It changes no file.
 Give the package with the import first in -omit. Use two package paths of this module.
 Set GOOS, GOARCH and CGO_ENABLED for a trial. After an edit, run starchart and the tests.
 For -components, write FILE with starchart inspect -components -json in the base checkout.

@@ -76,6 +76,9 @@ See [Compare component dependencies](docs/check-module.md#compare-component-depe
 To make CI reject new and larger component cycles, add `-reject-new-cycles`.
 See [Reject new component cycles in CI](docs/check-module.md#reject-new-component-cycles-in-ci).
 
+To propose package or group ownership moves for a component and compare their effects, use `starchart inspect -components -propose ID`.
+See [Propose component ownership changes](docs/check-module.md#propose-component-ownership-changes).
+
 To try an import removal or an ownership change before an edit, use `-omit` or `-model` with `-components`.
 See [Try a change before an edit](docs/check-module.md#try-a-change-before-an-edit).
 

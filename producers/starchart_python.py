@@ -30,7 +30,7 @@ import grimp
 from grimp.exceptions import GrimpException
 
 
-VERSION = "1.2.0"  # x-release-please-version
+VERSION = "1.2.1"  # x-release-please-version
 
 UNIT = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 REVISION = re.compile(r"(?!0+\Z)(?:[0-9a-f]{40}|[0-9a-f]{64})")

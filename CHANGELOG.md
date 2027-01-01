@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.2.1](https://github.com/autarchy-ai/starchart/compare/v1.2.0...v1.2.1) (2026-12-31)
+
+
+### Bug Fixes
+
+* scan numbered Python migration modules ([a698185](https://github.com/autarchy-ai/starchart/commit/a698185021069b616d40eed9aaf138e6bbcd679a))
+* scan numbered Python migration modules ([#252](https://github.com/autarchy-ai/starchart/issues/252)) ([27445bb](https://github.com/autarchy-ai/starchart/commit/27445bbe9f5ddc0dc90f93cb3fd7280357485bbc))
+
 ## [1.2.0](https://github.com/autarchy-ai/starchart/compare/v1.1.0...v1.2.0) (2026-12-30)
 
 

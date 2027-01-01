@@ -1,7 +1,7 @@
 # System interface checks
 
 This design specifies the local comparison in [decision 0016](../docs/decisions/0016-system-boundaries.md).
-It also specifies the operation checks in [decision 0027](../docs/decisions/0027-service-operation-contracts.md).
+It also specifies the operation checks in [decision 0028](../docs/decisions/0028-service-operation-contracts.md).
 Each Go module keeps its own model and check result.
 
 Each local check and the system check must pass in CI.
