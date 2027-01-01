@@ -14,6 +14,7 @@ const (
 	gapRevisionMismatch   = "revision-mismatch"
 	gapUnresolvedProvider = "unresolved-provider"
 	gapInsufficientDetail = "insufficient-detail"
+	gapUnknownUnit        = "unknown-unit"
 	gapMissingScope       = "missing-scope"
 	gapScopeMismatch      = "scope-mismatch"
 	ruleMissingPermission = "missing-permission"
@@ -195,12 +196,18 @@ type systemChecker struct {
 	pythonParents   map[string]bool
 }
 
-// CheckSystem compares already validated local evidence. It never loads code.
+// Expected is the independent CI input for the reports. The key is the unit ID.
 // Nil scopes request no check of the build scopes. Otherwise each unit needs an
 // expected scope, and a nil entry stands for a value that the caller rejected.
+type Expected struct {
+	Revisions map[string]string
+	Scopes    map[string]*model.BuildScope
+}
+
+// CheckSystem compares already validated local evidence. It never loads code.
 // The key of a contract is the service reference of its interface. A nil
 // contract is an invalid input that already has an input gap.
-func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportReport, expected map[string]string, scopes map[string]*model.BuildScope, bindings []model.Binding, contracts map[string]*model.Contract, inputGaps ...Gap) SystemResult {
+func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportReport, expected Expected, bindings []model.Binding, contracts map[string]*model.Contract, inputGaps ...Gap) SystemResult {
 	c := systemChecker{policy: s, result: NewSystemResult(), units: map[string]model.Unit{}, reports: map[string]model.ImportReport{}, bindings: map[string]model.Binding{}, used: map[string]bool{}, blocked: map[string]bool{}, invalidBindings: map[string]bool{}, seen: map[resultKey]bool{}, public: map[string]model.Interface{}, grants: map[model.Grant]bool{}}
 	if s == nil || s.Validate() != nil {
 		c.addGap(model.RuleInvalidModel, "")
@@ -215,7 +222,7 @@ func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportRep
 		}
 		count += len(r.Imports)
 	}
-	if len(inputGaps)+declared > model.ResultLimit-1 || len(reports) > model.ResultLimit || len(bindings) > model.ResultLimit || len(expected) > model.ResultLimit || len(scopes) > model.ResultLimit {
+	if len(inputGaps)+declared > model.ResultLimit-1 || len(reports) > model.ResultLimit || len(bindings) > model.ResultLimit || len(expected.Revisions) > model.ResultLimit || len(expected.Scopes) > model.ResultLimit {
 		c.addGap(model.RuleResourceLimit, "")
 		return c.result
 	}
@@ -226,7 +233,7 @@ func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportRep
 		}
 	}
 	c.indexPolicy()
-	c.indexReports(reports, expected, scopes)
+	c.indexReports(reports, expected)
 	c.indexBindings(bindings)
 	c.compareReports(ctx)
 	c.compareOperations(contracts)
@@ -268,30 +275,30 @@ func (c *systemChecker) addGap(rule, unit string) {
 }
 
 func (c *systemChecker) block(rule, unit string) { c.addGap(rule, unit); c.blocked[unit] = true }
-func (c *systemChecker) indexReports(reports []model.ImportReport, expected map[string]string, scopes map[string]*model.BuildScope) {
-	for id := range expected {
+func (c *systemChecker) indexReports(reports []model.ImportReport, expected Expected) {
+	for id := range expected.Revisions {
 		if _, ok := c.units[id]; !ok {
-			c.addGap("unknown-unit", "")
+			c.addGap(gapUnknownUnit, "")
 		}
 	}
 	for _, r := range reports {
-		c.indexReport(r, expected)
+		c.indexReport(r, expected.Revisions)
 	}
 	for _, u := range c.policy.Units {
-		if _, ok := expected[u.ID]; !ok {
+		if _, ok := expected.Revisions[u.ID]; !ok {
 			c.block("missing-expectation", u.ID)
 		}
 		if _, ok := c.reports[u.ID]; !ok {
 			c.block("missing-report", u.ID)
 		}
 	}
-	if scopes != nil {
-		c.checkScopes(scopes)
+	if expected.Scopes != nil {
+		c.checkScopes(expected.Scopes)
 	}
 	for _, u := range c.policy.Units {
 		if !c.blocked[u.ID] {
 			r := c.reports[u.ID]
-			addResult(c, "report", &c.result.Reports, ReportInfo{Unit: r.Unit, Revision: r.Revision, Producer: r.Producer, Scope: r.Scope, ExpectedScope: scopes[u.ID], Coverage: r.Coverage})
+			addResult(c, "report", &c.result.Reports, ReportInfo{Unit: r.Unit, Revision: r.Revision, Producer: r.Producer, Scope: r.Scope, ExpectedScope: expected.Scopes[u.ID], Coverage: r.Coverage})
 		}
 	}
 }
@@ -300,7 +307,7 @@ func (c *systemChecker) indexReports(reports []model.ImportReport, expected map[
 func (c *systemChecker) checkScopes(scopes map[string]*model.BuildScope) {
 	for id := range scopes {
 		if _, ok := c.units[id]; !ok {
-			c.addGap("unknown-unit", "")
+			c.addGap(gapUnknownUnit, "")
 		}
 	}
 	for _, u := range c.policy.Units {
@@ -507,7 +514,7 @@ func (c *systemChecker) compareReports(ctx context.Context) {
 func (c *systemChecker) indexReport(r model.ImportReport, expected map[string]string) {
 	u, ok := c.units[r.Unit]
 	if !ok {
-		c.addGap("unknown-unit", "")
+		c.addGap(gapUnknownUnit, "")
 		return
 	}
 	if _, ok := c.reports[r.Unit]; ok {

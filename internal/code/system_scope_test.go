@@ -27,7 +27,7 @@ func checkScoped(t *testing.T, change func(reports []model.ImportReport, scopes 
 	shop, stock, tool := goScope(), goScope(), pythonScope()
 	scopes := map[string]*model.BuildScope{"shop": &shop, "stock": &stock, "tool": &tool}
 	change(r, scopes)
-	return CheckSystem(t.Context(), s, r, e, scopes, b, nil)
+	return CheckSystem(t.Context(), s, r, Expected{Revisions: e, Scopes: scopes}, b, nil)
 }
 
 func gapRules(r SystemResult) []string {
@@ -70,7 +70,7 @@ func TestSystemScopeBlocksOperations(t *testing.T) {
 			scopes[unit].GOOS = "windows"
 			want, rules = 0, []string{"scope-mismatch " + unit}
 		}
-		got := CheckSystem(t.Context(), s, r, e, scopes, b, contracts)
+		got := CheckSystem(t.Context(), s, r, Expected{Revisions: e, Scopes: scopes}, b, contracts)
 		if len(got.Requirements) != want || len(got.Findings) != 0 || !slices.Equal(gapRules(got), rules) {
 			t.Errorf("mismatch of %q: %+v", unit, got)
 		}

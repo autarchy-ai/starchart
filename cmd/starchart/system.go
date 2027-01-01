@@ -128,7 +128,7 @@ func readSystem(ctx context.Context, opts systemOptions, reader *systemReader) c
 	scopes := systemScopes(opts.scopes, units, reader, &result)
 	bindings := systemBindings(opts.bindings, reader, &result)
 	contracts := systemContracts(ctx, contractTime, opts.contracts, policy, reader, files, &result)
-	return code.CheckSystem(ctx, policy, reports, expected, scopes, bindings, contracts, result.Gaps...)
+	return code.CheckSystem(ctx, policy, reports, code.Expected{Revisions: expected, Scopes: scopes}, bindings, contracts, result.Gaps...)
 }
 
 func systemExpectations(args []string, units map[string]bool, result *code.SystemResult) map[string]string {

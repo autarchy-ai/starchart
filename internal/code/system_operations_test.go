@@ -44,7 +44,7 @@ func TestCheckSystemOperations(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s, r, e, b, contracts := operationInputs()
 			tc.change(s, contracts)
-			got := CheckSystem(t.Context(), s, r, e, nil, b, contracts)
+			got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts)
 			want := Requirement{Consumer: "shop", Provider: "stock", ConsumerRevision: e["shop"], ProviderRevision: e["stock"], Interface: "http", Contract: stockContract, ContractRevision: contracts[stockContract].Revision, Operation: tc.operation, Decision: "allow"}
 			if tc.rule != "" {
 				want.Decision = "deny"
@@ -92,7 +92,7 @@ func TestContractGapKeepsImportDecisions(t *testing.T) {
 				contracts[stockContract] = nil
 				input.AddContractGap(rule, "stock", stockContract)
 			}
-			got := CheckSystem(t.Context(), s, r, e, nil, b, contracts, input.Gaps...)
+			got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts, input.Gaps...)
 			if got.OK() || len(got.Gaps) != 1 || got.Gaps[0].Rule != rule || got.Gaps[0].Provider != "stock" || got.Gaps[0].Contract != stockContract || got.Gaps[0].Unit != "" {
 				t.Fatalf("gaps: %+v", got.Gaps)
 			}
@@ -107,7 +107,7 @@ func TestOperationsNeedUnitEvidence(t *testing.T) {
 	for _, unit := range []string{"shop", "stock"} {
 		s, r, e, b, contracts := operationInputs()
 		delete(e, unit)
-		if got := CheckSystem(t.Context(), s, r, e, nil, b, contracts); got.OK() || len(got.Requirements) != 0 || len(got.Findings) != 0 {
+		if got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts); got.OK() || len(got.Requirements) != 0 || len(got.Findings) != 0 {
 			t.Fatalf("decision without evidence of %s: %+v", unit, got)
 		}
 	}
@@ -117,7 +117,7 @@ func TestOpaqueLinkHasNoDecision(t *testing.T) {
 	s, r, e, b, contracts := operationInputs()
 	s.Services[0].Operations = nil
 	s.Permissions = s.Permissions[:1]
-	got := CheckSystem(t.Context(), s, r, e, nil, b, contracts)
+	got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts)
 	data, err := json.Marshal(got)
 	if err != nil || !got.OK() || len(got.Services) != 1 || !strings.Contains(string(data), `"requirements":[]`) {
 		t.Fatalf("opaque link: %s %v", data, err)
@@ -127,7 +127,7 @@ func TestOpaqueLinkHasNoDecision(t *testing.T) {
 func TestServicePermissionGivesNoImport(t *testing.T) {
 	s, r, e, b, contracts := operationInputs()
 	s.Permissions = s.Permissions[1:]
-	got := CheckSystem(t.Context(), s, r, e, nil, b, contracts)
+	got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts)
 	if len(got.Findings) != 1 || got.Findings[0].Rule != "missing-permission" || got.Findings[0].Observation.Interface != "read" {
 		t.Fatalf("findings: %+v", got.Findings)
 	}
@@ -135,7 +135,7 @@ func TestServicePermissionGivesNoImport(t *testing.T) {
 
 func TestSystemVersion1Unchanged(t *testing.T) {
 	s, r, e, b := systemInputs()
-	got := CheckSystem(t.Context(), s, r, e, nil, b, nil)
+	got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, nil)
 	got.Normalize()
 	data, err := json.Marshal(got)
 	if err != nil || got.Version != "1" || strings.Contains(string(data), "requirement") || strings.Contains(string(data), "contract\"") {
@@ -153,7 +153,7 @@ func TestOperationLimits(t *testing.T) {
 			contracts[stockContract].Operations[id] = true
 		}
 		s.Interfaces[1].Operations = s.Services[0].Operations
-		got := CheckSystem(t.Context(), s, r, e, nil, b, contracts)
+		got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, b, contracts)
 		// The other four entries are two reports, one import and one service.
 		if complete := n <= model.ResultLimit-4; got.OK() != complete || complete && len(got.Requirements) != n {
 			t.Fatalf("%d operations: %d requirements, gaps %+v", n, len(got.Requirements), got.Gaps)
