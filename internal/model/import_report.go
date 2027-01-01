@@ -29,7 +29,9 @@ type Producer struct {
 
 // BuildScope records the producer configuration, never the comparison host.
 type BuildScope struct {
-	Language    string   `json:"language"`
+	Language string `json:"language"`
+	// GoVersion is empty in reports of older producers. The Go release sets build tags such as go1.27.
+	GoVersion   string   `json:"goVersion,omitempty"`
 	GOOS        string   `json:"goos,omitempty"`
 	GOARCH      string   `json:"goarch,omitempty"`
 	Tags        []string `json:"tags,omitempty"`
@@ -181,6 +183,23 @@ func ParseBinding(data []byte) (*Binding, error) {
 	return &b, nil
 }
 
+// ParseScope accepts only a scope with all build settings of its language.
+// The report schema permits a Go scope without a version for older producers, but an expected scope needs it.
+func ParseScope(data []byte) (*BuildScope, error) {
+	var s BuildScope
+	doc, err := strictJSON(data, ScopeLimit, &s)
+	if err != nil {
+		if err.Error() == RuleResourceLimit {
+			return nil, err
+		}
+		return nil, invalid(RuleInvalidScope)
+	}
+	if v, err := schema.ValidateScope(doc); err != nil || len(v) > 0 || s.Language == "go" && s.GoVersion == "" {
+		return nil, invalid(RuleInvalidScope)
+	}
+	return &s, nil
+}
+
 // MarshalJSON preserves the exact language-specific scope, including empty Go tags.
 func (s BuildScope) MarshalJSON() ([]byte, error) {
 	if s.Language == "go" {
@@ -189,13 +208,14 @@ func (s BuildScope) MarshalJSON() ([]byte, error) {
 			tags = []string{}
 		}
 		return json.Marshal(struct {
-			Language string   `json:"language"`
-			GOOS     string   `json:"goos"`
-			GOARCH   string   `json:"goarch"`
-			Tags     []string `json:"tags"`
-			Cgo      *bool    `json:"cgo"`
-			Tests    bool     `json:"tests"`
-		}{s.Language, s.GOOS, s.GOARCH, tags, s.Cgo, s.Tests})
+			Language  string   `json:"language"`
+			GoVersion string   `json:"goVersion,omitempty"`
+			GOOS      string   `json:"goos"`
+			GOARCH    string   `json:"goarch"`
+			Tags      []string `json:"tags"`
+			Cgo       *bool    `json:"cgo"`
+			Tests     bool     `json:"tests"`
+		}{s.Language, s.GoVersion, s.GOOS, s.GOARCH, tags, s.Cgo, s.Tests})
 	}
 	return json.Marshal(struct {
 		Language    string `json:"language"`

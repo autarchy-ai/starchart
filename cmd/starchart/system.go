@@ -17,19 +17,22 @@ import (
 const (
 	inputErrorRule     = "input-error"
 	duplicateInputRule = "duplicate-input"
-	systemUsage        = "usage: starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]... [-contract REFERENCE=FILE]..."
+	systemUsage        = "usage: starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-expect-scope UNIT=JSON]... [-bind JSON]... [-contract REFERENCE=FILE]..."
 	// contractTime limits the work for all contracts together, because the size
 	// of a document does not limit the time to resolve its references.
 	contractTime = 10 * time.Second
 )
 
 const systemHelp = `usage: starchart system -model FILE [-format text|json]
-  [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]...
+  [-report UNIT=FILE]... [-expect UNIT=REV]... [-expect-scope UNIT=JSON]... [-bind JSON]...
   [-contract REFERENCE=FILE]...
 -model FILE: version 1 or 2 system model (required)
 -format text|json: output format (default text)
 -report UNIT=FILE: local import report for each unit
 -expect UNIT=REV: independent expected checkout revision for each unit
+-expect-scope UNIT=JSON: independent expected build scope for each unit
+  The value is the scope object of an import report, with all settings.
+  If one unit has a value, each unit must have one.
 -bind JSON: independent exact dependency selection and provider revision
 -contract REFERENCE=FILE: local OpenAPI 3.0 or 3.1 document for each service
   interface with operations
@@ -43,8 +46,8 @@ Exit 2: help or usage error. Results use stdout; operational errors use stderr.
 `
 
 type systemOptions struct {
-	model, format                          string
-	reports, expected, bindings, contracts []string
+	model, format                                  string
+	reports, expected, scopes, bindings, contracts []string
 }
 
 func parseSystem(args []string) (systemOptions, bool) {
@@ -64,7 +67,7 @@ func parseSystem(args []string) (systemOptions, bool) {
 	}
 	flags.Func("model", "model", singleton(&opts.model))
 	flags.Func("format", "format", singleton(&opts.format))
-	for name, dst := range map[string]*[]string{"report": &opts.reports, "expect": &opts.expected, "bind": &opts.bindings, "contract": &opts.contracts} {
+	for name, dst := range map[string]*[]string{"report": &opts.reports, "expect": &opts.expected, "expect-scope": &opts.scopes, "bind": &opts.bindings, "contract": &opts.contracts} {
 		flags.Func(name, name, func(v string) error { *dst = append(*dst, v); return nil })
 	}
 	err := flags.Parse(args)
@@ -122,9 +125,10 @@ func readSystem(ctx context.Context, opts systemOptions, reader *systemReader) c
 	expected := systemExpectations(opts.expected, units, &result)
 	files := map[string]bool{opts.model: true}
 	reports := systemReports(ctx, opts.reports, reader, units, files, &result)
+	scopes := systemScopes(opts.scopes, units, reader, &result)
 	bindings := systemBindings(opts.bindings, reader, &result)
 	contracts := systemContracts(ctx, contractTime, opts.contracts, policy, reader, files, &result)
-	return code.CheckSystem(ctx, policy, reports, expected, bindings, contracts, result.Gaps...)
+	return code.CheckSystem(ctx, policy, reports, code.Expected{Revisions: expected, Scopes: scopes}, bindings, contracts, result.Gaps...)
 }
 
 func systemExpectations(args []string, units map[string]bool, result *code.SystemResult) map[string]string {
@@ -151,13 +155,8 @@ func systemReports(ctx context.Context, args []string, reader *systemReader, uni
 	reports := []model.ImportReport{}
 	seen := map[string]bool{}
 	for _, arg := range args {
-		id, name, ok := strings.Cut(arg, "=")
-		if !ok || !model.ValidUnitID(id) {
-			result.AddGap(inputErrorRule, "")
-			continue
-		}
-		if !units[id] {
-			result.AddGap("unknown-unit", "")
+		id, name, ok := unitArgument(arg, units, result)
+		if !ok {
 			continue
 		}
 		if seen[id] || files[name] {
@@ -172,6 +171,52 @@ func systemReports(ctx context.Context, args []string, reader *systemReader, uni
 		}
 	}
 	return reports
+}
+
+// unitArgument splits UNIT=VALUE and accepts only a declared unit.
+func unitArgument(arg string, units map[string]bool, result *code.SystemResult) (id, value string, ok bool) {
+	id, value, ok = strings.Cut(arg, "=")
+	if !ok || !model.ValidUnitID(id) {
+		result.AddGap(inputErrorRule, "")
+		return "", "", false
+	}
+	if !units[id] {
+		result.AddGap("unknown-unit", "")
+		return "", "", false
+	}
+	return id, value, true
+}
+
+// systemScopes returns nil if the run requests no check of the build scopes.
+// A nil entry marks a unit with a rejected value.
+func systemScopes(args []string, units map[string]bool, reader *systemReader, result *code.SystemResult) map[string]*model.BuildScope {
+	if len(args) == 0 {
+		return nil
+	}
+	scopes := map[string]*model.BuildScope{}
+	for _, arg := range args {
+		id, value, ok := unitArgument(arg, units, result)
+		if !ok {
+			continue
+		}
+		if _, ok := scopes[id]; ok {
+			result.AddGap(duplicateInputRule, id)
+			continue
+		}
+		scopes[id] = nil
+		reader.total += len(value)
+		if reader.total > model.AggregateLimit {
+			result.AddGap(model.RuleResourceLimit, id)
+			continue
+		}
+		scope, err := model.ParseScope([]byte(value))
+		if err != nil {
+			result.AddGap(inputRule(err, model.RuleInvalidScope), id)
+			continue
+		}
+		scopes[id] = scope
+	}
+	return scopes
 }
 func systemReport(ctx context.Context, reader *systemReader, id, name string, result *code.SystemResult) *model.ImportReport {
 	data, err := reader.read(ctx, name, model.ReportLimit)

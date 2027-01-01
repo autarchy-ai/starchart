@@ -293,6 +293,10 @@ If the caller sets `GOROOT`, a second query gives the standard library that this
 An older Go command replaces `GOROOT` when it selects a toolchain, but the selected command obeys the value.
 Thus the standard library is the same before and after the selection.
 
+The Go command sets the release tags, not the installation in `GOROOT`.
+If their `VERSION` files give different versions, `goVersion` is unknown.
+It is also unknown if the settings file gives `GOROOT`, because no query can find the command.
+
 The Go command refuses to save `GOROOT`, but a user can write it in the settings file.
 `selectGo` cannot find the selected Go command then, so it changes nothing.
 An older Go command can then still fail with the general load diagnostic.

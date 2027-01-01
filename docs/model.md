@@ -593,6 +593,7 @@ The JSON version is independent of the model version.
 
 `goVersion` is the version in the `VERSION` file of the selected Go installation.
 It is not the language version in `go.mod`.
+It is unknown if `GOROOT` selects an installation with a different version than the Go command, or if the Go settings file gives `GOROOT`.
 
 `tags` is the sorted `-tags` list of the effective `GOFLAGS`. An empty list means that the build has no such tags.
 

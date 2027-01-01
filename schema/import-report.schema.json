@@ -50,6 +50,12 @@
             "language": {
               "const": "go"
             },
+            "goVersion": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512,
+              "pattern": "^go[0-9][A-Za-z0-9._+\\-]{0,61}$"
+            },
             "goos": {
               "type": "string",
               "minLength": 1,

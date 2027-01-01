@@ -6,7 +6,7 @@
 //	starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 //	starchart reserve -repo owner/name -issue N [-designs dir]
 //	starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path] | -propose ID [-select KIND:PATH:OWNER]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
-//	starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]... [-contract REFERENCE=FILE]...
+//	starchart system -model FILE [-format text|json] [-report UNIT=FILE]... [-expect UNIT=REV]... [-expect-scope UNIT=JSON]... [-bind JSON]... [-contract REFERENCE=FILE]...
 //
 // The command checks the model, design records, and Go packages. The path,
 // call path and method rules use only the active Go build. Unresolved calls of

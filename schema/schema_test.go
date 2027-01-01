@@ -524,6 +524,17 @@ func TestEmbeddedSystemFixtures(t *testing.T) {
 	}
 }
 
+func TestValidateScope(t *testing.T) {
+	scope := map[string]any{"language": "python", "interpreter": "3.14.0", "platform": "linux", "tests": true}
+	if v, err := ValidateScope(scope); err != nil || len(v) > 0 {
+		t.Fatalf("valid scope: %v %v", v, err)
+	}
+	delete(scope, "tests")
+	if v, err := ValidateScope(scope); err != nil || len(v) == 0 {
+		t.Fatalf("partial scope: %v %v", v, err)
+	}
+}
+
 func TestCachedSchemaCompilationFailure(t *testing.T) {
 	if _, err := validateCached(nil, func() (*jsonschema.Schema, error) { return nil, errors.New("compile failed") }); err == nil {
 		t.Fatal("compilation error lost")

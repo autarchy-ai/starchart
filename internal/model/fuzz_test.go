@@ -108,6 +108,21 @@ func FuzzParseDecisions(f *testing.F) {
 	})
 }
 
+func FuzzParseScope(f *testing.F) {
+	for _, n := range []int{ScopeLimit, ScopeLimit + 1} {
+		f.Add([]byte(goScopeFixture + strings.Repeat(" ", n-len(goScopeFixture))))
+	}
+	f.Add([]byte(goScopeFixture))
+	f.Add([]byte(pythonScopeFixture))
+	f.Add([]byte("null"))
+	f.Fuzz(func(t *testing.T, data []byte) {
+		s, err := ParseScope(data)
+		if (err == nil) != (s != nil) {
+			t.Fatal("ParseScope() must return either a scope or an error")
+		}
+	})
+}
+
 func FuzzParseContract(f *testing.F) {
 	for _, seed := range []string{contractFixture, contractJSON, "openapi: 3.1.0\n", "openapi: &a 3.0.3\npaths: *a\n", "", "---\n---\n", "[1, 2]\n"} {
 		f.Add([]byte(seed))

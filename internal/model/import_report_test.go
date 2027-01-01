@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json/v2"
+	"maps"
 	"strings"
 	"testing"
 )
@@ -107,6 +108,96 @@ func TestStrictReportKeysAndUnknownFields(t *testing.T) {
 	} {
 		if r, err := ParseImportReport([]byte(data)); err == nil || r != nil {
 			t.Errorf("unsafe evidence accepted: %.100q", data)
+		}
+	}
+}
+
+const goScopeFixture = `{"language":"go","goVersion":"go1.27.5","goos":"linux","goarch":"amd64","tags":["a","b"],"cgo":false,"tests":true}`
+const pythonScopeFixture = `{"language":"python","interpreter":"3.14.0","platform":"linux","tests":true}`
+
+func TestParseScope(t *testing.T) {
+	exact := goScopeFixture + strings.Repeat(" ", ScopeLimit-len(goScopeFixture))
+	for _, data := range []string{goScopeFixture, pythonScopeFixture, exact} {
+		s, err := ParseScope([]byte(data))
+		if err != nil {
+			t.Fatalf("valid scope: %v", err)
+		}
+		if raw, err := json.Marshal(s); err != nil || string(raw) != strings.TrimSpace(data) {
+			t.Fatalf("scope changed: %s %v", raw, err)
+		}
+	}
+	for _, data := range []string{
+		"", "null", "[]", "{}", goScopeFixture + "{}",
+		strings.Replace(goScopeFixture, `"goos"`, `"goos":"x","goos"`, 1),
+		strings.Replace(goScopeFixture, `"goos"`, `"\u0067oos":"x","goos"`, 1),
+		strings.Replace(goScopeFixture, `"goos"`, `"hidden":1,"goos"`, 1),
+		strings.Replace(goScopeFixture, `"goos"`, `"platform":"linux","goos"`, 1),
+		strings.Replace(goScopeFixture, "go1.27.5", "", 1), strings.Replace(goScopeFixture, `"go1.27.5"`, "null", 1),
+		strings.Replace(goScopeFixture, "go1.27.5", "1.27.5", 1), strings.Replace(goScopeFixture, "go1.27.5", "go1 x", 1),
+		strings.Replace(goScopeFixture, `"b"`, `"a"`, 1),
+		strings.Replace(goScopeFixture, `["a","b"]`, "null", 1),
+		strings.Replace(goScopeFixture, "false", "null", 1),
+		strings.Replace(goScopeFixture, "linux", `\u001b`, 1),
+		strings.Replace(pythonScopeFixture, "python", "ruby", 1),
+	} {
+		if s, err := ParseScope([]byte(data)); err == nil || s != nil || err.Error() != RuleInvalidScope {
+			t.Errorf("bad scope %.100q: %v", data, err)
+		}
+	}
+	for _, data := range []string{exact + " ", strings.Replace(goScopeFixture, "linux", strings.Repeat("x", 513), 1)} {
+		if s, err := ParseScope([]byte(data)); err == nil || s != nil || err.Error() != RuleResourceLimit {
+			t.Errorf("scope limit: %v", err)
+		}
+	}
+}
+
+// partialScopes returns the scope without each of its settings in turn.
+func partialScopes(t *testing.T, scope string) map[string]string {
+	t.Helper()
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(scope), &fields); err != nil {
+		t.Fatal(err)
+	}
+	partial := map[string]string{}
+	for name := range fields {
+		rest := maps.Clone(fields)
+		delete(rest, name)
+		raw, err := json.Marshal(rest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		partial[name] = string(raw)
+	}
+	return partial
+}
+
+func scopeReport(scope string) []byte {
+	return []byte(`{"version":"1","producer":{"name":"inventory","version":"1"},"unit":"shop","revision":"` + strings.Repeat("a", 40) + `","scope":` + scope + `,"coverage":{"status":"complete","gaps":[]},"imports":[]}`)
+}
+
+// A setting that CI omits must never look like a default value.
+func TestExpectedScopeOmitsSetting(t *testing.T) {
+	for _, scope := range []string{goScopeFixture, pythonScopeFixture} {
+		for name, partial := range partialScopes(t, scope) {
+			if s, err := ParseScope([]byte(partial)); err == nil || s != nil || err.Error() != RuleInvalidScope {
+				t.Errorf("expected scope without %s: %v", name, err)
+			}
+		}
+	}
+}
+
+func TestReportOmitsScopeSetting(t *testing.T) {
+	older := partialScopes(t, goScopeFixture)["goVersion"] // Reports of older producers omit this setting.
+	for _, scope := range []string{goScopeFixture, older, pythonScopeFixture} {
+		if _, err := ParseImportReport(scopeReport(scope)); err != nil {
+			t.Fatalf("complete report: %v", err)
+		}
+	}
+	for _, scope := range []string{older, pythonScopeFixture} {
+		for name, partial := range partialScopes(t, scope) {
+			if r, err := ParseImportReport(scopeReport(partial)); err == nil || r != nil || err.Error() != RuleInvalidReport {
+				t.Errorf("report without %s: %v", name, err)
+			}
 		}
 	}
 }
