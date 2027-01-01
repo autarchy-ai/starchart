@@ -16,7 +16,7 @@ import (
 	"github.com/autarchy-ai/starchart/internal/model"
 )
 
-const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]"
+const inspectUsage = "usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path] | -propose ID [-select KIND:PATH:OWNER]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]"
 const inspectHelp = inspectUsage + "\n" +
 	"Inspect one Go build in the current module.\n" +
 	"With no query, show packages and direct imports.\n" +
@@ -42,6 +42,8 @@ const inspectHelp = inspectUsage + "\n" +
 	"  -edge FROM:TO        With -components, show one dependency and its shortest return path.\n" +
 	"                       With -omit or -model, show this cycle before and after the trial.\n" +
 	"  -omit PATH:PATH      With -components, try the build without one package import.\n" +
+	"  -propose ID          With -components, propose moves of packages or groups from component ID.\n" +
+	"  -select MOVE         With -propose, write the model with move KIND:PATH:OWNER to standard output.\n" +
 	"  -suggest             Show candidate layers, component owners and package groups from imports.\n" +
 	"  -generate FILE       Write a model from the decisions in FILE. Write the permission proposals to standard error.\n" +
 	"  -model path          With -suggest, compare the packages with a local model.\n" +
@@ -61,9 +63,10 @@ const inspectHelp = inspectUsage + "\n" +
 	"  -api ID              Print the actual Go interfaces for one API configuration of the model.\n" +
 	"Use -components without -tests or another query. It reads architecture/model.yaml.\n" +
 	"The ratio and the groups do not show a common purpose or give a quality grade.\n" +
-	"Use only one of -component, -base and -edge.\n" +
+	"Use only one of -component, -base, -edge and -propose.\n" +
 	"Use -reject-new-cycles to permit old cycles and reject new ones. The command writes the report first.\n" +
-	"Use only one of -omit and -model, without -component or -base. A trial changes no file.\n" +
+	"Use only one of -omit and -model, without -component, -base or -propose. A trial changes no file.\n" +
+	"Use -select with -propose and without -json. It changes no file.\n" +
 	"Give the package with the import first in -omit. Use two package paths of this module.\n" +
 	"Set GOOS, GOARCH and CGO_ENABLED for a trial. After an edit, run starchart and the tests.\n" +
 	"For -components, write FILE with starchart inspect -components -json in the base checkout.\n" +
@@ -116,6 +119,8 @@ type inspectOptions struct {
 	component, base    string
 	rejectCycles       bool
 	edgeFrom, edgeTo   string
+	propose            string
+	selectMove         code.MoveSelection
 	trial              code.Trial
 	symbol, typ, iface code.Selector
 	callers, callees   code.Selector
@@ -173,6 +178,15 @@ func inspectFlags(opts *inspectOptions) *flag.FlagSet {
 	flags.Func("component", "", nonemptyFlag(&opts.component))
 	flags.Func("base", "", nonemptyFlag(&opts.base))
 	flags.BoolVar(&opts.rejectCycles, "reject-new-cycles", false, "")
+	flags.Func("propose", "", nonemptyFlag(&opts.propose))
+	flags.Func("select", "", func(value string) error {
+		sel, err := parseMoveSelection(value)
+		if err != nil {
+			return err
+		}
+		opts.selectMove = sel
+		return nil
+	})
 	flags.Func("omit", "", func(value string) error {
 		from, to, _ := strings.Cut(value, ":")
 		if !code.InspectionSelectorPath(from) || !code.InspectionSelectorPath(to) {
@@ -303,7 +317,7 @@ func validateTrial(opts inspectOptions) error {
 	if opts.trial.OmitFrom != "" && (!opts.components || opts.model != "") {
 		return errInspectArguments
 	}
-	if opts.trying() && (opts.component != "" || opts.base != "") {
+	if opts.trying() && (opts.component != "" || opts.base != "" || opts.propose != "") {
 		return errInspectArguments
 	}
 	return nil
@@ -325,15 +339,18 @@ func validImpactInputs(opts inspectOptions) bool {
 	return opts.base != "" && (proposals == 1 && given == 0 || proposals == 0 && given == 3)
 }
 
-// validateComponentQueries permits one filter, base report or edge, only with -components.
+// validateComponentQueries permits one filter, base report, edge or proposal, only with -components.
 // An impact query reads a base snapshot with the same flag. The rule for new cycles
 // needs a base report.
 func validateComponentQueries(opts inspectOptions) error {
 	if opts.rejectCycles && (!opts.components || opts.base == "") {
 		return errInspectArguments
 	}
+	if opts.selectMove != (code.MoveSelection{}) && (opts.propose == "" || opts.json) {
+		return errInspectArguments
+	}
 	selected := 0
-	for _, value := range []string{opts.component, opts.base, opts.edgeFrom} {
+	for _, value := range []string{opts.component, opts.base, opts.edgeFrom, opts.propose} {
 		if value != "" {
 			selected++
 		}
@@ -413,6 +430,7 @@ func inspectionDiagnostic(err error) string {
 		code.ErrInspectionRoot, code.ErrToolchain, code.ErrInspectionIncomplete, code.ErrInspectionNoMatch, code.ErrInspectionAmbiguous,
 		code.ErrInspectionInterface, code.ErrInspectionFunction, code.ErrInspectionSource, code.ErrInspectionTarget,
 		code.ErrComponentsEmpty, code.ErrComponentUnknown, code.ErrComponentModule, code.ErrComponentNoOwner, code.ErrComponentEdge,
+		code.ErrMoveNotFound, code.ErrProposedModelInvalid, code.ErrProposedModelChanged,
 		code.ErrPackageImport, code.ErrImportScope, code.ErrImportReport, code.ErrAPIConfiguration, code.ErrAPIEmpty, errInspectModel, errTrialModel, errDecisions, model.ErrAlias,
 	} {
 		if errors.Is(err, known) {

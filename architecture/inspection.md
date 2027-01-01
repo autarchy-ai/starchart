@@ -10,6 +10,7 @@ The [component report](#component-report-version-4) uses the inventory for the m
 [Component comparison](component-comparison.md) specifies the base report, the changes of cycles and the edge query.
 
 [Component trial](component-trial.md) specifies the trial of an import removal or a second model.
+[Component moves](component-moves.md) specifies the proposals for ownership changes.
 [Package impact](package-impact.md) specifies snapshots and the query for changed packages.
 
 [Declaration impact](declaration-impact.md) specifies the evidence for changed declarations.
@@ -30,7 +31,7 @@ The ordinary command and `reserve` keep their flags and exit status.
 The help text is as follows.
 
 ```text
-usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+usage: starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | [-edge FROM:TO] [-omit PATH:PATH | -model path] | -propose ID [-select KIND:PATH:OWNER]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 Inspect one Go build in the current module.
 With no query, show packages and direct imports.
   -tests               Include separate test variants for inventory, -symbol, -callers, -callees, -interface, -path, -suggest or -report.
@@ -55,6 +56,8 @@ With no query, show packages and direct imports.
   -edge FROM:TO        With -components, show one dependency and its shortest return path.
                        With -omit or -model, show this cycle before and after the trial.
   -omit PATH:PATH      With -components, try the build without one package import.
+  -propose ID          With -components, propose moves of packages or groups from component ID.
+  -select MOVE         With -propose, write the model with move KIND:PATH:OWNER to standard output.
   -suggest             Show candidate layers, component owners and package groups from imports.
   -generate FILE       Write a model from the decisions in FILE. Write the permission proposals to standard error.
   -model path          With -suggest, compare the packages with a local model.
@@ -74,15 +77,16 @@ With no query, show packages and direct imports.
   -api ID              Print the actual Go interfaces for one API configuration of the model.
 Use -components without -tests or another query. It reads architecture/model.yaml.
 The ratio and the groups do not show a common purpose or give a quality grade.
-Use only one of -component, -base and -edge.
-Use only one of -omit and -model, without -component or -base. A trial changes no file.
+Use only one of -component, -base, -edge and -propose.
+Use -reject-new-cycles to permit old cycles and reject new ones. The command writes the report first.
+Use only one of -omit and -model, without -component, -base or -propose. A trial changes no file.
+Use -select with -propose and without -json. It changes no file.
 Give the package with the import first in -omit. Use two package paths of this module.
 Set GOOS, GOARCH and CGO_ENABLED for a trial. After an edit, run starchart and the tests.
 For -components, write FILE with starchart inspect -components -json in the base checkout.
 Each FILE must be a regular file below the current directory. Use forward slashes.
 Use only letters, digits, _, . and - in each part of the name.
 Set GOOS, GOARCH and CGO_ENABLED to the same values for both reports.
-Use -reject-new-cycles to permit old cycles and reject new ones. The command writes the report first.
 Use -snapshot and -impact without -tests or another query. Snapshots always include tests.
 Write each snapshot with starchart inspect -snapshot REVISION in its checkout.
 Write the changed names with git diff --name-only -z --no-renames BASE HEAD.
@@ -114,7 +118,7 @@ A gap identifies a limit of the evidence.
 
 General help prints the same first line before the flag list.
 Ordinary error messages stay the same.
-A separate Go `flag.FlagSet` uses `ContinueOnError`, seven Boolean flags and twenty-one string flags.
+A separate Go `flag.FlagSet` uses `ContinueOnError`, seven Boolean flags and twenty-three string flags.
 
 All Boolean flags start at false.
 Go flag syntax permits any flag order, one or two hyphens, repeated flags and explicit Boolean values with `=`.

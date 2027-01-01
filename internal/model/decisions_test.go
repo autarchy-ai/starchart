@@ -311,3 +311,171 @@ func TestExtendInvalidDocument(t *testing.T) {
 		}
 	}
 }
+
+func TestReplacePackages(t *testing.T) {
+	doc := `# model comment
+version: 2
+module: example.com/shop
+system:
+  id: shop
+  name: Shop
+  description: Sells items.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: program
+    name: Program
+    technology: Go
+    description: The shop program.
+layers:
+  - id: internal
+    directory: internal
+    description: Internal packages.
+    uses: []
+    external: []
+components:
+  - id: api
+    containers: [program]
+    description: API component.
+    packages:
+      - example.com/shop/internal/client # keep client comment
+      - example.com/shop/internal/format # replaced comment
+      - example.com/shop/internal/types
+    depends_on: [store]
+  - id: store
+    containers: [program]
+    description: Store component.
+    packages:
+      - example.com/shop/internal/store # keep store comment
+test_modules: []
+rules: []
+`
+	got, err := ReplacePackages([]byte(doc),
+		Component{ID: "api", Packages: []string{"example.com/shop/internal/client"}},
+		Component{ID: "store", Packages: []string{"example.com/shop/internal/format", "example.com/shop/internal/store", "example.com/shop/internal/types"}},
+	)
+	if err != nil {
+		t.Fatalf("ReplacePackages() error = %v", err)
+	}
+	text := string(got)
+	for _, want := range []string{"# model comment", "# keep client comment", "# keep store comment"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("ReplacePackages() missing %q in:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "# replaced comment") {
+		t.Errorf("ReplacePackages() kept comment on moved entry:\n%s", text)
+	}
+	parsed := mustParse(t, text)
+	if findings := Validate(parsed, "model.yaml"); len(findings) != 0 {
+		t.Errorf("Validate() = %v", findings)
+	}
+	if diff := cmp.Diff([]string{"example.com/shop/internal/client"}, parsed.Components[0].Packages); diff != "" {
+		t.Errorf("api packages diff:\n%s", diff)
+	}
+	if diff := cmp.Diff([]string{"example.com/shop/internal/format", "example.com/shop/internal/store", "example.com/shop/internal/types"}, parsed.Components[1].Packages); diff != "" {
+		t.Errorf("store packages diff:\n%s", diff)
+	}
+	if data, err := ReplacePackages([]byte(doc), Component{ID: "missing", Packages: []string{"example.com/shop/internal/store"}}); err == nil || data != nil {
+		t.Errorf("ReplacePackages(missing) = %s, %v, want error", data, err)
+	}
+}
+
+func TestReplacePackagesAlias(t *testing.T) {
+	shared := `version: 2
+module: example.com/shop
+system: {id: shop, name: Shop, description: Sells items.}
+layers:
+  - {id: root, directory: ., description: Root., uses: &none [], external: *none}
+components:
+  - {id: api, containers: [p], description: API., packages: [example.com/shop]}
+`
+	if data, err := ReplacePackages([]byte(shared), Component{ID: "api", Packages: []string{"example.com/shop/a"}}); !errors.Is(err, ErrAlias) || data != nil {
+		t.Errorf("ReplacePackages() = %s, %v, want ErrAlias", data, err)
+	}
+}
+
+func TestReplacePackagesFlowComments(t *testing.T) {
+	doc := `version: 2
+module: example.com/shop
+system: {id: shop, name: Shop, description: Sells items.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: program, name: Program, technology: Go, description: The shop program.}
+layers:
+  - {id: internal, directory: internal, description: Internal., uses: [], external: []}
+components:
+  - id: api
+    containers: [program]
+    description: API.
+    packages: [example.com/shop/internal/client, example.com/shop/internal/format, example.com/shop/internal/types] # api packages note
+  - id: store
+    containers: [program]
+    description: Store.
+    packages: [example.com/shop/internal/store] # store owns persistence
+test_modules: []
+rules: []
+`
+	got, err := ReplacePackages([]byte(doc),
+		Component{ID: "api", Packages: []string{"example.com/shop/internal/client"}},
+		Component{ID: "store", Packages: []string{"example.com/shop/internal/store", "example.com/shop/internal/format", "example.com/shop/internal/types"}},
+	)
+	if err != nil {
+		t.Fatalf("ReplacePackages() error = %v", err)
+	}
+	text := string(got)
+	for _, want := range []string{"# api packages note", "# store owns persistence"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("ReplacePackages() dropped flow-list comment %q:\n%s", want, text)
+		}
+	}
+	if findings := Validate(mustParse(t, text), "model.yaml"); len(findings) != 0 {
+		t.Errorf("Validate() = %v", findings)
+	}
+}
+
+func TestReplacePackagesKeyComment(t *testing.T) {
+	doc := `version: 2
+module: example.com/shop
+system: {id: shop, name: Shop, description: Sells items.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: program, name: Program, technology: Go, description: The shop program.}
+layers:
+  - {id: internal, directory: internal, description: Internal., uses: [], external: []}
+components:
+  - id: api
+    containers: [program]
+    description: API.
+    packages: # api note
+      - example.com/shop/internal/client
+      - example.com/shop/internal/format
+      - example.com/shop/internal/types
+  - id: store
+    containers: [program]
+    description: Store.
+    packages:
+      - example.com/shop/internal/store
+test_modules: []
+rules: []
+`
+	got, err := ReplacePackages([]byte(doc),
+		Component{ID: "api", Packages: []string{"example.com/shop/internal/client"}},
+		Component{ID: "store", Packages: []string{"example.com/shop/internal/store", "example.com/shop/internal/format", "example.com/shop/internal/types"}},
+	)
+	if err != nil {
+		t.Fatalf("ReplacePackages() error = %v", err)
+	}
+	text := string(got)
+	if !strings.Contains(text, "packages: # api note") {
+		t.Errorf("ReplacePackages() moved or dropped key comment:\n%s", text)
+	}
+	if strings.Contains(text, "id: store # api note") {
+		t.Errorf("ReplacePackages() attached api comment to store:\n%s", text)
+	}
+}

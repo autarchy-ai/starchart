@@ -37,16 +37,16 @@ type Generation struct {
 type Proposal struct {
 	PolicyEntry
 
-	Imports []ImportSite
+	Imports []ImportSite `json:"imports"`
 }
 
 // ImportSite is the location of one import declaration.
 type ImportSite struct {
-	Path string
-	File string
-	Line int
+	Path string `json:"path"`
+	File string `json:"file"`
+	Line int    `json:"line"`
 	// Test is true for a test file.
-	Test bool
+	Test bool `json:"test"`
 }
 
 // generatedModel is the location of a finding about the generated model.
@@ -234,10 +234,18 @@ func (g *generator) compare(document []byte) (Generation, error) {
 // permissions and other findings.
 func compareGenerated(m *model.Model, graph Graph) ([]Proposal, []finding.Finding) {
 	c := checkGraph(m, generatedModel, graph)
-	imports := map[PolicyEntry][]ImportSite{}
 	denied := map[finding.Finding]bool{}
 	for _, d := range c.denied {
 		denied[d.finding] = true
+	}
+	unresolved := slices.DeleteFunc(finding.Sort(c.findings), func(f finding.Finding) bool { return denied[f] })
+	return proposalsFromDenied(c.denied), unresolved
+}
+
+// proposalsFromDenied groups denied imports by missing policy entry in canonical order.
+func proposalsFromDenied(denied []deniedImport) []Proposal {
+	imports := map[PolicyEntry][]ImportSite{}
+	for _, d := range denied {
 		for _, e := range d.entries {
 			imports[e] = append(imports[e], d.site)
 		}
@@ -251,8 +259,7 @@ func compareGenerated(m *model.Model, graph Graph) ([]Proposal, []finding.Findin
 		})
 		proposals = append(proposals, Proposal{PolicyEntry: e, Imports: slices.Compact(sites)})
 	}
-	unresolved := slices.DeleteFunc(finding.Sort(c.findings), func(f finding.Finding) bool { return denied[f] })
-	return proposals, unresolved
+	return proposals
 }
 
 func approvedEntry(p model.Permission) PolicyEntry {

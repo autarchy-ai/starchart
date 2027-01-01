@@ -131,6 +131,71 @@ func Permit(document []byte, permissions []Permission) ([]byte, error) {
 	})
 }
 
+// ReplacePackages replaces the packages list of each named component in a model
+// document. Unchanged entries keep their comments.
+func ReplacePackages(document []byte, components ...Component) ([]byte, error) {
+	return edit(document, func(root *yaml.Node) error {
+		listNode := value(root, "components")
+		for _, c := range components {
+			owner := itemByID(listNode, c.ID)
+			if owner == nil {
+				return fmt.Errorf("the model has no component %q", c.ID)
+			}
+			replaceStringList(owner, "packages", c.Packages)
+		}
+		return nil
+	})
+}
+
+func replaceStringList(owner *yaml.Node, key string, values []string) {
+	i := keyIndex(owner, key)
+	existing := existingScalars(owner, i)
+	items := make([]*yaml.Node, len(values))
+	commented := false
+	for j, v := range values {
+		if prev, ok := existing[v]; ok {
+			items[j] = prev
+			commented = commented || hasComments(prev)
+		} else {
+			items[j] = text(v)
+		}
+	}
+	if i < 0 {
+		seq := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq", Content: items}
+		if len(values) < 2 && !commented {
+			seq.Style = yaml.FlowStyle
+		}
+		owner.Content = append(owner.Content, text(key), seq)
+		return
+	}
+	name, seq := owner.Content[i], owner.Content[i+1]
+	seq.Content = items
+	if len(values) >= 2 || commented {
+		if seq.Style&yaml.FlowStyle != 0 && seq.LineComment != "" {
+			name.HeadComment = strings.Trim(name.HeadComment+"\n"+seq.LineComment, "\n")
+			seq.LineComment = ""
+		}
+		seq.Style &^= yaml.FlowStyle
+	}
+}
+
+func existingScalars(owner *yaml.Node, keyIdx int) map[string]*yaml.Node {
+	existing := map[string]*yaml.Node{}
+	if keyIdx < 0 {
+		return existing
+	}
+	for _, item := range owner.Content[keyIdx+1].Content {
+		if item.Kind == yaml.ScalarNode {
+			existing[item.Value] = item
+		}
+	}
+	return existing
+}
+
+func hasComments(n *yaml.Node) bool {
+	return n.HeadComment != "" || n.LineComment != "" || n.FootComment != ""
+}
+
 // edit changes the root mapping of a document. A node tree keeps the comments
 // and the order of the fields, which a decoded Model does not have.
 func edit(document []byte, change func(root *yaml.Node) error) ([]byte, error) {

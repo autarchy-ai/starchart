@@ -1,0 +1,127 @@
+env GOOS=linux GOARCH=amd64 CGO_ENABLED=0
+
+# Propose moves for api: one useful group move, one violation with grants, and rejected cross-layer moves.
+starchart inspect -components -propose api
+stdout 'query "component-moves" version="1"'
+stdout 'component "api"'
+stdout 'useful 1'
+stdout 'move "group:example.com/m/internal/format:store" useful=true'
+stdout 'cycleChange "resolved"'
+stdout 'move "package:example.com/m/internal/client:queue" useful=false'
+stdout 'grant "components.depends_on" "queue" "store"'
+stdout 'grant "components.depends_on" "web" "queue"'
+stdout 'rejected "group:example.com/m/internal/format:web" reason="different-layer" fromLayer="core" toLayer="web"'
+
+# JSON output is valid and contains the same query and useful count.
+starchart inspect -components -propose api -json
+stdout '"query":"component-moves","version":"1"'
+stdout '"useful":1'
+
+# Select the useful group move and verify deterministic output across two runs.
+starchart inspect -components -propose api -select group:example.com/m/internal/format:store
+cp stdout proposed.yaml
+starchart inspect -components -propose api -select group:example.com/m/internal/format:store
+cmp stdout proposed.yaml
+
+# Trial the proposed model on the same build: the cycle is resolved.
+starchart inspect -components -model proposed.yaml
+stdout 'cycleChange "resolved"'
+
+# Ordinary check of the proposed model gives no findings.
+starchart -model proposed.yaml
+stdout 'starchart: no findings'
+
+# A component with no useful move reports useful 0.
+starchart inspect -components -propose queue
+stdout 'useful 0'
+
+# Reject selecting a cross-layer move or an absent move with status 1 and empty stdout.
+exitcode 1 starchart inspect -components -propose api -select group:example.com/m/internal/format:web
+! stdout .
+stderr 'starchart inspect: component move is not permitted: different-layer'
+
+exitcode 1 starchart inspect -components -propose api -select package:example.com/m/internal/missing:store
+! stdout .
+stderr 'starchart inspect: component move not found'
+
+# Original model is untouched and still reports its original finding.
+exitcode 1 starchart
+stderr 'component-dependency'
+
+-- go.mod --
+module example.com/m
+
+go 1.24
+-- architecture/model.yaml --
+version: 2
+module: example.com/m
+system:
+  id: m
+  name: M
+  description: Example module.
+people: []
+external_systems: []
+relationships: []
+containers:
+  - id: app
+    name: App
+    technology: Go
+    description: Example program.
+layers:
+  - id: core
+    directory: internal
+    description: Internal packages.
+    uses: []
+    external: []
+  - id: web
+    directory: web
+    description: Web layer.
+    uses: [core]
+    external: []
+components:
+  - id: api
+    containers: [app]
+    description: API component.
+    packages:
+      - example.com/m/internal/client
+      - example.com/m/internal/format
+      - example.com/m/internal/types
+    depends_on: [store, queue]
+  - id: store
+    containers: [app]
+    description: Store component.
+    packages: [example.com/m/internal/store]
+  - id: queue
+    containers: [app]
+    description: Queue component.
+    packages: [example.com/m/internal/queue]
+  - id: web
+    containers: [app]
+    description: Web component.
+    packages: [example.com/m/web]
+    depends_on: [api]
+test_modules: []
+rules: []
+-- internal/client/client.go --
+package client
+
+import (
+	_ "example.com/m/internal/queue"
+	_ "example.com/m/internal/store"
+)
+-- internal/format/format.go --
+package format
+-- internal/types/types.go --
+package types
+
+import _ "example.com/m/internal/format"
+-- internal/store/store.go --
+package store
+
+import _ "example.com/m/internal/types"
+-- internal/queue/queue.go --
+package queue
+-- web/web.go --
+package web
+
+import _ "example.com/m/internal/client"
