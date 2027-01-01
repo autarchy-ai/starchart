@@ -2,7 +2,7 @@
 
 This design specifies the query `-propose` in [decision 0027](../docs/decisions/0027-component-moves.md).
 
-[Component trial](component-trial.md) defines the two views, the findings and the unevaluated checks.
+[Component trial](component-trial.md) defines the two views, the direct findings and the unevaluated checks.
 [Component comparison](component-comparison.md) defines the comparison and the cycles.
 The [model](model.yaml) gives the component boundaries.
 
@@ -148,6 +148,10 @@ Grant    = {field: string, id: string, value: string, imports: [Import]}
 Import   = {path: string, file: string, line: integer, test: bool}
 ```
 
+`unevaluated` has the values of a [trial](component-trial.md#unevaluated-checks).
+It also has `symbol rules`, `import path rules`, `call path rules` and `method rules`, in this order after `runtime behavior`.
+The trial of a selected move applies these rules.
+
 `useful` of the report is the number of useful moves.
 `components` gives the package groups and the incoming and outgoing neighbors before and after the move.
 `grants` of a rejected move is empty, except for the reason `isolated-layer`.
@@ -288,7 +292,7 @@ The protected assets are the intent in the current model, the source files and t
 
 These risks remain:
 
-- A move can remove a package from a symbol, path or method rule that selects components. `unevaluated` names these checks.
+- A move can remove a package from a symbol, path or method rule that selects components. `unevaluated` names these checks, and a trial of the proposed model makes them.
 - A group can have different packages after a source change and keep the same `id`. A trial of the proposed model shows the packages that move.
 - Large modules can exhaust job resources, because the number of moves has no limit.
 - A change to the source between the two loads can give mixed evidence. A stable checkout is necessary.

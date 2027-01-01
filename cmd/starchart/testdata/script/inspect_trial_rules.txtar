@@ -1,0 +1,255 @@
+# Recheck path, method, symbol and call path constraints during a refactoring trial.
+env GOWORK=off
+env GOPROXY=off
+env GOTOOLCHAIN=local
+env GH_TOKEN=
+env CGO_ENABLED=0
+env GOOS=linux
+env GOARCH=amd64
+env GOFLAGS=
+
+# Record ordinary check before any trial (read-only verification).
+exitcode 1 starchart -designs=.
+! stdout .
+cp stderr before-check.txt
+
+# 1a: Remove one of two import paths to a prohibited target. Finding is retained with its other path.
+exitcode 0 starchart inspect -components -omit example.com/m/p/cache:example.com/m/p/store
+! stderr .
+stdout '^query "component-trial" version="5"$'
+stdout '^requires \["changed source","new build"\]$'
+stdout '^finding changed before "p/service/service.go:4" "no-store-path" "path example.com/m/p/service -\\u003e example.com/m/p/cache at p/service/service.go:4:4 -\\u003e example.com/m/p/store at p/cache/cache.go:3:10 breaks the rule: Keep out." "Use a port."$'
+stdout '^finding changed after "p/service/service.go:5" "no-store-path" "path example.com/m/p/service -\\u003e example.com/m/p/queue at p/service/service.go:5:4 -\\u003e example.com/m/p/store at p/queue/queue.go:3:10 breaks the rule: Keep out." "Use a port."$'
+! stdout '^finding removed .* "no-store-path"'
+
+# 1a JSON: changed finding is present and removed does not contain no-store-path.
+exitcode 0 starchart inspect -components -json -omit example.com/m/p/cache:example.com/m/p/store
+! stderr .
+stdout '"version":"5"'
+stdout '"requires":\["changed source","new build"\]'
+stdout '"changed":\[\{"before":\{"location":"p/service/service.go:4","rule":"no-store-path"'
+
+# 2a and 2b: Move purge out of admin exception. Show new method and symbol findings with sites.
+exitcode 0 starchart inspect -components -model proposed.yaml
+! stderr .
+stdout '^requires \[\]$'
+stdout '^use "forbid_methods" before=false after=true "p/purge/purge.go:6" "no-delete" '
+stdout '^use "forbid_symbols" before=false after=true "p/purge/purge.go:7" "no-purge" '
+stdout '^finding added "p/purge/purge.go:6" "no-delete" "use of example.com/m/p/store.Store.Delete at p/purge/purge.go:6:4 breaks the rule: Only admin deletes data." "Call admin."$'
+stdout '^finding added "p/purge/purge.go:7" "no-purge" "use of example.com/m/p/store.PurgeAll breaks the rule: Only admin purges data." "Call admin."$'
+
+# Compare with the ordinary check on the proposed model.
+exitcode 1 starchart -model proposed.yaml -designs=.
+! stdout .
+stderr 'p/purge/purge.go:6: no-delete: use of example.com/m/p/store.Store.Delete at p/purge/purge.go:6:4 breaks the rule: Only admin deletes data.'
+stderr 'p/purge/purge.go:7: no-purge: use of example.com/m/p/store.PurgeAll breaks the rule: Only admin purges data.'
+
+# 3b and 3c: Hiding an import keeps method/symbol uses and marks changed-source, test-files and unresolved-call individually.
+exitcode 0 starchart inspect -components -model uncertain.yaml
+! stderr .
+stdout '^uncertain "forbid_imports" "test-files" "" "no-test-store" '
+stdout '^uncertain "forbid_call_paths" "unresolved-call" "p/service/service.go:9" "no-store-call" '
+
+exitcode 0 starchart inspect -components -json -model uncertain.yaml
+! stderr .
+stdout '"check":"forbid_imports","reason":"test-files"'
+stdout '"check":"forbid_call_paths","reason":"unresolved-call"'
+
+cp architecture/model.yaml orig-model.yaml
+cp proposed.yaml architecture/model.yaml
+exitcode 0 starchart inspect -components -omit example.com/m/p/purge:example.com/m/p/store
+! stderr .
+stdout '^use "forbid_methods" before=true after=true "p/purge/purge.go:6" "no-delete" '
+stdout '^use "forbid_symbols" before=true after=true "p/purge/purge.go:7" "no-purge" '
+stdout '^uncertain "forbid_methods" "changed-source" "" "no-delete" '
+stdout '^uncertain "forbid_symbols" "changed-source" "" "no-purge" '
+! stdout '^finding removed .* "no-delete"'
+! stdout '^finding removed .* "no-purge"'
+cp orig-model.yaml architecture/model.yaml
+
+# 1b: Separate fixture with one path; removing the last path resolves the finding.
+cd single
+exitcode 0 starchart inspect -components -omit example.com/single/p/cache:example.com/single/p/store
+! stderr .
+stdout '^finding removed "p/service/service.go:3" "no-store-path" "path example.com/single/p/service -\\u003e example.com/single/p/cache at p/service/service.go:3:10 -\\u003e example.com/single/p/store at p/cache/cache.go:3:10 breaks the rule: Keep out." "Use a port."$'
+! stdout '^finding changed '
+cd ..
+
+# 3d: Ordinary check is identical after all trials.
+exitcode 1 starchart -designs=.
+! stdout .
+cmp stderr before-check.txt
+
+-- go.mod --
+module example.com/m
+
+go 1.27.0
+-- architecture/model.yaml --
+version: 3
+module: example.com/m
+system: {id: m, name: M, description: A system.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: app, name: App, technology: Go, description: The application.}
+layers:
+  - {id: core, directory: p, description: The core., uses: [], external: []}
+components:
+  - {id: api, containers: [app], description: The interface., packages: [example.com/m/p/service], depends_on: [mid, store]}
+  - {id: mid, containers: [app], description: Middle packages., packages: [example.com/m/p/cache, example.com/m/p/queue], depends_on: [store]}
+  - {id: admin, containers: [app], description: Admin., packages: [example.com/m/p/purge], depends_on: [store]}
+  - {id: store, containers: [app], description: The store., packages: [example.com/m/p/store]}
+test_modules: []
+rules:
+  - id: no-store-path
+    description: Keep out.
+    fix: Use a port.
+    scope: {components: [api], test_files: false}
+    forbid_reachable: [example.com/m/p/store]
+  - id: no-delete
+    description: Only admin deletes data.
+    fix: Call admin.
+    scope: {layers: [core], test_files: false}
+    except_components: [admin]
+    forbid_methods: [{package: example.com/m/p/store, receiver: Store, method: Delete}]
+  - id: no-purge
+    description: Only admin purges data.
+    fix: Call admin.
+    scope: {layers: [core], test_files: false}
+    except_components: [admin]
+    forbid_symbols: [example.com/m/p/store.PurgeAll]
+-- proposed.yaml --
+version: 3
+module: example.com/m
+system: {id: m, name: M, description: A system.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: app, name: App, technology: Go, description: The application.}
+layers:
+  - {id: core, directory: p, description: The core., uses: [], external: []}
+components:
+  - {id: api, containers: [app], description: The interface., packages: [example.com/m/p/service, example.com/m/p/purge], depends_on: [mid, store]}
+  - {id: mid, containers: [app], description: Middle packages., packages: [example.com/m/p/cache, example.com/m/p/queue], depends_on: [store]}
+  - {id: admin, containers: [app], description: Admin., packages: [example.com/m/p/admin], depends_on: [store]}
+  - {id: store, containers: [app], description: The store., packages: [example.com/m/p/store]}
+test_modules: []
+rules:
+  - id: no-store-path
+    description: Keep out.
+    fix: Use a port.
+    scope: {components: [api], test_files: false}
+    forbid_reachable: [example.com/m/p/store]
+  - id: no-delete
+    description: Only admin deletes data.
+    fix: Call admin.
+    scope: {layers: [core], test_files: false}
+    except_components: [admin]
+    forbid_methods: [{package: example.com/m/p/store, receiver: Store, method: Delete}]
+  - id: no-purge
+    description: Only admin purges data.
+    fix: Call admin.
+    scope: {layers: [core], test_files: false}
+    except_components: [admin]
+    forbid_symbols: [example.com/m/p/store.PurgeAll]
+-- uncertain.yaml --
+version: 3
+module: example.com/m
+system: {id: m, name: M, description: A system.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: app, name: App, technology: Go, description: The application.}
+layers:
+  - {id: core, directory: p, description: The core., uses: [], external: []}
+components:
+  - {id: api, containers: [app], description: The interface., packages: [example.com/m/p/service], depends_on: [mid, store]}
+  - {id: mid, containers: [app], description: Middle packages., packages: [example.com/m/p/cache, example.com/m/p/queue], depends_on: [store]}
+  - {id: admin, containers: [app], description: Admin., packages: [example.com/m/p/purge], depends_on: [store]}
+  - {id: store, containers: [app], description: The store., packages: [example.com/m/p/store]}
+test_modules: []
+rules:
+  - id: no-test-store
+    description: No store in tests.
+    fix: Use a fake.
+    scope: {layers: [core], test_files: true}
+    forbid_imports: [example.com/m/p/store]
+  - id: no-store-call
+    description: No store calls.
+    fix: Use a port.
+    scope: {components: [api], test_files: false}
+    forbid_call_paths: [example.com/m/p/store]
+-- p/service/service.go --
+package service
+
+import (
+	_ "example.com/m/p/cache"
+	_ "example.com/m/p/queue"
+)
+
+type Runner interface { Run() }
+func Call(r Runner) { r.Run() }
+-- p/cache/cache.go --
+package cache
+
+import _ "example.com/m/p/store"
+-- p/queue/queue.go --
+package queue
+
+import _ "example.com/m/p/store"
+-- p/store/store.go --
+package store
+
+type Store struct{}
+
+func (Store) Delete() {}
+
+func PurgeAll() {}
+-- p/purge/purge.go --
+package purge
+
+import "example.com/m/p/store"
+
+func Run(s store.Store) {
+	s.Delete()
+	store.PurgeAll()
+}
+-- single/go.mod --
+module example.com/single
+
+go 1.27.0
+-- single/architecture/model.yaml --
+version: 2
+module: example.com/single
+system: {id: s, name: S, description: A system.}
+people: []
+external_systems: []
+relationships: []
+containers:
+  - {id: app, name: App, technology: Go, description: The application.}
+layers:
+  - {id: core, directory: p, description: The core., uses: [], external: []}
+components:
+  - {id: api, containers: [app], description: The interface., packages: [example.com/single/p/service], depends_on: [mid]}
+  - {id: mid, containers: [app], description: Middle packages., packages: [example.com/single/p/cache], depends_on: [store]}
+  - {id: store, containers: [app], description: The store., packages: [example.com/single/p/store]}
+test_modules: []
+rules:
+  - id: no-store-path
+    description: Keep out.
+    fix: Use a port.
+    scope: {components: [api], test_files: false}
+    forbid_reachable: [example.com/single/p/store]
+-- single/p/service/service.go --
+package service
+
+import _ "example.com/single/p/cache"
+-- single/p/cache/cache.go --
+package cache
+
+import _ "example.com/single/p/store"
+-- single/p/store/store.go --
+package store

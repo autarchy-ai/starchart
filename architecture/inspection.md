@@ -82,6 +82,8 @@ Use -reject-new-cycles to permit old cycles and reject new ones. The command wri
 Use only one of -omit and -model, without -component, -base or -propose. A trial changes no file.
 Use -select with -propose and without -json. It changes no file.
 Give the package with the import first in -omit. Use two package paths of this module.
+A trial applies the rules of the model. -omit hides an import and keeps each call and use in the source.
+An uncertain line names a check that needs changed source, a new build or an examination.
 Set GOOS, GOARCH and CGO_ENABLED for a trial. After an edit, run starchart and the tests.
 For -components, write FILE with starchart inspect -components -json in the base checkout.
 Each FILE must be a regular file below the current directory. Use forward slashes.

@@ -3,6 +3,7 @@
 Date: 2026-12-19. Proposal for [issue #120](https://github.com/OpenRAE/go-archcheck/issues/120).
 
 Record [0027](0027-component-moves.md) adds proposals for ownership changes.
+Record [0029](0029-rules-in-a-trial.md) adds the symbol, path, call and method rules to a trial.
 
 ## User journeys
 

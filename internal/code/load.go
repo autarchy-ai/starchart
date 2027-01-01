@@ -544,36 +544,50 @@ func fileOf(p *packages.Package, syntax *ast.File, name string, modules map[stri
 			Line:   p.Fset.PositionFor(spec.Pos(), false).Line,
 		})
 	}
+	for _, ref := range scanFileSymbolRefs(p, syntax) {
+		f.Symbols = append(f.Symbols, Symbol{Name: ref.name, Line: ref.line})
+	}
+	return f
+}
+
+type symbolRef struct {
+	name string
+	pkg  string
+	line int
+}
+
+func scanFileSymbolRefs(p *packages.Package, syntax *ast.File) []symbolRef {
+	var refs []symbolRef
 	ast.Inspect(syntax, func(n ast.Node) bool {
 		if ident, ok := n.(*ast.Ident); ok {
-			if symbol := symbolName(p.TypesInfo.Uses[ident], p.Types); symbol != "" {
-				f.Symbols = append(f.Symbols, Symbol{Name: symbol, Line: p.Fset.PositionFor(ident.Pos(), false).Line})
+			if name, pkg := symbolObject(p.TypesInfo.Uses[ident], p.Types); name != "" {
+				refs = append(refs, symbolRef{name: name, pkg: pkg, line: p.Fset.PositionFor(ident.Pos(), false).Line})
 			}
 		}
 		return true
 	})
-	return f
+	return refs
 }
 
-// symbolName returns the name of a builtin function of the universe scope, or
-// the "importpath.Name" of a builtin function of the unsafe package or of a
-// package-level function or variable of another package. It returns the empty
-// string for every other object. A method of a predeclared type, such as
+// symbolObject returns the name and declaring package path of a builtin
+// function of the universe scope, of a builtin function of the unsafe package,
+// or of a package-level function or variable of another package. It returns
+// empty strings for every other object. A method of a predeclared type, such as
 // error.Error, has no package. For a nil package, Scope returns the universe
 // scope, which does not hold the method.
-func symbolName(obj types.Object, self *types.Package) string {
+func symbolObject(obj types.Object, self *types.Package) (string, string) {
 	switch o := obj.(type) {
 	case *types.Builtin:
 		if pkg := o.Pkg(); pkg != nil {
-			return pkg.Path() + "." + o.Name()
+			return pkg.Path() + "." + o.Name(), pkg.Path()
 		}
-		return o.Name()
+		return o.Name(), ""
 	case *types.Func, *types.Var:
 		if pkg := o.Pkg(); pkg != self && pkg.Scope().Lookup(o.Name()) == o {
-			return pkg.Path() + "." + o.Name()
+			return pkg.Path() + "." + o.Name(), pkg.Path()
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // sourcePath accepts only source whose physical path stays within the module.
