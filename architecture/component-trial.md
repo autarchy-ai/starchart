@@ -7,6 +7,8 @@ It applies the rules in [decision 0015](../docs/decisions/0015-refactoring.md).
 [Component breaks](component-breaks.md) finds the import removals that break a cycle.
 
 [Inspection](inspection.md) defines the build, the common streams and the help text.
+
+[Component moves](component-moves.md) uses the two views to find and compare ownership changes.
 The [model](model.yaml) gives the component boundaries.
 
 ## Command interface

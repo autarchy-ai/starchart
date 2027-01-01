@@ -465,7 +465,7 @@ See [Check reservation tags](check-module.md#check-reservation-tags) for the ste
 starchart [-model path] [-designs dir] [-base-model path -base-designs path] [-reservations path] [-code=false] [-fail-on-unresolved]
 starchart view [-model path] [-format html|json] [-observed [-tests] [-path FROM TO]]
 starchart reserve -repo owner/name -issue N [-designs dir]
-starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | (-component ID | -edge FROM:TO) -breaks | [-edge FROM:TO] [-omit PATH:PATH... | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
+starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | (-component ID | -edge FROM:TO) -breaks | [-edge FROM:TO] [-omit PATH:PATH... | -model path] | -propose ID [-select KIND:PATH:OWNER]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]
 ```
 
 All forms use the module root as the working directory.
@@ -495,7 +495,7 @@ Module checks and `reserve` also accept a leading `./`, a trailing separator and
 
 ## Inspection
 
-`starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | (-component ID | -edge FROM:TO) -breaks | [-edge FROM:TO] [-omit PATH:PATH... | -model path]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]` reads one active build without design records.
+`starchart inspect [-tests] [-json] [-symbol selector | (-callers selector | -callees selector) [-to selector] | [-type selector] -interface selector | -path FROM TO | -components [-component ID | -base FILE [-reject-new-cycles] | (-component ID | -edge FROM:TO) -breaks | [-edge FROM:TO] [-omit PATH:PATH... | -model path] | -propose ID [-select KIND:PATH:OWNER]] | -suggest [-model path] | -generate FILE [-model path] | -snapshot REVISION [-model path] | -impact -base FILE (-package PATH | -symbol selector | -head FILE -revisions BASE:HEAD -changes FILE) | -report UNIT -revision REV [-bind JSON]... | -api ID [-model path]]` reads one active build without design records.
 
 Only `-components`, `-api`, `-suggest -model path`, `-generate FILE -model path` and `-snapshot REVISION -model path` read an architecture model.
 With `-model path`, `-components` reads a second model for a [trial](#component-trial).
@@ -524,6 +524,8 @@ It does not combine files from other targets as the ordinary checker does.
 | `-edge` | Empty | Show one component dependency and its return path. Requires `-components` and `FROM:TO`. With a trial, select the cycle. |
 | `-breaks` | `false` | Find [sets of imports](#component-breaks) that break a cycle. Requires `-components` and either `-component` or `-edge`. |
 | `-omit` | Empty | Repeat for each different package pair. Try the build without the imports of the second package in the first package. Requires `-components` and `PATH:PATH`. |
+| `-propose` | Empty | Propose moves of packages or connected groups from one component. Requires `-components` and a component ID. |
+| `-select` | Empty | Write the model with one proposed move `KIND:PATH:OWNER` to standard output. Requires `-propose` and does not permit `-json`. |
 | `-suggest` | `false` | Show candidate layers, component owners and package groups from imports. |
 | `-generate` | Empty | Write a [model from the decisions](#model-generation) in this file. Does not permit `-tests`, `-json` or another query. |
 | `-model path` | None | Use a validated model with `-suggest`, `-generate`, `-snapshot`, `-components` or `-api` only. With `-components`, try this model on the same build. With `-api`, the default is `architecture/model.yaml`. |
@@ -558,13 +560,13 @@ A syntax error in any occurrence gives status 2 before file access.
 
 The command rejects `-path` with `-symbol`, `-callers`, `-callees`, `-to`, `-type` or `-interface` before the load.
 It also rejects `-components` with `-tests` or another query.
-Only one of `-component`, `-base` and `-edge` is valid, and none of them permits an empty value.
+Only one of `-component`, `-base`, `-edge` and `-propose` is valid, and none of them permits an empty value.
 
 `-reject-new-cycles` is valid only with `-components` and `-base`.
 
-The command rejects `-breaks` with `-omit`, `-model` or `-base`. A duplicate pair in `-omit` is a usage error.
+The command rejects `-breaks` with `-omit`, `-model`, `-base` or `-propose`. A duplicate pair in `-omit` is a usage error.
 
-Only one of `-omit` and `-model` is valid with `-components`. The command rejects both with `-component` and `-base`.
+Only one of `-omit` and `-model` is valid with `-components`. The command rejects both with `-component`, `-base` and `-propose`.
 
 The command rejects `-snapshot` and `-impact` with `-tests` or another query.
 `-impact` requires exactly one of `-package`, `-symbol`, and `-head` with `-revisions` and `-changes`.
@@ -1499,6 +1501,48 @@ Each of these conditions gives status `1` and no report, in addition to the cond
 | No import for `-omit` in the build | `package import not found` |
 
 The [trial design](../architecture/component-trial.md) defines the complete contract.
+
+### Component moves
+
+`-components -propose ID` evaluates each move of one package or one connected group of component `ID` to each other component.
+Permissions stay fixed, and no source or model file changes.
+
+The JSON report has `query` `"component-moves"` and version `"1"`.
+
+| Report element | Fields |
+| --- | --- |
+| Report | `query`, `version`, `scope`, `gaps`, `testSupport`, `component`, `unevaluated`, `useful`, `moves`, `rejected`. |
+| Move | `id`, `useful`, `packages`, `edges`, `cycles`, `components`, `findings`, `grants`. |
+| Rejected | `id`, `reason`, `fromLayer`, `toLayer`, `grants`. |
+| Grant | `field`, `id`, `value`, `imports`. |
+| Import | `path`, `file`, `line`, `test`. |
+
+`id` has the form `KIND:PATH:OWNER`, where `KIND` is `package` or `group`, `PATH` is the package or first sorted package of the group, and `OWNER` is the target component ID.
+
+`grants` lists each missing `components.depends_on` or `components.modules` permission that has a new denied import site across all loaded files.
+Each grant includes only those new sites, including test files and other targets.
+
+`useful` is `true` only when the move resolves or splits a cycle or removes a `component-dependency` or `component-module` finding.
+It must add no new or expanded cycle, add no new finding, need no grant and drop no model rule.
+
+`reason` is `different-layer`, `empty-component` or `isolated-layer`.
+
+Add `-select KIND:PATH:OWNER` to write the proposed model to standard output without grants.
+The command verifies that the written model is valid and has the same structure as the evaluated move.
+
+Each of these conditions gives status `1` and no output, in addition to the conditions for component reports.
+
+| Condition | Message |
+| --- | --- |
+| Unread source files in the module | `current report is incomplete: unread files` |
+| Model file larger than 1 MiB for `-select` | `model exceeds 1 MiB` |
+| Move not in the current build | `component move not found` |
+| Selected move is rejected | `component move is not permitted: <reason>` |
+| Model with a YAML alias | `the model has a YAML alias: write its value in each location` |
+| Written model fails validation | `proposed model is invalid` |
+| Written model differs from the evaluated move | `proposed model differs from the evaluated move; run the command again` |
+
+The [component moves design](../architecture/component-moves.md) defines the complete contract.
 
 ### Package impact
 

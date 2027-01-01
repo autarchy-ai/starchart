@@ -14,6 +14,9 @@ import (
 // runInspectComponents measures the production build with the default model.
 // Model findings use the format of the ordinary check.
 func runInspectComponents(ctx context.Context, opts inspectOptions, fsys fs.FS, dir string, stdout, stderr io.Writer) int {
+	if opts.selectMove != (code.MoveSelection{}) {
+		return runSelectMove(ctx, opts, dir, stdout, stderr)
+	}
 	m, findings, err := validatedModel(fsys, defaultModel)
 	if err != nil {
 		if _, ok := errors.AsType[*fs.PathError](err); ok {
@@ -43,6 +46,10 @@ func componentRenderer(ctx context.Context, dir string, m *model.Model, opts ins
 		}
 		r, err := code.BreakComponents(ctx, dir, m, selection)
 		return func(w io.Writer) error { return renderBreaks(w, r, opts.json) }, err
+	}
+	if opts.propose != "" {
+		r, err := code.ProposeMoves(ctx, dir, m, opts.propose)
+		return func(w io.Writer) error { return renderMoves(w, r, opts.json) }, err
 	}
 	if opts.trying() {
 		r, err := tryComponents(ctx, dir, m, opts)

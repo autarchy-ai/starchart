@@ -34,6 +34,7 @@ A successful check prints `starchart: no findings`.
 - [Install Starchart and check your module](docs/check-module.md)
 - [Look up the model, flags and exit codes](docs/model.md)
 - [Check permissions between repositories](docs/check-system.md), with import reports from [Python packages](docs/check-system.md#create-a-python-report)
+- [Check service operations](docs/check-system.md#check-service-operations) against a local OpenAPI contract
 - [Look up system models, reports and results](docs/system.md)
 - [Read the design decisions](docs/decisions/README.md)
 
@@ -76,6 +77,9 @@ To make CI reject new and larger component cycles, add `-reject-new-cycles`.
 See [Reject new component cycles in CI](docs/check-module.md#reject-new-component-cycles-in-ci).
 
 To [find ways to break a cycle](docs/check-module.md#find-ways-to-break-a-cycle), use `starchart inspect -components -component ID -breaks`.
+
+To propose package or group ownership moves for a component and compare their effects, use `starchart inspect -components -propose ID`.
+See [Propose component ownership changes](docs/check-module.md#propose-component-ownership-changes).
 
 To try an import removal or an ownership change before an edit, use `-omit` or `-model` with `-components`.
 See [Try a change before an edit](docs/check-module.md#try-a-change-before-an-edit).

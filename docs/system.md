@@ -1,6 +1,7 @@
 # System comparison reference
 
 `starchart system` compares local version 1 import reports with a separate system model.
+It also compares declared service operations with local OpenAPI contracts.
 The [component and detailed design](../architecture/system-boundaries.md) specifies the evidence rules and data flow.
 
 For operating instructions, see [Check system interface permissions](check-system.md).
@@ -10,6 +11,7 @@ For operating instructions, see [Check system interface permissions](check-syste
 ```text
 starchart system -model FILE [-format text|json]
   [-report UNIT=FILE]... [-expect UNIT=REV]... [-bind JSON]...
+  [-contract REFERENCE=FILE]...
 ```
 
 | Flag | Value |
@@ -19,6 +21,7 @@ starchart system -model FILE [-format text|json]
 | `-report` | One `UNIT=FILE` per unit. |
 | `-expect` | One independent `UNIT=REV` per unit. |
 | `-bind` | One JSON selection per ordered consumer and provider pair. |
+| `-contract` | One OpenAPI file per service interface with `operations`. `REFERENCE` is its `service` value. |
 | `-h`, `-help` | Help on stderr with status 2. |
 
 Repeated singleton flags and positional arguments are usage errors.
@@ -36,7 +39,8 @@ The checker never opens a report site, replacement ID or service reference.
 ## Model
 
 The [system schema](../schema/system.schema.json) is the authority for document structure.
-The model is one YAML document with string version `"1"`.
+The model is one YAML document with string version `"1"` or `"2"`.
+[Service operations](#service-operations) gives the additions of version 2.
 
 All five top-level fields are required.
 Objects are closed: undeclared fields are invalid.
@@ -69,6 +73,82 @@ Aliases, anchors, merge keys, explicit tags, duplicate keys and extra YAML docum
 JSON input rejects duplicate names, including escaped equivalents, invalid UTF-8 and trailing values.
 
 Control characters and unsafe names are invalid.
+
+## Service operations
+
+Model version 2 has all the version 1 fields and optional `operations` lists.
+The [version 2 schema](../schema/system-v2.schema.json) is the authority for its structure.
+
+```yaml
+version: "2"
+units:
+  - {id: shop, repo: team/shop, language: python, root: shop}
+  - {id: stock, repo: team/stock, language: go, root: example.org/stock}
+interfaces:
+  - {owner: stock, id: http, service: contracts/stock/v1, operations: [getItem, listItems]}
+permissions:
+  - {consumer: shop, provider: stock, interface: http}
+services:
+  - {consumer: shop, provider: stock, interface: http, operations: [getItem]}
+```
+
+| Location | Meaning |
+| --- | --- |
+| `interfaces[].operations` | The public operations of the provider. The interface must have `service`. |
+| `services[].operations` | The operations that the consumer requires. The interface must have `operations`. |
+| `permissions[]` | Permission for one consumer to use all public operations of the interface. The languages can differ. |
+
+Each list has at least one entry and no duplicates.
+An operation is an `operationId` that matches `[A-Za-z0-9_][A-Za-z0-9_./:-]{0,127}`.
+Put quotation marks around an ID that contains only digits.
+
+The comparison makes one decision for each required operation.
+The first applicable rule gives the denial.
+
+| Order | Rule | Condition |
+| --- | --- | --- |
+| 1 | `missing-operation` | The contract does not have the operation. |
+| 2 | `private-operation` | The contract has the operation, but the interface does not list it. |
+| 3 | `missing-permission` | The consumer has no permission for the interface. |
+
+### Contract input
+
+A contract is one OpenAPI 3.0 or 3.1 document in YAML or JSON.
+Each `$ref` must have its target in the same document.
+A local `$ref` starts at the root of the document, also in a schema with `$id`.
+
+The command never opens a different file or an address.
+It refuses each `$ref` to a different document.
+It keeps other links, for example `externalValue`, as data.
+
+The contract revision is `sha256:` and the SHA-256 digest of the file.
+The digest does not prove that the file belongs to the provider revision.
+
+These parts of a contract are not provider operations:
+
+- An operation without an `operationId`
+- An operation in `webhooks` or `callbacks`, also if its ID occurs two times
+
+These gaps apply to contracts.
+They prevent success and block the decisions for that contract only.
+
+| Gap rule | Condition |
+| --- | --- |
+| `missing-contract` | An interface with `operations` has no `-contract` input. |
+| `unknown-contract` | The reference has no interface with `operations`. |
+| `unsupported-version` | The document is not OpenAPI 3.0 or 3.1. |
+| `external-reference` | A `$ref` names a different document. |
+| `ambiguous-operation` | Two operations have one `operationId`, or two paths differ only in the names of their parameters. |
+| `invalid-contract` | The document is invalid, a local reference has no target, or `components.pathItems` occurs. |
+
+`duplicate-input`, `input-error` and `resource-limit` also apply.
+
+### Compatibility with service links
+
+- A version 1 model gives the same result as before. It accepts no `-contract` input.
+- To use version 2, change only the `version` value. Existing service links stay valid.
+- A link without `operations` states intent only and gives no decision, also when its interface has `operations`.
+- A version 2 model gives a version 2 result. Older commands reject a version 2 model.
 
 ## Report and binding
 
@@ -201,6 +281,7 @@ A `.py` file name that matches `[0-9][A-Za-z0-9_]*` uses its package as `source`
 ## Results and limits
 
 Text has four sections: `Observed imports`, `Declared services`, `Findings` and `Coverage gaps`.
+A version 2 result also has `Declared requirements` after `Declared services`.
 Empty sections show `none`.
 
 Import lines include both unit IDs and revisions, site, target and decision.
@@ -210,7 +291,12 @@ Import gaps include the consumer, provider when known, and physical site.
 The location format is `CONSUMER -> PROVIDER PATH:LINE:COLUMN`.
 An unknown provider omits ` -> PROVIDER`.
 
+A requirement line includes both unit IDs and revisions, the interface, the contract and its revision, the operation and the decision.
+The location of a requirement denial is `CONSUMER -> PROVIDER CONTRACT@REVISION OPERATION`.
+The location of a contract gap is `PROVIDER CONTRACT`.
+
 JSON has string `version: "1"` and five arrays, including empty arrays.
+For a version 2 model, it has `version: "2"` and the additional array `requirements`.
 Each array removes only identical entries and uses compact deterministic JSON byte order, except for a final overflow gap.
 
 | Array | Entry fields |
@@ -218,8 +304,9 @@ Each array removes only identical entries and uses compact deterministic JSON by
 | `reports` | `unit`, `revision`, `producer`, `scope`, `coverage`. |
 | `imports` | `consumer`, `provider`, both `consumerRevision` and `providerRevision`, `source`, `target`, `site`, `resolution`, optional `interface`, `decision`. |
 | `services` | `consumer`, `provider`, `interface`, `service`. |
-| `findings` | Full `observation`, `rule`, `message`, `fix`. |
-| `gaps` | `rule`, optional `unit`, `provider` and `site`, plus `message` and `fix`. |
+| `requirements` | `consumer`, `provider`, both `consumerRevision` and `providerRevision`, `interface`, `contract`, `contractRevision`, `operation`, `decision`. Version 2 only. |
+| `findings` | Full `observation` or full `requirement`, plus `rule`, `message`, `fix`. |
+| `gaps` | `rule`, optional `unit`, `provider`, `contract` and `site`, plus `message` and `fix`. |
 
 Only verified cross-unit imports appear in `imports`.
 Their decision is `allow` or `deny`.
@@ -227,11 +314,16 @@ Their decision is `allow` or `deny`.
 Only private imports omit `interface`.
 Service declarations come from valid policy, separately from import evidence.
 
+Requirements also come from policy.
+The decision `allow` does not show that source code calls the operation or that a request occurred.
+
 | Limit | Maximum |
 | --- | --- |
 | Model | 1 MiB |
 | Report | 8 MiB |
 | Binding | 4 KiB |
+| Contract | 8 MiB |
+| Time for all contracts | 10 seconds |
 | Aggregate input | 32 MiB |
 | Container depth | 16 |
 | Units | 256 |
@@ -246,7 +338,7 @@ An exhausted aggregate budget prevents further reads.
 Exactly 1000 distinct results are valid.
 A 1001st distinct result gives 999 retained entries and a final overflow gap.
 
-Binding limits give `resource-limit`, as do model and report byte limits.
+Binding limits give `resource-limit`, as do the contract time limit and the model, report and contract byte limits.
 
 | Status | Meaning |
 | --- | --- |
