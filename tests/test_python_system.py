@@ -29,7 +29,7 @@ services:
 """
 # The Go producer is a separate part, so this report is a fixture.
 ORDERS_REPORT = {
-    "version": "1", "producer": {"name": "fixture", "version": "1"}, "unit": "orders", "revision": ORDERS,
+    "version": "2", "producer": {"name": "fixture", "version": "1"}, "unit": "orders", "root": "example.org/orders", "revision": ORDERS,
     "scope": {"language": "go", "goVersion": "go1.27.5", "goos": "linux", "goarch": "amd64", "tags": [], "cgo": False, "tests": True},
     "coverage": {"status": "complete", "gaps": []}, "imports": [],
 }
@@ -53,17 +53,21 @@ class PythonSystemTest(unittest.TestCase):
             (self.root / package / "__init__.py").touch()
         for module in ("api", "private"):
             (self.root / "stock" / f"{module}.py").touch()
-        (self.root / "system.yaml").write_text(MODEL, encoding="utf-8")
+        self.write_model(MODEL)
         (self.root / "orders.json").write_text(json.dumps(ORDERS_REPORT), encoding="utf-8")
 
-    def produce(self, package, commit, *args):
+    def write_model(self, model):
+        (self.root / "system.yaml").write_text(model, encoding="utf-8")
+
+    def produce(self, package, commit, *args, unit=None):
+        unit = unit or package
         result = subprocess.run(
             [sys.executable, ROOT / "producers/starchart_python.py",
-             "--package", package, "--unit", package, "--revision", commit, *args],
+             "--package", package, "--unit", unit, "--revision", commit, *args],
             cwd=self.root, capture_output=True, text=True, check=False,
         )
         self.assertEqual((result.returncode, result.stderr), (0, ""))
-        (self.root / f"{package}.json").write_text(result.stdout, encoding="utf-8")
+        (self.root / f"{unit}.json").write_text(result.stdout, encoding="utf-8")
 
     def check(self, client, *producer_args, bind=True, scopes=None):
         (self.root / "shop/client.py").write_text(client, encoding="utf-8")
@@ -76,6 +80,9 @@ class PythonSystemTest(unittest.TestCase):
             args += ["-report", f"{unit}={unit}.json", "-expect", f"{unit}={commit}"]
         for unit, scope in (scopes or {}).items():
             args += ["-expect-scope", f"{unit}={json.dumps(scope)}"]
+        return self.compare(*args)
+
+    def compare(self, *args):
         result = subprocess.run(
             [self.starchart, "system", "-model", "system.yaml", "-format", "json", *args],
             cwd=self.root, capture_output=True, text=True, check=False,
@@ -101,6 +108,21 @@ class PythonSystemTest(unittest.TestCase):
         self.assertEqual((status, result["imports"]), (1, []))
         self.assertEqual([(g["rule"], g["unit"], g["expectedScope"], g["actualScope"]) for g in result["gaps"]],
                          [("scope-mismatch", "shop", other, python)])
+
+    def test_report_of_other_package(self):
+        (self.root / "other").mkdir()
+        (self.root / "other/__init__.py").touch()
+        self.write_model('version: "1"\nunits: [{id: stock, repo: team/stock, language: python, root: stock}]\n'
+                         "interfaces: []\npermissions: []\nservices: []\n")
+        for package, status, gaps in (("stock", 0, []), ("other", 1, [("root-mismatch", "stock")])):
+            with self.subTest(package):
+                self.produce(package, STOCK, unit="stock")
+                text = (self.root / "stock.json").read_text(encoding="utf-8")
+                self.assertEqual(json.loads(text)["imports"], [])
+                for directory in (self.root, self.root.resolve()):
+                    self.assertNotIn(str(directory), text)
+                result = self.compare("-report", "stock=stock.json", "-expect", f"stock={STOCK}")
+                self.assertEqual((result[0], [(g["rule"], g["unit"]) for g in result[1]["gaps"]]), (status, gaps))
 
     def test_private_import(self):
         status, result = self.check("\nfrom stock import private\n", "--provider", f"stock={STOCK}")

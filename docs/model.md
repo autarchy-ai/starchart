@@ -782,7 +782,7 @@ The [system reference](system.md#go-import-reports) gives the resolution rules.
 | Binding that is not valid, for a different consumer or language, or for a module that already has one | `2` | `invalid binding` |
 | Other usage error | `2` | `invalid arguments` |
 | Unknown target, build tags or cgo setting | `1` | `set GOOS, GOARCH and CGO_ENABLED, clear GOEXPERIMENT, GOFIPS140 and settings such as GOAMD64, and omit -race, -msan, -asan and -compiler from GOFLAGS` |
-| Name or size outside the report format | `1` | `a name or size does not fit import report version 1` |
+| Name or size outside the report format | `1` | `a name or size does not fit import report version 2` |
 
 Help follows each message with status `2`.
 The common inventory errors apply.

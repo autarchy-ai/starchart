@@ -22,7 +22,7 @@ func checkScoped(t *testing.T, change func(reports []model.ImportReport, scopes 
 	s, r, e, b := systemInputs()
 	s.Units = append(s.Units, model.Unit{ID: "tool", Repo: "team/tool", Language: model.Python, Root: "tool"})
 	e["tool"] = e["shop"]
-	r = append(r, model.ImportReport{Version: "1", Unit: "tool", Revision: e["tool"], Coverage: r[0].Coverage})
+	r = append(r, model.ImportReport{Version: "2", Unit: "tool", Root: "tool", Revision: e["tool"], Coverage: r[0].Coverage})
 	r[0].Scope, r[1].Scope, r[2].Scope = goScope(), goScope(), pythonScope()
 	shop, stock, tool := goScope(), goScope(), pythonScope()
 	scopes := map[string]*model.BuildScope{"shop": &shop, "stock": &stock, "tool": &tool}

@@ -1,10 +1,11 @@
 {
-  "version": "1",
+  "version": "2",
   "producer": {
     "name": "inventory",
     "version": "0.1.0"
   },
   "unit": "shop",
+  "root": "example.org/shop",
   "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "scope": {
     "language": "go",

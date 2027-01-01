@@ -13,10 +13,16 @@ env REMOTE='{"consumer":"shop","provider":"nested","resolution":{"kind":"go","mo
 cd stock
 exitcode 0 starchart inspect -report stock -revision $STOCK
 ! stderr .
+stdout '"unit":"stock","root":"example.org/stock","revision"'
 cp stdout $WORK/stock.json
 cd nested
 exitcode 0 starchart inspect -report nested -revision $NESTED
+stdout '"unit":"nested","root":"example.org/stock/nested","revision"'
 cp stdout $WORK/nested.json
+
+# The unit ID of the parent module does not hide the nested module.
+exitcode 0 starchart inspect -report stock -revision $STOCK
+cp stdout $WORK/wrong.json
 
 # The public packages of a replaced module and its nested module are permitted.
 cd $WORK/shop
@@ -31,6 +37,15 @@ stdout 'main.go:5:4 .*example.org/stock/nested/api.* allow'
 ! grep $WORK shop.json
 ! grep $WORK stock.json
 ! grep $WORK nested.json
+
+# The wrong root is the only cause, and its value stays out of the result.
+exitcode 1 starchart system -model system.yaml -report shop=shop.json -report stock=wrong.json -report nested=nested.json -expect shop=$SHOP -expect stock=$STOCK -expect nested=$NESTED -bind $LOCAL -bind $REMOTE
+stdout 'Coverage gaps\nroot-mismatch stock: .*\nfix: Create the report from the source root that the system model declares for the unit\.\n$'
+! stdout 'stock/nested( |"|\n)'
+
+# An older report gives no root.
+exitcode 1 starchart system -model system.yaml -report shop=shop.json -report stock=older.json -report nested=nested.json -expect shop=$SHOP -expect stock=$STOCK -expect nested=$NESTED -bind $LOCAL -bind $REMOTE
+stdout 'Coverage gaps\nmissing-root stock: .*\nfix: Create the report again with a producer that writes import report version 2\.\n$'
 
 # A private package is denied at its import site.
 cp private.txt shop/main.go
@@ -65,6 +80,8 @@ permissions:
   - {consumer: shop, provider: stock, interface: read}
   - {consumer: shop, provider: nested, interface: read}
 services: []
+-- older.json --
+{"version":"1","producer":{"name":"starchart","version":"devel"},"unit":"stock","revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","scope":{"language":"go","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":false},"coverage":{"status":"complete","gaps":[]},"imports":[]}
 -- shop/go.mod --
 module example.org/shop
 

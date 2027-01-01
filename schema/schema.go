@@ -48,6 +48,9 @@ var systemV2Schema []byte
 //go:embed import-report.schema.json
 var importReportSchema []byte
 
+//go:embed import-report-v2.schema.json
+var importReportV2Schema []byte
+
 // Cached schemas are immutable after compilation and safe for concurrent validation.
 //
 //nolint:gochecknoglobals // Compile each embedded schema once for the process.
@@ -80,7 +83,12 @@ var systemV2Compiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
 
 //nolint:gochecknoglobals // Compile each embedded schema once for the process.
 var reportCompiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
-	return compileAt(importReportSchema, "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json")
+	return compileAt(importReportSchema, importReportID)
+})
+
+//nolint:gochecknoglobals // Compile each embedded schema once for the process.
+var reportV2Compiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileAt(importReportV2Schema, "https://github.com/autarchy-ai/starchart/schema/import-report-v2.schema.json")
 })
 
 // ValidateDecisions validates the decisions that add entries to a model.
@@ -97,8 +105,12 @@ func ValidateSystem(document any) ([]Violation, error) {
 	return validateCached(document, systemCompiled)
 }
 
-// ValidateImportReport validates a versioned import report.
+// ValidateImportReport validates an import report against the schema of its
+// version. The schema of version 1 applies when the version is not "2".
 func ValidateImportReport(document any) ([]Violation, error) {
+	if fields, ok := document.(map[string]any); ok && fields["version"] == "2" {
+		return validateCached(document, reportV2Compiled)
+	}
 	return validateCached(document, reportCompiled)
 }
 
@@ -168,6 +180,10 @@ const modelV3ID = "https://github.com/autarchy-ai/starchart/schema/model-v3.sche
 // systemID is the identifier of the version 1 system schema. The version 2
 // system schema refers to it.
 const systemID = "https://github.com/autarchy-ai/starchart/schema/system.schema.json"
+
+// importReportID is the identifier of the version 1 import report schema. The
+// version 2 import report schema refers to it.
+const importReportID = "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json"
 
 // A Violation is one value of a model that breaks the schema.
 type Violation struct {
@@ -266,6 +282,8 @@ func (offlineLoader) Load(url string) (any, error) {
 		return jsonschema.UnmarshalJSON(bytes.NewReader(modelV2Schema))
 	case systemID:
 		return jsonschema.UnmarshalJSON(bytes.NewReader(systemSchema))
+	case importReportID:
+		return jsonschema.UnmarshalJSON(bytes.NewReader(importReportSchema))
 	default:
 		return nil, errors.New("external schema loading is disabled")
 	}

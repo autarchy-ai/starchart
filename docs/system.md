@@ -1,6 +1,6 @@
 # System comparison reference
 
-`starchart system` compares local version 1 import reports with a separate system model.
+`starchart system` compares local import reports with a separate system model.
 It also compares declared service operations with local OpenAPI contracts.
 The [component and detailed design](../architecture/system-boundaries.md) specifies the evidence rules and data flow.
 
@@ -154,8 +154,8 @@ They prevent success and block the decisions for that contract only.
 
 ## Report and binding
 
-The [report schema](../schema/import-report.schema.json) specifies all fields and alternatives.
-Each report has string `version: "1"`, `producer`, `unit`, `revision`, `scope`, `coverage` and `imports`.
+The [version 2 report schema](../schema/import-report-v2.schema.json) specifies all fields and alternatives.
+Each report has string `version: "2"`, `producer`, `unit`, `root`, `revision`, `scope`, `coverage` and `imports`.
 
 A producer has a name ID and a separate version string.
 Revisions contain 40 or 64 lowercase hexadecimal digits and cannot be null object IDs.
@@ -165,6 +165,30 @@ Python scope records `language`, `interpreter`, `platform` and `tests`.
 
 `goVersion` is the release of the Go installation, for example `go1.27.5`.
 `starchart inspect` omits it if it [cannot prove the release](model.md#inspection). Older reports also omit it.
+
+### Source root
+
+`root` is the native root of the source that the producer inspected.
+For Go it is the module path, and for Python it is the root import package. It is not a directory.
+
+The `root` must equal the `root` of the unit in the system model, also when `imports` is empty.
+
+| Rule | Cause |
+| --- | --- |
+| `root-mismatch` | The report has a different root, for example the root of a nested module. |
+| `missing-root` | The report has version 1, which does not record the inspected root. |
+
+Each of these gaps blocks the decisions that depend on the unit.
+The [version 1 schema](../schema/import-report.schema.json) has all other fields of version 2.
+A command that supports only version 1 reports gives `unsupported-version` for a version 2 report.
+
+The root is a name and does not prove the source revision.
+Each commit and each copy of a repository can declare the same root.
+
+The comparison of `revision` with `-expect` uses the value that the caller gave to the producer.
+Thus CI must run each producer in the checkout of the expected revision.
+
+### Configuration and coverage
 
 Each comparison uses one configuration per unit.
 Run separate comparisons for other configurations.

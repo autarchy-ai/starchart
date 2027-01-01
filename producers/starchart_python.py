@@ -34,7 +34,7 @@ VERSION = "1.2.1"  # x-release-please-version
 
 UNIT = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 REVISION = re.compile(r"(?!0+\Z)(?:[0-9a-f]{40}|[0-9a-f]{64})")
-# The name rules of the version 1 report, which do not depend on the interpreter.
+# The name rules of the import report, which do not depend on the interpreter.
 NAME = re.compile(r"[A-Za-z_]\w*", re.ASCII)
 NUMBERED = re.compile(r"[0-9]\w*", re.ASCII)
 KEYWORDS = frozenset(
@@ -53,6 +53,9 @@ exit status:
 The producer reads import statements and never runs the packages.
 It cannot find dynamic imports, for example importlib.import_module.
 It gives no evidence of runtime use or service requests.
+
+The report contains the name of the root package that the producer inspected.
+This name does not prove the source revision.
 """
 
 
@@ -88,7 +91,7 @@ class SourceFile:
 
     @property
     def report_source(self) -> str | None:
-        """The version 1 source name for the report, or None if the file name is unsupported."""
+        """The source name for the report, or None if the file name is unsupported."""
         if valid_name(self.module):
             return self.module
         if NUMBERED.fullmatch(self.module.rpartition(".")[2]) and valid_name(self.package):
@@ -375,9 +378,10 @@ def create_report(options: argparse.Namespace) -> tuple[dict[str, object], list[
     add_search_path(packages)
     imports, gaps = inspect(packages)
     return {
-        "version": "1",
+        "version": "2",
         "producer": {"name": "starchart-python", "version": VERSION},
         "unit": options.unit,
+        "root": packages[0].name,
         "revision": options.revision,
         "scope": {"language": "python", "interpreter": platform.python_version(),
                   "platform": sys.platform, "tests": True},

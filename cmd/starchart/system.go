@@ -28,7 +28,9 @@ const systemHelp = `usage: starchart system -model FILE [-format text|json]
   [-contract REFERENCE=FILE]...
 -model FILE: version 1 or 2 system model (required)
 -format text|json: output format (default text)
--report UNIT=FILE: local import report for each unit
+-report UNIT=FILE: local import report for each unit, version 2
+  The root in the report must equal the root of the unit in the model.
+  The root does not prove the source revision.
 -expect UNIT=REV: independent expected checkout revision for each unit
 -expect-scope UNIT=JSON: independent expected build scope for each unit
   The value is the scope object of an import report, with all settings.

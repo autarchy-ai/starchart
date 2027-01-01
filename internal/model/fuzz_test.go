@@ -58,6 +58,7 @@ func FuzzParseImportReport(f *testing.F) {
 		f.Add([]byte(reportFixture + strings.Repeat(" ", n-len(reportFixture))))
 	}
 	f.Add([]byte(reportFixture))
+	f.Add([]byte(`{"version":"1","producer":{"name":"inventory","version":"1"},"unit":"shop","revision":"` + strings.Repeat("a", 40) + `","scope":` + pythonScopeFixture + `,"coverage":{"status":"complete","gaps":[]},"imports":[]}`))
 	f.Add([]byte("{\"unit\":\"a\",\"\\u0075nit\":\"b\"}"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		r, err := ParseImportReport(data)

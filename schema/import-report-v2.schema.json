@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/autarchy-ai/starchart/schema/import-report-v2.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": "2"
+    },
+    "producer": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json#/properties/producer"
+    },
+    "unit": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json#/properties/unit"
+    },
+    "root": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 512
+    },
+    "revision": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json#/properties/revision"
+    },
+    "scope": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json#/properties/scope"
+    },
+    "coverage": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json#/properties/coverage"
+    },
+    "imports": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/import-report.schema.json#/properties/imports"
+    }
+  },
+  "required": [
+    "version",
+    "producer",
+    "unit",
+    "root",
+    "revision",
+    "scope",
+    "coverage",
+    "imports"
+  ]
+}

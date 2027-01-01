@@ -96,6 +96,7 @@ const inspectHelp = inspectUsage + "\n" +
 	"Send the model to a new file. The shell empties an existing file before the command reads it.\n" +
 	"Use -report with -revision and without -json or another query. It always writes JSON.\n" +
 	"Set GOOS, GOARCH and CGO_ENABLED for -report.\n" +
+	"The report contains the module path of the build. This path does not prove the checkout revision.\n" +
 	"REV is a full Git object ID. JSON is a -bind value of starchart system for consumer UNIT.\n" +
 	"Without a binding, the report gives no provider revision and the system check reports a gap.\n" +
 	"Use -api without -tests, -json or another query. It does not change the declared interfaces.\n" +

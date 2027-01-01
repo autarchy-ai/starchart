@@ -54,9 +54,9 @@ none
 Coverage gaps
 none
 -- consumer.json --
-{"version": "1", "producer": {"name": "inventory", "version": "0.1.0"}, "unit": "shop", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "scope": {"language": "python", "interpreter": "3.14.0", "platform": "linux", "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": []}
+{"version": "2", "producer": {"name": "inventory", "version": "0.1.0"}, "unit": "shop", "root": "shop", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "scope": {"language": "python", "interpreter": "3.14.0", "platform": "linux", "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": []}
 -- provider.json --
-{"version": "1", "producer": {"name": "inventory", "version": "0.1.0"}, "unit": "stock", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "scope": {"language": "go", "goos": "linux", "goarch": "amd64", "tags": [], "cgo": false, "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": []}
+{"version": "2", "producer": {"name": "inventory", "version": "0.1.0"}, "unit": "stock", "root": "example.org/stock", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "scope": {"language": "go", "goos": "linux", "goarch": "amd64", "tags": [], "cgo": false, "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": []}
 -- openapi.yaml --
 openapi: 3.1.0
 info: {title: Stock, version: "1"}

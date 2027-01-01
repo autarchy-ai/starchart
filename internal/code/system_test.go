@@ -15,7 +15,7 @@ func systemInputs() (*model.System, []model.ImportReport, map[string]string, []m
 	s := &model.System{Version: "1", Units: []model.Unit{{ID: "shop", Repo: "team/shop", Language: "go", Root: "example.org/shop"}, {ID: "stock", Repo: "team/stock", Language: "go", Root: "example.org/stock"}}, Interfaces: []model.Interface{{Owner: "stock", ID: "read", Imports: []string{"example.org/stock/api"}}, {Owner: "stock", ID: "http", Service: "contracts/stock/v1"}}, Permissions: []model.Grant{{Consumer: "shop", Provider: "stock", Interface: "read"}}, Services: []model.ServiceLink{{Consumer: "shop", Provider: "stock", Interface: "http"}}}
 	resolution := model.Resolution{Kind: "go", Module: "example.org/stock", Version: "v1.2.0", Revision: b}
 	scope := model.BuildScope{Language: "go", GOOS: "linux", GOARCH: "amd64", Tags: []string{}, Tests: true}
-	reports := []model.ImportReport{{Version: "1", Unit: "shop", Revision: a, Scope: scope, Coverage: model.Coverage{Status: "complete", Gaps: []string{}}, Imports: []model.ImportEvidence{{Source: "example.org/shop", Target: "example.org/stock/api", Site: model.Site{Path: "main.go", Line: 8, Column: 2}, Resolution: resolution}}}, {Version: "1", Unit: "stock", Revision: b, Scope: scope, Coverage: model.Coverage{Status: "complete", Gaps: []string{}}, Imports: []model.ImportEvidence{}}}
+	reports := []model.ImportReport{{Version: "2", Unit: "shop", Root: "example.org/shop", Revision: a, Scope: scope, Coverage: model.Coverage{Status: "complete", Gaps: []string{}}, Imports: []model.ImportEvidence{{Source: "example.org/shop", Target: "example.org/stock/api", Site: model.Site{Path: "main.go", Line: 8, Column: 2}, Resolution: resolution}}}, {Version: "2", Unit: "stock", Root: "example.org/stock", Revision: b, Scope: scope, Coverage: model.Coverage{Status: "complete", Gaps: []string{}}, Imports: []model.ImportEvidence{}}}
 	return s, reports, map[string]string{"shop": a, "stock": b}, []model.Binding{{Consumer: "shop", Provider: "stock", Resolution: resolution}}
 }
 
@@ -169,7 +169,7 @@ func TestSystemNativeResolution(t *testing.T) {
 			r[0].Imports[0].Resolution = model.Resolution{Kind: "standard"}
 		}, "unresolved-provider"},
 		{"nested wrong selection", func(s *model.System, r []model.ImportReport, _ []model.Binding) {
-			s.Units[1].Root = "example.org/shop/nested"
+			s.Units[1].Root, r[1].Root = "example.org/shop/nested", "example.org/shop/nested"
 			s.Interfaces[0].Imports = []string{"example.org/shop/nested/api"}
 			r[0].Imports[0].Target = "example.org/shop/nested/api"
 			r[0].Imports[0].Resolution.Module = "example.org/shop"
@@ -201,7 +201,7 @@ func TestSystemPython(t *testing.T) {
 	s, r, e, b := systemInputs()
 	for i := range s.Units {
 		s.Units[i].Language = model.Python
-		s.Units[i].Root = s.Units[i].ID
+		s.Units[i].Root, r[i].Root = s.Units[i].ID, s.Units[i].ID
 		r[i].Scope = model.BuildScope{Language: model.Python, Interpreter: "3.14.0", Platform: "linux"}
 	}
 	s.Interfaces[0].Imports = []string{"stock.api"}
@@ -237,6 +237,7 @@ func TestSystemCollapsedPython(t *testing.T) {
 			for i := range s.Units {
 				s.Units[i].Language = model.Python
 				s.Units[i].Root = "team." + s.Units[i].ID
+				r[i].Root = s.Units[i].Root
 				r[i].Scope = model.BuildScope{Language: model.Python, Interpreter: "3.14.0", Platform: "linux"}
 			}
 			s.Interfaces[0].Imports = []string{"team.stock.api"}

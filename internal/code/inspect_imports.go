@@ -19,11 +19,12 @@ const (
 // Import report errors are fixed categories without input values.
 var (
 	ErrImportScope  = errors.New("set GOOS, GOARCH and CGO_ENABLED, clear GOEXPERIMENT, GOFIPS140 and settings such as GOAMD64, and omit -race, -msan, -asan and -compiler from GOFLAGS")
-	ErrImportReport = errors.New("a name or size does not fit import report version 1")
+	ErrImportReport = errors.New("a name or size does not fit import report version 2")
 )
 
 // InspectImports gives the import report of one Go build as one JSON line that the system check accepts.
-// The header supplies the producer, unit and revision. The bindings use the original module path as the key.
+// The header supplies the producer, unit and revision. The root is the module of the build.
+// The bindings use the original module path as the key.
 func InspectImports(ctx context.Context, dir string, tests bool, header model.ImportReport, bindings map[string]model.Binding) ([]byte, error) {
 	evidence := &inspectionEvidence{sources: map[*packages.Package]InspectionSelector{}}
 	build, err := loadInspection(ctx, dir, tests, true, load, evidence)
@@ -34,7 +35,8 @@ func InspectImports(ctx context.Context, dir string, tests bool, header model.Im
 	if scope.GOOS == nil || scope.GOARCH == nil || scope.Tags == nil || scope.Cgo == nil {
 		return nil, ErrImportScope
 	}
-	header.Version = "1"
+	header.Version = "2"
+	header.Root = build.report.Scope.Module
 	header.Scope = model.BuildScope{Language: goKind, GOOS: *scope.GOOS, GOARCH: *scope.GOARCH, Tags: scope.Tags, Cgo: scope.Cgo, Tests: tests}
 	if scope.GoVersion != nil {
 		header.Scope.GoVersion = *scope.GoVersion

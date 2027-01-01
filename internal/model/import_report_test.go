@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-const reportFixture = `{"version":"1","producer":{"name":"inventory","version":"0.1.0"},"unit":"shop","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","scope":{"language":"go","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":true},"coverage":{"status":"complete","gaps":[]},"imports":[{"source":"example.org/shop","target":"example.org/stock/api","site":{"path":"main.go","line":8,"column":2},"resolution":{"kind":"go","module":"example.org/stock","version":"v1.2.0","revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}`
+const reportFixture = `{"version":"2","producer":{"name":"inventory","version":"0.1.0"},"unit":"shop","root":"example.org/shop","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","scope":{"language":"go","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":true},"coverage":{"status":"complete","gaps":[]},"imports":[{"source":"example.org/shop","target":"example.org/stock/api","site":{"path":"main.go","line":8,"column":2},"resolution":{"kind":"go","module":"example.org/stock","version":"v1.2.0","revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}`
 const bindingFixture = `{"consumer":"shop","provider":"stock","resolution":{"kind":"go","module":"example.org/stock","version":"v1.2.0","revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}`
 
 func TestParseImportReport(t *testing.T) {
@@ -16,7 +16,7 @@ func TestParseImportReport(t *testing.T) {
 		t.Fatalf("valid report: %v", err)
 	}
 	for _, data := range []string{
-		strings.Replace(reportFixture, `"version":"1"`, `"version":"2"`, 1),
+		strings.Replace(reportFixture, `"version":"2"`, `"version":"3"`, 1),
 		strings.Replace(reportFixture, `"line":8`, `"line":0`, 1), strings.Replace(reportFixture, `"line":8`, `"line":1.5`, 1),
 		strings.Replace(reportFixture, "main.go", "../secret", 1), strings.Replace(reportFixture, "v1.2.0", "v01.2.0", 1),
 		strings.Replace(reportFixture, `"status":"complete"`, `"status":"incomplete"`, 1),
@@ -27,6 +27,37 @@ func TestParseImportReport(t *testing.T) {
 	} {
 		if r, err := ParseImportReport([]byte(data)); err == nil || r != nil {
 			t.Errorf("invalid report accepted: %.100q", data)
+		}
+	}
+}
+
+func TestParseImportReportRoot(t *testing.T) {
+	const root = `"root":"example.org/shop",`
+	older := strings.Replace(strings.Replace(reportFixture, root, "", 1), `"version":"2"`, `"version":"1"`, 1)
+	for want, data := range map[string]string{"example.org/shop": reportFixture, "": older} {
+		r, err := ParseImportReport([]byte(data))
+		if err != nil || r.Root != want {
+			t.Fatalf("report with root %q: %+v, %v", want, r, err)
+		}
+		if raw, err := json.Marshal(r); err != nil || strings.Contains(string(raw), `"root"`) != (want != "") {
+			t.Errorf("encoded root: %s, %v", raw, err)
+		}
+	}
+	for name, tc := range map[string]struct{ data, rule string }{
+		"version 1 with a root":    {strings.Replace(reportFixture, `"version":"2"`, `"version":"1"`, 1), RuleInvalidReport},
+		"version 2 without a root": {strings.Replace(reportFixture, root, "", 1), RuleInvalidReport},
+		"version 3":                {strings.Replace(reportFixture, `"version":"2"`, `"version":"3"`, 1), RuleUnsupportedVersion},
+		"number version":           {strings.Replace(reportFixture, `"version":"2"`, `"version":2`, 1), RuleUnsupportedVersion},
+		"object version":           {strings.Replace(reportFixture, `"version":"2"`, `"version":{}`, 1), RuleUnsupportedVersion},
+		"empty":                    {strings.Replace(reportFixture, root, `"root":"",`, 1), RuleInvalidReport},
+		"null":                     {strings.Replace(reportFixture, root, `"root":null,`, 1), RuleInvalidReport},
+		"absolute path":            {strings.Replace(reportFixture, root, `"root":"/host/shop",`, 1), RuleInvalidReport},
+		"parent path":              {strings.Replace(reportFixture, root, `"root":"../shop",`, 1), RuleInvalidReport},
+		"control character":        {strings.Replace(reportFixture, root, `"root":"example.org/\u001b",`, 1), RuleInvalidReport},
+		"long name":                {strings.Replace(reportFixture, root, `"root":"`+strings.Repeat("a", 513)+`",`, 1), RuleResourceLimit},
+	} {
+		if r, err := ParseImportReport([]byte(tc.data)); r != nil || err == nil || err.Error() != tc.rule {
+			t.Errorf("%s: %+v, %v", name, r, err)
 		}
 	}
 }
@@ -172,7 +203,7 @@ func partialScopes(t *testing.T, scope string) map[string]string {
 }
 
 func scopeReport(scope string) []byte {
-	return []byte(`{"version":"1","producer":{"name":"inventory","version":"1"},"unit":"shop","revision":"` + strings.Repeat("a", 40) + `","scope":` + scope + `,"coverage":{"status":"complete","gaps":[]},"imports":[]}`)
+	return []byte(`{"version":"2","producer":{"name":"inventory","version":"1"},"unit":"shop","root":"shop","revision":"` + strings.Repeat("a", 40) + `","scope":` + scope + `,"coverage":{"status":"complete","gaps":[]},"imports":[]}`)
 }
 
 // A setting that CI omits must never look like a default value.

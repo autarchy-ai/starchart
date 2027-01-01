@@ -120,7 +120,7 @@ func TestInspectReportDiagnostics(t *testing.T) {
 		}
 	}
 	writeFile(t, filepath.Join(dir, "private marker.go"), "package shop\n\nimport _ \"fmt\"\n")
-	check("a name or size does not fit import report version 1")
+	check("a name or size does not fit import report version 2")
 	t.Setenv("GOOS", "")
 	check("set GOOS, GOARCH and CGO_ENABLED, clear GOEXPERIMENT, GOFIPS140 and settings such as GOAMD64, and omit -race, -msan, -asan and -compiler from GOFLAGS")
 }

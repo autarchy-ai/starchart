@@ -160,6 +160,7 @@ Use -generate without -tests, -json or another query. It changes no file.
 Send the model to a new file. The shell empties an existing file before the command reads it.
 Use -report with -revision and without -json or another query. It always writes JSON.
 Set GOOS, GOARCH and CGO_ENABLED for -report.
+The report contains the module path of the build. This path does not prove the checkout revision.
 REV is a full Git object ID. JSON is a -bind value of starchart system for consumer UNIT.
 Without a binding, the report gives no provider revision and the system check reports a gap.
 Use -api without -tests, -json or another query. It does not change the declared interfaces.

@@ -12,9 +12,11 @@ import (
 
 // ImportReport contains observations for exactly one build configuration.
 type ImportReport struct {
-	Version  string           `json:"version"`
-	Producer Producer         `json:"producer"`
-	Unit     string           `json:"unit"`
+	Version  string   `json:"version"`
+	Producer Producer `json:"producer"`
+	Unit     string   `json:"unit"`
+	// Root is the module path or root package of the inspected source. It is empty in a version 1 report.
+	Root     string           `json:"root,omitempty"`
 	Revision string           `json:"revision"`
 	Scope    BuildScope       `json:"scope"`
 	Coverage Coverage         `json:"coverage"`
@@ -129,7 +131,7 @@ func ParseImportReport(data []byte) (*ImportReport, error) {
 	if err != nil {
 		return nil, err
 	}
-	if d, ok := doc.(map[string]any); ok && d["version"] != "1" {
+	if d, ok := doc.(map[string]any); ok && d["version"] != "1" && d["version"] != "2" {
 		return nil, invalid(RuleUnsupportedVersion)
 	}
 	v, err := schema.ValidateImportReport(doc)
@@ -140,7 +142,7 @@ func ParseImportReport(data []byte) (*ImportReport, error) {
 	if err := json.Unmarshal(data, &r, json.RejectUnknownMembers(true)); err != nil {
 		return nil, invalid(RuleInvalidReport)
 	}
-	if !ValidRevision(r.Revision) {
+	if !ValidRevision(r.Revision) || r.Version == "2" && !NativeName(r.Scope.Language, r.Root) {
 		return nil, invalid(RuleInvalidReport)
 	}
 	for _, im := range r.Imports {

@@ -1,5 +1,6 @@
 exitcode 2 starchart system -help
 stderr 'Exit 0:'
+stderr 'The root does not prove the source revision\.'
 ! stdout .
 exitcode 1 starchart system -model system.yaml -format json
 stdout 'missing-report'
@@ -74,7 +75,7 @@ permissions: []
 services: []
 
 -- consumer.json --
-{"version": "1", "producer": {"name": "inventory", "version": "0.1.0"}, "unit": "shop", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "scope": {"language": "go", "goos": "linux", "goarch": "amd64", "tags": [], "cgo": false, "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": [{"source": "example.org/shop", "target": "example.org/stock/api", "site": {"path": "main.go", "line": 8, "column": 2}, "resolution": {"kind": "go", "module": "example.org/stock", "version": "v1.2.0", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}
+{"version": "2", "producer": {"name": "inventory", "version": "0.1.0"}, "unit": "shop", "root": "example.org/shop", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "scope": {"language": "go", "goos": "linux", "goarch": "amd64", "tags": [], "cgo": false, "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": [{"source": "example.org/shop", "target": "example.org/stock/api", "site": {"path": "main.go", "line": 8, "column": 2}, "resolution": {"kind": "go", "module": "example.org/stock", "version": "v1.2.0", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}
 
 -- provider.json --
-{"version": "1", "producer": {"name": "inventory", "version": "0.1.0"}, "unit": "stock", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "scope": {"language": "go", "goos": "linux", "goarch": "amd64", "tags": [], "cgo": false, "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": []}
+{"version": "2", "producer": {"name": "inventory", "version": "0.1.0"}, "unit": "stock", "root": "example.org/stock", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "scope": {"language": "go", "goos": "linux", "goarch": "amd64", "tags": [], "cgo": false, "tests": true}, "coverage": {"status": "complete", "gaps": []}, "imports": []}

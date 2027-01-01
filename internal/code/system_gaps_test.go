@@ -67,7 +67,7 @@ func TestSystemAdditionalDecisions(t *testing.T) {
 			b[0].Resolution.Replacement = &model.Replacement{Local: "other"}
 		}},
 		{"valid nested module", "", func(s *model.System, r []model.ImportReport, b []model.Binding) {
-			s.Units[1].Root = "example.org/shop/nested"
+			s.Units[1].Root, r[1].Root = "example.org/shop/nested", "example.org/shop/nested"
 			s.Interfaces[0].Imports = []string{"example.org/shop/nested/api"}
 			r[0].Imports[0].Target = s.Interfaces[0].Imports[0]
 			r[0].Imports[0].Resolution.Module = s.Units[1].Root
@@ -101,7 +101,7 @@ func TestSystemPythonRootConsistency(t *testing.T) {
 	s, r, e, b := systemInputs()
 	for i := range s.Units {
 		s.Units[i].Language = model.Python
-		s.Units[i].Root = s.Units[i].ID
+		s.Units[i].Root, r[i].Root = s.Units[i].ID, s.Units[i].ID
 		r[i].Scope = model.BuildScope{Language: model.Python, Interpreter: "3.14.0", Platform: "linux"}
 	}
 	s.Interfaces[0].Imports = []string{"stock.api"}
@@ -135,7 +135,7 @@ func TestSystemIndexedOwnerSegments(t *testing.T) {
 	r[0].Imports[0].Resolution = model.Resolution{Kind: "go", Module: "example.org/stockish", Version: "v1.0.0"}
 	e["nested"] = e["stock"]
 	extra := r[1]
-	extra.Unit = "nested"
+	extra.Unit, extra.Root = "nested", "example.org/stock/nested"
 	r = append(r, extra)
 	got := CheckSystem(t.Context(), s, r, Expected{Revisions: e}, nil, nil)
 	if !got.OK() || len(got.Imports) != 0 {
@@ -165,6 +165,7 @@ func TestSystemPythonAncestorResolution(t *testing.T) {
 	for i := range s.Units {
 		s.Units[i].Language = model.Python
 		s.Units[i].Root = "team." + s.Units[i].ID
+		r[i].Root = s.Units[i].Root
 		r[i].Scope = model.BuildScope{Language: model.Python, Interpreter: "3.14.0", Platform: "linux"}
 	}
 	s.Interfaces[0].Imports = []string{"team.stock.api"}
@@ -186,7 +187,7 @@ func TestSystemBindingIsolation(t *testing.T) {
 			reverse := model.Resolution{Kind: "go", Module: "example.org/shop", Version: "v1.0.0", Revision: e["shop"]}
 			r[0].Imports = append(r[0].Imports, model.ImportEvidence{Source: "example.org/shop", Target: "example.org/third/private", Site: model.Site{Path: "main.go", Line: 9, Column: 1}, Resolution: forward})
 			third := r[1]
-			third.Unit, third.Revision = "third", e["third"]
+			third.Unit, third.Root, third.Revision = "third", "example.org/third", e["third"]
 			third.Imports = []model.ImportEvidence{{Source: "example.org/third", Target: "example.org/shop/api", Site: model.Site{Path: "third.go", Line: 2, Column: 1}, Resolution: reverse}}
 			r = append(r, third)
 			bad := b[0]
