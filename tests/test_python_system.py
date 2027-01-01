@@ -1,6 +1,8 @@
 """The system check accepts the reports of the Python producer."""
 
+import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -138,6 +140,95 @@ class PythonSystemTest(unittest.TestCase):
             [("private-import", "shop.migrations", "stock.private",
               {"path": "shop/migrations/0001_initial.py", "line": 2, "column": 1})],
         )
+
+
+CONTRACT = """\
+openapi: 3.1.0
+info: {title: Orders, version: "1"}
+paths:
+  /orders:
+    get: {operationId: listOrders, responses: {"200": {description: All orders}}}
+    delete: {operationId: purgeOrders, responses: {"204": {description: No orders}}}
+"""
+OPERATIONS_MODEL = """\
+version: "2"
+units:
+  - {id: shop, repo: team/shop, language: python, root: shop}
+  - {id: orders, repo: team/orders, language: go, root: example.org/orders}
+interfaces:
+  - {owner: orders, id: http, service: contracts/orders/v1, operations: [listOrders, getOrder]}
+permissions:
+  - {consumer: shop, provider: orders, interface: http}
+services:
+  - {consumer: shop, provider: orders, interface: http, operations: [listOrders]}
+"""
+
+
+class ServiceOperationTest(unittest.TestCase):
+    """Compare a Go provider and a Python consumer that have separate source trees."""
+
+    @classmethod
+    def setUpClass(cls):
+        root = Path(cls.enterClassContext(tempfile.TemporaryDirectory()))
+        starchart = root / "starchart"
+        cls.root, cls.starchart = root, starchart
+        subprocess.run(["go", "build", "-o", starchart, "./cmd/starchart"], cwd=ROOT, check=True)
+        consumer, provider = root / "consumer", root / "provider"
+        (consumer / "shop").mkdir(parents=True)
+        (consumer / "shop/__init__.py").write_text("import urllib.request\n", encoding="utf-8")
+        provider.mkdir()
+        (provider / "go.mod").write_text("module example.org/orders\n\ngo 1.27\n", encoding="utf-8")
+        (provider / "main.go").write_text('package main\n\nimport "net/http"\n\nfunc main() { _ = http.NewServeMux() }\n',
+                                          encoding="utf-8")
+        (provider / "openapi.yaml").write_text(CONTRACT, encoding="utf-8")
+        cls.report("shop.json", consumer, sys.executable, ROOT / "producers/starchart_python.py",
+                   "--package", "shop", "--unit", "shop", "--revision", SHOP)
+        cls.report("orders.json", provider, starchart, "inspect", "-report", "orders", "-revision", ORDERS)
+
+    @classmethod
+    def report(cls, name, directory, *command):
+        build = {**os.environ, "GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0"}
+        result = subprocess.run(command, cwd=directory, env=build, capture_output=True, text=True, check=True)
+        (cls.root / name).write_text(result.stdout, encoding="utf-8")
+
+    def check(self, model):
+        (self.root / "system.yaml").write_text(model, encoding="utf-8")
+        result = subprocess.run(
+            [self.starchart, "system", "-model", "system.yaml", "-format", "json",
+             "-report", "shop=shop.json", "-report", "orders=orders.json",
+             "-expect", f"shop={SHOP}", "-expect", f"orders={ORDERS}",
+             "-contract", "contracts/orders/v1=provider/openapi.yaml"],
+            cwd=self.root, capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(result.stderr, "")
+        return result.returncode, json.loads(result.stdout)
+
+    def requirement(self, operation, decision):
+        digest = hashlib.sha256(CONTRACT.encode()).hexdigest()
+        return {"consumer": "shop", "provider": "orders", "consumerRevision": SHOP, "providerRevision": ORDERS,
+                "interface": "http", "contract": "contracts/orders/v1", "contractRevision": f"sha256:{digest}",
+                "operation": operation, "decision": decision}
+
+    def test_public_operation(self):
+        status, result = self.check(OPERATIONS_MODEL)
+        self.assertEqual((status, result["findings"], result["gaps"]), (0, [], []))
+        self.assertEqual(result["requirements"], [self.requirement("listOrders", "allow")])
+        self.assertEqual((result["imports"], result["services"]), ([], [SERVICE]))
+
+    def test_denied_operations(self):
+        required = "operations: [listOrders]}"
+        permission = "permissions:\n  - {consumer: shop, provider: orders, interface: http}"
+        for rule, operation, model in (
+            ("missing-operation", "getOrder", OPERATIONS_MODEL.replace(required, "operations: [getOrder]}")),
+            ("private-operation", "purgeOrders", OPERATIONS_MODEL.replace(required, "operations: [purgeOrders]}")),
+            ("missing-permission", "listOrders", OPERATIONS_MODEL.replace(permission, "permissions: []")),
+        ):
+            with self.subTest(rule):
+                status, result = self.check(model)
+                self.assertEqual((status, result["gaps"]), (1, []))
+                self.assertEqual([(f["rule"], f["requirement"]) for f in result["findings"]],
+                                 [(rule, self.requirement(operation, "deny"))])
+                self.assertTrue(result["findings"][0]["fix"])
 
 
 if __name__ == "__main__":

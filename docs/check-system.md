@@ -12,6 +12,7 @@ A system permission cannot change a local result.
 3. List the exact public imports in each provider interface.
 4. Add an import permission for each consumer that needs that interface.
 5. Put service declarations in `services`.
+6. To check the operations of a service, [declare its operations](#check-service-operations).
 
 The [system reference](system.md) specifies the input and result formats.
 The [example files](../cmd/starchart/testdata/system) contain version 1 fixtures.
@@ -136,12 +137,59 @@ The command reads explicit local files only.
 
 Paths in reports and service references are data.
 
+## Check service operations
+
+Use an OpenAPI 3.0 or 3.1 contract to make sure that a provider offers the operations that a consumer requires.
+The provider and the consumer can use different languages.
+
+1. Change the `version` value of the system model to `"2"`.
+2. In the service interface of the provider, list the public operations by `operationId`.
+3. In the service link of the consumer, list the operations that the consumer requires.
+4. Add a permission for the consumer and that interface.
+5. Copy the contract from the provider checkout at the expected revision.
+6. If the contract has more than one file, bundle it into one file.
+7. Add the contract to the comparison with the `service` value as its reference.
+
+```yaml
+version: "2"
+units:
+  - {id: shop, repo: team/shop, language: python, root: shop}
+  - {id: stock, repo: team/stock, language: go, root: example.org/stock}
+interfaces:
+  - {owner: stock, id: http, service: contracts/stock/v1, operations: [getItem, listItems]}
+permissions:
+  - {consumer: shop, provider: stock, interface: http}
+services:
+  - {consumer: shop, provider: stock, interface: http, operations: [getItem]}
+```
+
+```sh
+starchart system -model system.yaml \
+  -report shop=shop.json -report stock=stock.json \
+  -expect "shop=$SHOP_REVISION" -expect "stock=$STOCK_REVISION" \
+  -contract contracts/stock/v1=openapi.yaml
+```
+
+The section `Declared requirements` gives the decision for each operation.
+It shows the consumer, the provider, the contract revision and the operation.
+
+These decisions compare declarations.
+They do not show that the source code calls an operation or that a request occurred.
+
+The [system reference](system.md#service-operations) gives the rules, the limits and the compatibility with service links.
+
 ## Correct a failure
 
 | Rule | Corrective action |
 | --- | --- |
 | `private-import` | Import an exact public name from the provider. |
 | `missing-permission` | Add the specified permission after the architecture review. |
+| `missing-operation` | Require an operation of the contract, or restore the operation in the provider. |
+| `private-operation` | Require a public operation, or add the operation to the interface after the architecture review. |
+| `missing-contract`, `unknown-contract` | Give one `-contract` for each interface with `operations`. Use its `service` value. |
+| `external-reference` | Bundle the contract into one file. |
+| `ambiguous-operation` | Give each operation a different `operationId`, and each path a different template. |
+| `invalid-contract` | Correct the document and its local references. Move each entry of `components.pathItems` to `paths`. |
 | `missing-report` | Supply a report for the named unit, including a unit with only services. |
 | `missing-expectation` | Supply the independent expected revision. |
 | `revision-mismatch` | Generate the report at the expected revision. |
@@ -150,12 +198,13 @@ Paths in reports and service references are data.
 | `insufficient-detail` | Supply a report with exact import targets. For Python, add `--provider` and import an exact submodule. |
 | `unresolved-provider` | Give the exact provider selection and revision in the report. For a Go report, add the binding to `starchart inspect`. |
 | `duplicate-input`, `unknown-unit` | Correct duplicate inputs or unit references. |
-| `invalid-model`, `invalid-report`, `unsupported-version` | Correct the input against its version 1 schema. |
+| `invalid-model`, `invalid-report` | Correct the input against the schema of its version. |
+| `unsupported-version` | Use a version 1 report, or an OpenAPI 3.0 or 3.1 contract. |
 | `input-error` | Use a readable regular file below the working directory. |
 | `resource-limit` | Reduce the input size or split the comparison. |
 
-Service declarations show intent only.
+Service declarations and required operations show intent only.
 They do not prove observed service traffic or give import permission.
 
 Reports do not authenticate producers or prove dynamic imports or API compatibility.
-CI must protect producers, policy, bindings and checkout contents.
+CI must protect producers, policy, bindings, contracts and checkout contents.

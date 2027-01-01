@@ -1,0 +1,109 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/autarchy-ai/starchart/schema/system-v2.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": "2"
+    },
+    "units": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/system.schema.json#/properties/units"
+    },
+    "interfaces": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "owner": {
+            "$ref": "https://github.com/autarchy-ai/starchart/schema/system.schema.json#/properties/interfaces/items/properties/owner"
+          },
+          "id": {
+            "$ref": "https://github.com/autarchy-ai/starchart/schema/system.schema.json#/properties/interfaces/items/properties/id"
+          },
+          "imports": {
+            "$ref": "https://github.com/autarchy-ai/starchart/schema/system.schema.json#/properties/interfaces/items/properties/imports"
+          },
+          "service": {
+            "$ref": "https://github.com/autarchy-ai/starchart/schema/system.schema.json#/properties/interfaces/items/properties/service"
+          },
+          "operations": {
+            "$ref": "#/$defs/operations"
+          }
+        },
+        "required": [
+          "owner",
+          "id"
+        ],
+        "oneOf": [
+          {
+            "required": [
+              "imports"
+            ]
+          },
+          {
+            "required": [
+              "service"
+            ]
+          }
+        ],
+        "dependentRequired": {
+          "operations": [
+            "service"
+          ]
+        }
+      },
+      "minItems": 0
+    },
+    "permissions": {
+      "$ref": "https://github.com/autarchy-ai/starchart/schema/system.schema.json#/properties/permissions"
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "consumer": {
+            "$ref": "https://github.com/autarchy-ai/starchart/schema/system.schema.json#/properties/services/items/properties/consumer"
+          },
+          "provider": {
+            "$ref": "https://github.com/autarchy-ai/starchart/schema/system.schema.json#/properties/services/items/properties/provider"
+          },
+          "interface": {
+            "$ref": "https://github.com/autarchy-ai/starchart/schema/system.schema.json#/properties/services/items/properties/interface"
+          },
+          "operations": {
+            "$ref": "#/$defs/operations"
+          }
+        },
+        "required": [
+          "consumer",
+          "provider",
+          "interface"
+        ]
+      },
+      "minItems": 0,
+      "uniqueItems": true
+    }
+  },
+  "required": [
+    "version",
+    "units",
+    "interfaces",
+    "permissions",
+    "services"
+  ],
+  "$defs": {
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9_][A-Za-z0-9_./:-]{0,127}$"
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    }
+  }
+}

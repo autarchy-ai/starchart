@@ -42,6 +42,9 @@ var decisionsSchema []byte
 //go:embed system.schema.json
 var systemSchema []byte
 
+//go:embed system-v2.schema.json
+var systemV2Schema []byte
+
 //go:embed import-report.schema.json
 var importReportSchema []byte
 
@@ -67,7 +70,12 @@ var decisionsCompiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
 
 //nolint:gochecknoglobals // Compile each embedded schema once for the process.
 var systemCompiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
-	return compileAt(systemSchema, "https://github.com/autarchy-ai/starchart/schema/system.schema.json")
+	return compileAt(systemSchema, systemID)
+})
+
+//nolint:gochecknoglobals // Compile each embedded schema once for the process.
+var systemV2Compiled = sync.OnceValues(func() (*jsonschema.Schema, error) {
+	return compileAt(systemV2Schema, "https://github.com/autarchy-ai/starchart/schema/system-v2.schema.json")
 })
 
 //nolint:gochecknoglobals // Compile each embedded schema once for the process.
@@ -80,8 +88,12 @@ func ValidateDecisions(document any) ([]Violation, error) {
 	return validateCached(document, decisionsCompiled)
 }
 
-// ValidateSystem validates the separate system document.
+// ValidateSystem validates the separate system document against the schema of
+// its version. The schema of version 1 applies when the version is not "2".
 func ValidateSystem(document any) ([]Violation, error) {
+	if fields, ok := document.(map[string]any); ok && fields["version"] == "2" {
+		return validateCached(document, systemV2Compiled)
+	}
 	return validateCached(document, systemCompiled)
 }
 
@@ -145,6 +157,10 @@ const modelV2ID = "https://github.com/autarchy-ai/starchart/schema/model-v2.sche
 
 // modelV3ID is the identifier of the version 3 schema.
 const modelV3ID = "https://github.com/autarchy-ai/starchart/schema/model-v3.schema.json"
+
+// systemID is the identifier of the version 1 system schema. The version 2
+// system schema refers to it.
+const systemID = "https://github.com/autarchy-ai/starchart/schema/system.schema.json"
 
 // A Violation is one value of a model that breaks the schema.
 type Violation struct {
@@ -238,10 +254,14 @@ func collect(e *jsonschema.ValidationError, p *message.Printer, violations *[]Vi
 type offlineLoader struct{}
 
 func (offlineLoader) Load(url string) (any, error) {
-	if url == modelV2ID {
+	switch url {
+	case modelV2ID:
 		return jsonschema.UnmarshalJSON(bytes.NewReader(modelV2Schema))
+	case systemID:
+		return jsonschema.UnmarshalJSON(bytes.NewReader(systemSchema))
+	default:
+		return nil, errors.New("external schema loading is disabled")
 	}
-	return nil, errors.New("external schema loading is disabled")
 }
 
 func validateCached(document any, compiled func() (*jsonschema.Schema, error)) ([]Violation, error) {
