@@ -555,12 +555,16 @@ The trial changes no file.
 4. Read the `after` line.
    - `found=true` shows that a cycle remains. The `forward` and `return` lines give the imports that keep it.
    - `found=false` applies only to the two components of `-edge`. Read the `cycleChange` lines to find new cycles.
-5. Read the `permission`, `restriction` and `finding` lines.
+5. Read the `requires`, `permission`, `restriction`, `use`, `finding` and `uncertain` lines.
+   - `requires` states what the changed findings need before they are true for the module. `-omit` needs changed source and a new build.
    - `permission added` or `restriction removed` shows a wider policy. It can remove a finding while the import stays.
    - `permission removed` or `restriction added` shows a narrower policy.
    - The `rules.permit_packages` entries and the `rules.except_` entries name parts that the rule does not restrict. Compare these entries when a rule has a new ID.
    - The value `*` in a `rules.scope` entry shows a model that does not have this list for the rule.
-   - A finding with new text, such as a changed rule description, is one removed finding and one added finding.
+   - Each `use` line shows an observed symbol, method or call use that stays in the source. `before` and `after` show if the rule prohibits it in each view.
+   - `finding changed before` and `finding changed after` show a path finding whose shortest path changed while the target stayed reachable.
+   - Other findings with new text, such as a changed rule description, appear as one removed finding and one added finding.
+   - Each `uncertain` line names a check whose conclusion requires changed source, a build with tests, or manual examination (`changed-source`, `test-files`, `unresolved-call`, `untyped-source`).
 6. After you edit the real files, run the [ordinary check](#run-the-check) and the tests.
 
 The `sites` value is the number of import sites to inspect. It does not estimate the cost of the change.

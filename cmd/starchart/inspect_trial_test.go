@@ -158,15 +158,23 @@ func TestTrialOutput(t *testing.T) {
 	witness := code.CycleWitness{Found: true, Sites: 1, ForwardPath: []code.ComponentEdge{edge}, ReturnPath: []code.ComponentEdge{edge}}
 	entries := []code.PolicyEntry{{Field: "layers.uses", ID: hostile, Value: "b"}}
 	findings := []finding.Finding{{Location: hostile, Rule: "layer", Message: hostile, Fix: hostile}}
+	changed := []code.ChangedFinding{{Before: findings[0], After: findings[0]}}
+	uses := []code.TrialUse{{Check: hostile, Before: true, After: false, Finding: findings[0]}}
+	uncertain := []code.TrialUncertain{{Check: hostile, Reason: hostile, Finding: findings[0]}}
 	r := code.ComponentTrial{
-		Query: "component-trial", Version: "4",
-		Packages:    code.PackageChanges{Added: []code.ComponentAssignment{{Package: "p", Component: "a"}}},
-		Assumption:  code.TrialAssumption{Omitted: &omitted},
-		Unevaluated: []string{"tests"},
-		Support:     []code.SupportChange{{From: "a", To: "b", Added: edge.Imports, Removed: edge.Imports}},
-		Cycle:       &code.TrialCycle{From: "a", To: "b", Before: witness, After: witness},
-		Permissions: code.PolicyChanges{Added: entries, Removed: entries}, Restrictions: code.PolicyChanges{Added: entries, Removed: entries},
-		Findings: code.FindingChanges{Added: findings, Removed: findings},
+		Query:        "component-trial",
+		Version:      "5",
+		Packages:     code.PackageChanges{Added: []code.ComponentAssignment{{Package: "p", Component: "a"}}},
+		Assumption:   code.TrialAssumption{Omitted: &omitted},
+		Requires:     []string{hostile},
+		Unevaluated:  []string{"tests"},
+		Support:      []code.SupportChange{{From: "a", To: "b", Added: edge.Imports, Removed: edge.Imports}},
+		Cycle:        &code.TrialCycle{From: "a", To: "b", Before: witness, After: witness},
+		Permissions:  code.PolicyChanges{Added: entries, Removed: entries},
+		Restrictions: code.PolicyChanges{Added: entries, Removed: entries},
+		Uses:         uses,
+		Findings:     code.TrialFindingChanges{Added: findings, Removed: findings, Changed: changed},
+		Uncertain:    uncertain,
 	}
 	second := r
 	second.Assumption = code.TrialAssumption{Model: new("next.yaml")}

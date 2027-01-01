@@ -28,18 +28,21 @@ type Trial struct {
 	ModelName string
 }
 
-// ComponentTrial is the version 4 report of one trial. The base of the
+// ComponentTrial is the version 5 report of one trial. The base of the
 // comparison is the current build with the current model.
 type ComponentTrial struct {
 	ComponentComparison
 
-	Assumption   TrialAssumption `json:"assumption"`
-	Unevaluated  []string        `json:"unevaluated"`
-	Support      []SupportChange `json:"support"`
-	Cycle        *TrialCycle     `json:"cycle"`
-	Permissions  PolicyChanges   `json:"permissions"`
-	Restrictions PolicyChanges   `json:"restrictions"`
-	Findings     FindingChanges  `json:"findings"`
+	Assumption   TrialAssumption     `json:"assumption"`
+	Requires     []string            `json:"requires"`
+	Unevaluated  []string            `json:"unevaluated"`
+	Support      []SupportChange     `json:"support"`
+	Cycle        *TrialCycle         `json:"cycle"`
+	Permissions  PolicyChanges       `json:"permissions"`
+	Restrictions PolicyChanges       `json:"restrictions"`
+	Uses         []TrialUse          `json:"uses"`
+	Findings     TrialFindingChanges `json:"findings"`
+	Uncertain    []TrialUncertain    `json:"uncertain"`
 }
 
 // TrialAssumption has the omitted import with its sites, or the name of the second model.
@@ -101,11 +104,18 @@ func TryComponents(ctx context.Context, dir string, m *model.Model, trial Trial)
 			return ComponentTrial{}, ComparisonError("proposed model is incompatible: different " + item)
 		}
 	}
-	build, err := Inspect(ctx, dir, false)
+	loaded, evidence, graph, err := loadInspectionBuildGraph(ctx, dir, false, load)
 	if err != nil {
 		return ComponentTrial{}, err
 	}
-	return tryComponents(ctx, build, m, trial)
+	r, err := tryComponents(ctx, loaded.report, m, trial)
+	if err != nil {
+		return ComponentTrial{}, err
+	}
+	if err := evaluateTrialRules(ctx, loaded, evidence, graph, m, trial, &r); err != nil {
+		return ComponentTrial{}, err
+	}
+	return r, nil
 }
 
 // incompatibleModel names the first different scope of two models.
@@ -159,6 +169,8 @@ func tryComponents(ctx context.Context, build Inspection, m *model.Model, trial 
 		return ComponentTrial{}, err
 	}
 	r.Assumption = assumption
+	r.Requires = trialRequires(trial)
+	r.Uncertain = sortTrialUncertain(testFileUncertain(after.model))
 	return r, nil
 }
 
@@ -259,10 +271,14 @@ func compareViews(ctx context.Context, before, after *trialView, selected compon
 		return ComponentTrial{}, err
 	}
 	comparison.Query = "component-trial"
+	comparison.Version = "5"
 	r := ComponentTrial{
 		ComponentComparison: comparison,
+		Requires:            []string{},
 		Unevaluated:         unevaluatedChecks(),
 		Support:             supportChanges(before.report.Edges, after.report.Edges),
+		Uses:                []TrialUse{},
+		Uncertain:           []TrialUncertain{},
 	}
 	if selected != (componentPair{}) {
 		r.Cycle = &TrialCycle{From: selected.from, To: selected.to}
@@ -276,14 +292,18 @@ func compareViews(ctx context.Context, before, after *trialView, selected compon
 	r.Permissions = policyChanges(permissions(before.model, after.model), permissions(after.model, before.model))
 	r.Restrictions = policyChanges(restrictions(before.model, after.model), restrictions(after.model, before.model))
 	found := func(f finding.Finding) finding.Finding { return f }
-	r.Findings = FindingChanges{Added: missing(after.findings, before.findings, found), Removed: missing(before.findings, after.findings, found)}
+	r.Findings = TrialFindingChanges{
+		Added:   missing(after.findings, before.findings, found),
+		Removed: missing(before.findings, after.findings, found),
+		Changed: []ChangedFinding{},
+	}
 	return r, nil
 }
 
 // unevaluatedChecks lists what a trial cannot show.
 func unevaluatedChecks() []string {
 	return []string{
-		"compilation", "tests", "runtime behavior", "symbol rules", "import path rules", "call path rules", "method rules", "exported APIs", "test files",
+		"compilation", "tests", "runtime behavior", "exported APIs", "test files",
 		"files outside this build", "component patterns without a package", "unused dependencies", "owners of test support packages", "design records",
 	}
 }

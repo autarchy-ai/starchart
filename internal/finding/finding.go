@@ -59,16 +59,19 @@ func (f Finding) String() string {
 	return f.Location + ": " + f.Rule + ": " + f.Message + "\n\tfix: " + f.Fix
 }
 
+// Compare orders two findings by location, rule, message and fix.
+func Compare(a, b Finding) int {
+	return cmp.Or(
+		cmp.Compare(a.Location, b.Location),
+		cmp.Compare(a.Rule, b.Rule),
+		cmp.Compare(a.Message, b.Message),
+		cmp.Compare(a.Fix, b.Fix),
+	)
+}
+
 // Sort sorts findings by location, rule, message and fix, removes exact
 // duplicates and returns the result.
 func Sort(findings []Finding) []Finding {
-	slices.SortFunc(findings, func(a, b Finding) int {
-		return cmp.Or(
-			cmp.Compare(a.Location, b.Location),
-			cmp.Compare(a.Rule, b.Rule),
-			cmp.Compare(a.Message, b.Message),
-			cmp.Compare(a.Fix, b.Fix),
-		)
-	})
+	slices.SortFunc(findings, Compare)
 	return slices.Compact(findings)
 }

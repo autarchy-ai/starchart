@@ -46,24 +46,29 @@ func checkActiveWithLoader(ctx context.Context, dir string, m *model.Model, quer
 	if err != nil {
 		return ActiveResult{}, err
 	}
-	c := activeChecker{model: &active, build: build, graph: graph, evidence: &evidence}
+	var calls *callGraph
 	if slices.ContainsFunc(active.Rules, func(r model.Rule) bool { return len(r.ForbidCallPaths) > 0 }) {
-		if c.calls, err = build.callGraph(ctx); err != nil {
+		if calls, err = build.callGraph(ctx); err != nil {
 			return ActiveResult{}, err
 		}
 	}
-	if err = c.selectMethods(ctx); err != nil {
-		return ActiveResult{}, err
-	}
-	for _, entry := range build.entries {
-		if err = c.checkEntry(ctx, entry); err != nil {
-			return ActiveResult{}, err
-		}
-	}
-	if err = ctx.Err(); err != nil {
+	c := activeChecker{model: &active, build: build, graph: graph, evidence: &evidence, calls: calls}
+	if err = c.run(ctx); err != nil {
 		return ActiveResult{}, err
 	}
 	return ActiveResult{Findings: c.findings, Unresolved: finding.Sort(c.unresolved)}, nil
+}
+
+func (c *activeChecker) run(ctx context.Context) error {
+	if err := c.selectMethods(ctx); err != nil {
+		return err
+	}
+	for _, entry := range c.build.entries {
+		if err := c.checkEntry(ctx, entry); err != nil {
+			return err
+		}
+	}
+	return ctx.Err()
 }
 
 func (c *activeChecker) checkEntry(ctx context.Context, entry inspectedPackage) error {
@@ -78,6 +83,24 @@ func (c *activeChecker) checkEntry(ctx context.Context, entry inspectedPackage) 
 	return c.checkMethods(ctx, entry, rules)
 }
 
+// callPkgEdge records the caller and callee package paths of one call step.
+type callPkgEdge struct {
+	caller string
+	callee string
+}
+
+// ruleFindingRecord keeps rule metadata alongside a finding for trial comparison.
+type ruleFindingRecord struct {
+	check    string
+	rule     string
+	source   string
+	target   string
+	column   int
+	declPkg  string
+	callPkgs []callPkgEdge
+	finding  finding.Finding
+}
+
 // activeChecker applies the rule scopes of a checker to one Go build.
 type activeChecker struct {
 	checker
@@ -86,11 +109,31 @@ type activeChecker struct {
 	graph      inspectionPathGraph
 	evidence   *inspectionEvidence
 	calls      *callGraph
+	tolerant   bool
+	records    []ruleFindingRecord
 	unresolved []finding.Finding
+	untyped    []TrialUncertain
 	// methods are the different forbidden methods, and targets maps each
 	// declaration of one of them to its index.
 	methods []model.Method
 	targets map[types.Object]int
+}
+
+func (c *activeChecker) recordFinding(rec ruleFindingRecord) {
+	c.add(rec.finding)
+	if c.tolerant {
+		c.records = append(c.records, rec)
+	}
+}
+
+func (c *activeChecker) addUntyped(check, ruleID, pkgPath string) {
+	c.untyped = append(c.untyped, TrialUncertain{
+		Check:   check,
+		Reason:  uncertainUntypedSource,
+		Rule:    ruleID,
+		Message: fmt.Sprintf("package %q has a file without typed syntax", pkgPath),
+		Fix:     "Examine the file.",
+	})
 }
 
 // sourceRules returns the rules that apply to the files of one package
@@ -165,7 +208,13 @@ func (c *activeChecker) reportPath(ctx context.Context, r model.Rule, previous m
 	for _, s := range steps {
 		_, _ = fmt.Fprintf(&path, " -> %s at %s:%d:%d", s.To.Path, s.File, s.Line, s.Column)
 	}
-	c.add(ruleFinding(r, File{Name: steps[0].File}, steps[0].Line, path.String()))
+	c.recordFinding(ruleFindingRecord{
+		check:   checkForbidReachable,
+		rule:    r.ID,
+		source:  source.Path,
+		target:  target.Path,
+		finding: ruleFinding(r, File{Name: steps[0].File}, steps[0].Line, path.String()),
+	})
 	return nil
 }
 
@@ -219,8 +268,24 @@ func (c *activeChecker) checkMethods(ctx context.Context, entry inspectedPackage
 		return err
 	}
 	if !typed {
-		return ErrInspectionIncomplete
+		if !c.tolerant {
+			return ErrInspectionIncomplete
+		}
+		c.recordUntypedMethods(rules, entry.pkg.PkgPath)
 	}
+	c.recordMethodUses(entry.pkg.PkgPath, rules, uses)
+	return nil
+}
+
+func (c *activeChecker) recordUntypedMethods(rules []model.Rule, pkgPath string) {
+	for _, r := range rules {
+		if len(r.ForbidMethods) > 0 {
+			c.addUntyped(checkForbidMethods, r.ID, pkgPath)
+		}
+	}
+}
+
+func (c *activeChecker) recordMethodUses(pkgPath string, rules []model.Rule, uses []InspectionSymbolResult) {
 	for i, m := range c.methods {
 		for _, r := range rules {
 			if !slices.Contains(r.ForbidMethods, m) {
@@ -228,9 +293,16 @@ func (c *activeChecker) checkMethods(ctx context.Context, entry inspectedPackage
 			}
 			for _, use := range uses[i].References {
 				what := fmt.Sprintf("use of %s at %s:%d:%d", m, use.Site.File, use.Site.Line, use.Site.Column)
-				c.add(ruleFinding(r, File{Name: use.Site.File}, use.Site.Line, what))
+				c.recordFinding(ruleFindingRecord{
+					check:   checkForbidMethods,
+					rule:    r.ID,
+					source:  pkgPath,
+					target:  m.String(),
+					column:  use.Site.Column,
+					declPkg: m.Package,
+					finding: ruleFinding(r, File{Name: use.Site.File}, use.Site.Line, what),
+				})
 			}
 		}
 	}
-	return nil
 }

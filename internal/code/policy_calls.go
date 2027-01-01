@@ -29,7 +29,10 @@ func (c *activeChecker) checkCallPaths(ctx context.Context, source InspectionSel
 
 func (c *activeChecker) checkCallPathRule(ctx context.Context, source InspectionSelector, r model.Rule) error {
 	if c.calls.untyped[source] {
-		return ErrInspectionIncomplete
+		if !c.tolerant {
+			return ErrInspectionIncomplete
+		}
+		c.addUntyped(checkForbidCallPaths, r.ID, source.Path)
 	}
 	c.addUnresolved(r, c.calls.unresolvedByPkg[source])
 	incomplete := false
@@ -69,8 +72,11 @@ func (c *activeChecker) nextCallSteps(fn *types.Func, source InspectionSelector,
 		return nil
 	}
 	if c.calls.untyped[sel] {
-		*incomplete = true
-		return nil
+		if !c.tolerant {
+			*incomplete = true
+			return nil
+		}
+		c.addUntyped(checkForbidCallPaths, r.ID, sel.Path)
 	}
 	c.addUnresolved(r, c.calls.unresolvedByCaller[fn])
 	return c.filterCalls(c.calls.callees[fn], source)
@@ -108,10 +114,23 @@ func (c *activeChecker) reportCallPath(ctx context.Context, r model.Rule, previo
 	}
 	var path strings.Builder
 	path.WriteString("call path " + formatCaller(source.Path, steps[0].call.From))
+	callPkgs := make([]callPkgEdge, 0, len(steps))
+	callerPkg := source.Path
 	for _, s := range steps {
+		calleePkg := s.call.Callee.Package.Path
+		callPkgs = append(callPkgs, callPkgEdge{caller: callerPkg, callee: calleePkg})
+		callerPkg = calleePkg
 		_, _ = fmt.Fprintf(&path, " -> %s at %s:%d:%d", formatDeclaration(s.call.Callee), s.call.Site.File, s.call.Site.Line, s.call.Site.Column)
 	}
-	c.add(ruleFinding(r, File{Name: steps[0].call.Site.File}, steps[0].call.Site.Line, path.String()))
+	last := steps[len(steps)-1].call.Callee
+	c.recordFinding(ruleFindingRecord{
+		check:    checkForbidCallPaths,
+		rule:     r.ID,
+		source:   source.Path,
+		target:   formatDeclaration(last),
+		callPkgs: callPkgs,
+		finding:  ruleFinding(r, File{Name: steps[0].call.Site.File}, steps[0].call.Site.Line, path.String()),
+	})
 	return nil
 }
 

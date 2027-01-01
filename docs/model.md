@@ -509,7 +509,7 @@ It does not combine files from other targets as the ordinary checker does.
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-tests` | `false` | Include separate test variants. |
-| `-json` | `false` | Write compact JSON. Component reports, component comparisons and component trials have version `"4"`. Path reports, ownership reports, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
+| `-json` | `false` | Write compact JSON. Component trials have version `"5"`. Component reports and component comparisons have version `"4"`. Path reports, ownership reports, snapshots and impact reports have version `"2"`. All other reports have version `"1"`. |
 | `-symbol` | Empty | Select a declaration and its uses in this module. With `-impact`, propose a change to one exported function, method or type. |
 | `-callers` | Empty | Show the direct calls that lead to a [function or method](#call-queries). |
 | `-callees` | Empty | Show the direct calls that start at a function or method. |
@@ -1406,7 +1406,7 @@ It must have the `version`, `module` and `test_support` of the current model.
 
 It must give each production package a component. This rule excludes test support packages.
 
-The JSON report has the fields of a [component comparison](#component-comparison), with the `query` value `"component-trial"` and version `"4"`.
+The JSON report has the fields of a [component comparison](#component-comparison), with the `query` value `"component-trial"` and version `"5"`.
 `base` is the first view and `current` is the second view.
 The `changed` list of `imports` is always empty.
 
@@ -1414,13 +1414,15 @@ These fields follow in the order below.
 
 | Report element | Fields |
 | --- | --- |
-| Report | `assumption`, `unevaluated`, `support`, `cycle`, `permissions`, `restrictions`, `findings`. |
+| Report | `assumption`, `requires`, `unevaluated`, `support`, `cycle`, `permissions`, `restrictions`, `uses`, `findings`, `uncertain`. |
 | Assumption | `omitted` with the package import and its sites, or `model` with the path. The other field is `null`. |
 | Support | `from`, `to`, `added`, `removed` with package imports. |
 | Cycle | `from`, `to`, `before`, `after`. The value is `null` without `-edge`. |
 | Before, after | `found`, `sites`, `forwardPath`, `returnPath`. |
 | Permissions, restrictions | `added`, `removed` with `field`, `id` and `value`. |
-| Findings | `added`, `removed` with `location`, `rule`, `message` and `fix`. |
+| Uses | `check`, `before`, `after`, `location`, `rule`, `message` and `fix`. |
+| Findings | `added` and `removed` with `location`, `rule`, `message` and `fix`. `changed` with `before` and `after` findings. |
+| Uncertain | `check`, `reason`, `location`, `rule`, `message` and `fix`. |
 
 `support` has the dependencies that both views contain with different package imports.
 
@@ -1443,12 +1445,20 @@ If only one of the two models has a list in the scope of a rule, the other model
 
 The [trial design](../architecture/component-trial.md#permissions-and-restrictions) gives the fields of each list.
 
-`findings` covers the layer, test support, component, external module and `forbid_imports` checks.
+`requires` lists `changed source` and `new build` for `-omit`, and is empty for `-model`.
+
+`uses` lists observed `forbid_symbols`, `forbid_methods` and `forbid_call_paths` findings that the trial affects.
+`before` and `after` show if the rule prohibits the use in each view.
+With `-omit`, hiding an import removes no call or use, so `before` and `after` stay `true`.
+
+`findings` covers the layer, test support, component, external module, `forbid_imports`, `forbid_symbols`, `forbid_methods`, `forbid_reachable` and `forbid_call_paths` checks.
+`changed` holds each path finding whose shortest path changed while the prohibited target stayed reachable.
+
+`uncertain` lists each check whose conclusion in the second view is uncertain, with `reason` set to `changed-source`, `test-files`, `unresolved-call` or `untyped-source`.
 
 `unevaluated` lists the checks that the trial does not make:
 
 - Compilation, tests and runtime behavior.
-- The symbol, import path and method rules.
 - The declared interfaces of exported APIs.
 - Test files and files outside this build.
 - Component patterns without a package, unused dependencies, and the owners of test support packages.
@@ -1493,6 +1503,7 @@ Each grant includes only those new sites, including test files and other targets
 It must add no new or expanded cycle, add no new finding, need no grant and drop no model rule.
 
 `reason` is `different-layer`, `empty-component` or `isolated-layer`.
+`unevaluated` lists the checks of a trial plus `symbol rules`, `import path rules`, `call path rules` and `method rules`.
 
 Add `-select KIND:PATH:OWNER` to write the proposed model to standard output without grants.
 The command verifies that the written model is valid and has the same structure as the evaluated move.
