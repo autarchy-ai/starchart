@@ -10,13 +10,21 @@ import (
 const reportFixture = `{"version":"1","producer":{"name":"inventory","version":"0.1.0"},"unit":"shop","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","scope":{"language":"go","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":true},"coverage":{"status":"complete","gaps":[]},"imports":[{"source":"example.org/shop","target":"example.org/stock/api","site":{"path":"main.go","line":8,"column":2},"resolution":{"kind":"go","module":"example.org/stock","version":"v1.2.0","revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}]}`
 const bindingFixture = `{"consumer":"shop","provider":"stock","resolution":{"kind":"go","module":"example.org/stock","version":"v1.2.0","revision":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}`
 
+const reportV2Fixture = `{"version":"2","producer":{"name":"starchart-python","version":"1.2.1"},"unit":"shop","revision":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","scope":{"language":"python","interpreter":"3.14.0","platform":"linux","tests":true},"coverage":{"status":"complete","gaps":[]},"imports":[],"services":["contracts/stock/v1"],"operations":[{"service":"contracts/stock/v1","operation":"getItem","site":{"path":"shop/app.py","line":14,"column":12}},{"service":"contracts/stock/v1","site":{"path":"shop/app.py","line":20,"column":5}}]}`
+
 func TestParseImportReport(t *testing.T) {
 	r, err := ParseImportReport([]byte(reportFixture))
 	if err != nil || r == nil {
 		t.Fatalf("valid report: %v", err)
 	}
+	raw, err := json.Marshal(r)
+	if err != nil || strings.Contains(string(raw), "services") || strings.Contains(string(raw), "operations") {
+		t.Fatalf("version 1 report leaked version 2 fields: %s %v", raw, err)
+	}
 	for _, data := range []string{
+		strings.Replace(reportFixture, `"version":"1"`, `"version":"3"`, 1),
 		strings.Replace(reportFixture, `"version":"1"`, `"version":"2"`, 1),
+		strings.Replace(reportFixture, `"imports":[`, `"services":[],"operations":[],"imports":[`, 1),
 		strings.Replace(reportFixture, `"line":8`, `"line":0`, 1), strings.Replace(reportFixture, `"line":8`, `"line":1.5`, 1),
 		strings.Replace(reportFixture, "main.go", "../secret", 1), strings.Replace(reportFixture, "v1.2.0", "v01.2.0", 1),
 		strings.Replace(reportFixture, `"status":"complete"`, `"status":"incomplete"`, 1),
@@ -27,6 +35,49 @@ func TestParseImportReport(t *testing.T) {
 	} {
 		if r, err := ParseImportReport([]byte(data)); err == nil || r != nil {
 			t.Errorf("invalid report accepted: %.100q", data)
+		}
+	}
+}
+
+func TestParseImportReportV2(t *testing.T) {
+	r, err := ParseImportReport([]byte(reportV2Fixture))
+	if err != nil || r == nil {
+		t.Fatalf("valid v2 report: %v", err)
+	}
+	if r.Version != "2" || len(r.Services) != 1 || len(r.Operations) != 2 || r.Operations[0].Operation != "getItem" || r.Operations[1].Operation != "" {
+		t.Fatalf("unexpected v2 report: %+v", r)
+	}
+	empty := strings.Replace(reportV2Fixture, `["contracts/stock/v1"]`, `[]`, 1)
+	before, _, _ := strings.Cut(empty, `"operations":[`)
+	empty = before + `"operations":[]}`
+	r2, err := ParseImportReport([]byte(empty))
+	if err != nil || r2 == nil {
+		t.Fatalf("empty v2 report: %v", err)
+	}
+	raw, err := json.Marshal(r2)
+	if err != nil || !strings.Contains(string(raw), `"services":[]`) || !strings.Contains(string(raw), `"operations":[]`) {
+		t.Fatalf("empty v2 lists omitted: %s %v", raw, err)
+	}
+}
+
+func TestParseImportReportV2Rejects(t *testing.T) {
+	if r, err := ParseImportReport([]byte(strings.Replace(reportV2Fixture, `"version":"2"`, `"version":"3"`, 1))); err == nil || r != nil || err.Error() != RuleUnsupportedVersion {
+		t.Fatalf("version 3: %v", err)
+	}
+	for _, data := range []string{
+		strings.Replace(reportV2Fixture, `,"services":["contracts/stock/v1"]`, "", 1),
+		strings.Replace(reportV2Fixture, `"contracts/stock/v1"`, `"contracts/stock/v1","contracts/stock/v1"`, 1),
+		strings.Replace(reportV2Fixture, `"contracts/stock/v1"`, `"Bad/Service"`, 1),
+		strings.Replace(reportV2Fixture, `"getItem"`, `""`, 1),
+		strings.Replace(reportV2Fixture, `"getItem"`, `"bad op"`, 1),
+		strings.Replace(reportV2Fixture, `"shop/app.py"`, `"../secret.py"`, 1),
+		strings.Replace(reportV2Fixture, `"shop/app.py"`, `"C:/secret.py"`, 1),
+		strings.Replace(reportV2Fixture, `"line":14`, `"line":0`, 1),
+		strings.Replace(reportV2Fixture, `"operation":"getItem"`, `"operation":"getItem","extra":1`, 1),
+		strings.Replace(reportV2Fixture, `"services":["contracts/stock/v1"]`, `"services":["contracts/other/v1"]`, 1),
+	} {
+		if r, err := ParseImportReport([]byte(data)); err == nil || r != nil || err.Error() != RuleInvalidReport {
+			t.Errorf("bad v2 report %.120q: %v", data, err)
 		}
 	}
 }

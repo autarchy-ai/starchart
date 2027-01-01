@@ -58,6 +58,7 @@ func FuzzParseImportReport(f *testing.F) {
 		f.Add([]byte(reportFixture + strings.Repeat(" ", n-len(reportFixture))))
 	}
 	f.Add([]byte(reportFixture))
+	f.Add([]byte(reportV2Fixture))
 	f.Add([]byte("{\"unit\":\"a\",\"\\u0075nit\":\"b\"}"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		r, err := ParseImportReport(data)

@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.11"
-# dependencies = ["grimp==3.21"]
+# dependencies = ["grimp==3.21", "jedi==0.20.2", "parso==0.8.8"]
 # ///
 """Write a Starchart import report for one Python import package."""
 
@@ -14,11 +14,15 @@ import argparse
 import ast
 import importlib.machinery
 import importlib.util
+import io
 import json
 import logging
 import os
 import platform
 import re
+import stat
+import tempfile
+import tokenize
 import unicodedata
 import warnings
 from collections import Counter
@@ -34,6 +38,10 @@ VERSION = "1.2.1"  # x-release-please-version
 
 UNIT = re.compile(r"[a-z][a-z0-9_-]{0,62}")
 REVISION = re.compile(r"(?!0+\Z)(?:[0-9a-f]{40}|[0-9a-f]{64})")
+SERVICE = re.compile(r"[a-z][a-z0-9_-]{0,62}(?:/[a-z][a-z0-9_-]{0,62})*", re.ASCII)
+OPERATION = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./:-]{0,127}", re.ASCII)
+LINE_BREAK = re.compile(r"\r\n|\n|\r")
+CLIENT_MAP_LIMIT = 1 << 20
 # The name rules of the version 1 report, which do not depend on the interpreter.
 NAME = re.compile(r"[A-Za-z_]\w*", re.ASCII)
 NUMBERED = re.compile(r"[0-9]\w*", re.ASCII)
@@ -47,10 +55,11 @@ The report goes to stdout. Coverage gaps and errors go to stderr.
 
 exit status:
   0  the report is written, with complete or incomplete coverage
-  1  the producer cannot find or read a package, or cannot write the report
+  1  the producer cannot find or read a package or client map, or cannot write the report
   2  usage error
 
-The producer reads import statements and never runs the packages.
+The producer reads import statements and, with --client-map, mapped client method uses.
+It never runs the packages.
 It cannot find dynamic imports, for example importlib.import_module.
 It gives no evidence of runtime use or service requests.
 """
@@ -165,6 +174,8 @@ def parse_arguments(arguments: Sequence[str] | None) -> argparse.Namespace:
                         help="directory that contains an import package (default: the current directory)")
     parser.add_argument("--provider", action="append", default=[], type=provider, metavar="PACKAGE=REV",
                         help="root import package of a provider and the full commit ID of its checkout")
+    parser.add_argument("--client-map", metavar="FILE",
+                        help="client map JSON file for version 2 service operation evidence")
     options = parser.parse_args(arguments)
     options.source = list(dict.fromkeys(options.source or [Path.cwd()]))
     roots = [options.package, *(name for name, _ in options.provider)]
@@ -340,14 +351,442 @@ class Mapper:
         return result
 
 
-def inspect(packages: list[Package]) -> tuple[list[dict[str, object]], list[tuple[str, str]]]:
-    """Give the imports of the first package and its coverage gaps with their locations."""
+@dataclass(frozen=True)
+class ClientMapping:
+    """One client class and its mapped service operations."""
+
+    class_name: str
+    service: str
+    methods: dict[str, str]
+
+
+def _no_duplicate_keys(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate key")
+        result[key] = value
+    return result
+
+
+def _reject_constant(value: str) -> object:
+    raise ValueError(f"unsupported constant: {value}")
+
+
+def _read_regular_file(path_str: str, limit: int) -> bytes:
+    path = Path(path_str)
+    current = Path(path.anchor) if path.is_absolute() else Path()
+    for part in path.parts[1:] if path.is_absolute() else path.parts:
+        current = current / part
+        if current.is_symlink():
+            raise ProducerError("invalid client map: symbolic link")
+    try:
+        info = os.lstat(path)
+    except OSError:
+        raise ProducerError("cannot read the client map") from None
+    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
+        raise ProducerError("invalid client map: must be a regular file")
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read(limit + 1)
+    except OSError:
+        raise ProducerError("cannot read the client map") from None
+    if len(data) > limit:
+        raise ProducerError("invalid client map: exceeds size limit")
+    return data
+
+
+def _parse_client_entry(entry: object, package: str, seen_classes: set[str]) -> ClientMapping:
+    if not isinstance(entry, dict) or set(entry) != {"class", "service", "methods"}:
+        raise ProducerError("invalid client map")
+    cls_fqn, service, methods = entry["class"], entry["service"], entry["methods"]
+    if (not isinstance(cls_fqn, str) or "." not in cls_fqn or not valid_name(cls_fqn)
+            or not within(cls_fqn.rpartition(".")[0], package) or cls_fqn in seen_classes):
+        raise ProducerError("invalid client map: invalid class name")
+    seen_classes.add(cls_fqn)
+    if not isinstance(service, str) or len(service) > 512 or not SERVICE.fullmatch(service):
+        raise ProducerError("invalid client map: invalid service reference")
+    if not isinstance(methods, dict) or not methods:
+        raise ProducerError("invalid client map: invalid methods")
+    parsed: dict[str, str] = {}
+    for method, operation in methods.items():
+        if (not isinstance(method, str) or not NAME.fullmatch(method) or method in KEYWORDS
+                or (method.startswith("__") and method.endswith("__"))):
+            raise ProducerError("invalid client map: invalid method name")
+        if not isinstance(operation, str) or not OPERATION.fullmatch(operation):
+            raise ProducerError("invalid client map: invalid operation ID")
+        parsed[method] = operation
+    return ClientMapping(cls_fqn, service, parsed)
+
+
+def load_client_map(path_str: str, package: str) -> list[ClientMapping]:
+    data = _read_regular_file(path_str, CLIENT_MAP_LIMIT)
+    try:
+        doc = json.loads(
+            data.decode("utf-8"),
+            object_pairs_hook=_no_duplicate_keys,
+            parse_constant=_reject_constant,
+        )
+    except (UnicodeDecodeError, ValueError, RecursionError, MemoryError):
+        raise ProducerError("invalid client map") from None
+    if not isinstance(doc, dict) or set(doc) != {"version", "clients"} or doc["version"] != "1":
+        raise ProducerError("invalid client map")
+    clients = doc["clients"]
+    if not isinstance(clients, list):
+        raise ProducerError("invalid client map")
+    seen_classes: set[str] = set()
+    return [_parse_client_entry(entry, package, seen_classes) for entry in clients]
+
+
+def _byte_to_char(line: str, byte_col: int) -> int:
+    return len(line.encode("utf-8")[:byte_col].decode("utf-8"))
+
+
+def _char_to_byte(line: str, char_col: int) -> int:
+    return len(line[:char_col].encode("utf-8"))
+
+
+NON_CALLABLE_BUILTINS = frozenset({
+    "builtins.bool", "builtins.bytes", "builtins.complex", "builtins.dict",
+    "builtins.float", "builtins.frozenset", "builtins.int", "builtins.list",
+    "builtins.NoneType", "builtins.set", "builtins.str", "builtins.tuple",
+})
+
+
+def _read_source_text(path: Path, display_path: str) -> str:
+    try:
+        raw = path.read_bytes()
+        encoding, _ = tokenize.detect_encoding(io.BytesIO(raw).readline)
+        return raw.decode(encoding)
+    except (OSError, LookupError, SyntaxError, UnicodeDecodeError):
+        raise ProducerError(f"Python {platform.python_version()} cannot read the source file {display_path}") from None
+
+
+def _is_non_special(name: str) -> bool:
+    return not (name.startswith("__") and name.endswith("__"))
+
+
+def _def_key(defn: object) -> tuple[Path, int, str] | None:
+    module_path = getattr(defn, "module_path", None)
+    line = getattr(defn, "line", None)
+    name = getattr(defn, "name", None)
+    if module_path is None or line is None or name is None:
+        return None
+    return Path(module_path).resolve(), line, name
+
+
+class _ClientIndex:
+    """Mapped client classes, their mapped methods, and ancestor resolution across all source roots."""
+
+    def __init__(
+        self,
+        clients: list[ClientMapping],
+        packages: list[Package],
+        mapper: Mapper,
+        trees: dict[str, ast.Module],
+        project: object,
+        environment: object,
+    ) -> None:
+        self.project = project
+        self.environment = environment
+        self.file_sources: dict[str, Path] = {}
+        self.all_classes: dict[tuple[Path, int, str], tuple[ast.ClassDef, str, Path]] = {}
+        self.client_defs: dict[tuple[Path, int, str], str] = {}
+        self.mapped_methods: dict[tuple[Path, int, str], tuple[str, str, tuple[Path, int, str]]] = {}
+        self.mapped_method_services: dict[str, set[str]] = {}
+        self.client_ranges: dict[str, list[tuple[int, int, tuple[Path, int, str]]]] = {}
+        self._ancestor_cache: dict[tuple[Path, int, str], set[tuple[str, tuple[Path, int, str]]]] = {}
+
+        consumer = packages[0]
+        for package in packages:
+            for file in mapper.scanned.values():
+                if within(file.module, package.name):
+                    self.file_sources[file.path] = package.source
+        for file in mapper.scanned.values():
+            source_root = self.file_sources.get(file.path)
+            if source_root is None:
+                continue
+            abs_path = source_root.joinpath(file.path).resolve()
+            for node in ast.walk(trees[file.path]):
+                if isinstance(node, ast.ClassDef):
+                    self.all_classes[(abs_path, node.lineno, node.name)] = (node, file.path, source_root)
+
+        for client in clients:
+            module_name, _, class_name = client.class_name.rpartition(".")
+            file = mapper.scanned.get(module_name)
+            if file is None:
+                raise ProducerError(f"invalid client map: cannot find class {client.class_name}")
+            classes = [
+                node for node in trees[file.path].body
+                if isinstance(node, ast.ClassDef) and node.name == class_name
+            ]
+            if len(classes) != 1:
+                raise ProducerError(f"invalid client map: cannot find class {client.class_name}")
+            cls_node = classes[0]
+            abs_path = consumer.source.joinpath(file.path).resolve()
+            cls_key = (abs_path, cls_node.lineno, cls_node.name)
+            self.client_defs[cls_key] = client.service
+            self.client_ranges.setdefault(file.path, []).append(
+                (cls_node.lineno, cls_node.end_lineno or cls_node.lineno, cls_key)
+            )
+            direct_methods = {
+                node.name: node
+                for node in cls_node.body
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and _is_non_special(node.name)
+            }
+            for method, operation in client.methods.items():
+                if method not in direct_methods:
+                    raise ProducerError(f"invalid client map: cannot find method {client.class_name}.{method}")
+                fn_node = direct_methods[method]
+                self.mapped_methods[(abs_path, fn_node.lineno, method)] = (client.service, operation, cls_key)
+                self.mapped_method_services.setdefault(method, set()).add(client.service)
+
+    def mapped_ancestors(self, cls_key: tuple[Path, int, str]) -> set[tuple[str, tuple[Path, int, str]]]:
+        """Return all (service, mapped_cls_key) pairs for cls_key itself or any scanned ancestor."""
+        if cls_key in self._ancestor_cache:
+            return self._ancestor_cache[cls_key]
+        result: set[tuple[str, tuple[Path, int, str]]] = set()
+        self._ancestor_cache[cls_key] = result
+        if cls_key in self.client_defs:
+            result.add((self.client_defs[cls_key], cls_key))
+        info = self.all_classes.get(cls_key)
+        if info is None:
+            return result
+        cls_node, file_path, source_root = info
+        if not cls_node.bases:
+            return result
+        import jedi
+
+        full_path = source_root.joinpath(file_path)
+        text = _read_source_text(full_path, file_path)
+        lines = LINE_BREAK.split(text)
+        script = jedi.Script(code=text, path=str(full_path.resolve()), project=self.project, environment=self.environment)
+        for base in cls_node.bases:
+            base_line = base.end_lineno or base.lineno
+            base_char = _byte_to_char(lines[base_line - 1], base.end_col_offset or base.col_offset)
+            for defn in script.infer(base_line, base_char):
+                base_key = _def_key(defn)
+                if base_key is not None and base_key != cls_key:
+                    result.update(self.mapped_ancestors(base_key))
+        return result
+
+    def receiver_clients(self, inferred: Sequence[object]) -> set[tuple[str, tuple[Path, int, str]]]:
+        found: set[tuple[str, tuple[Path, int, str]]] = set()
+        for defn in inferred:
+            key = _def_key(defn)
+            if key is not None:
+                found.update(self.mapped_ancestors(key))
+        return found
+
+    def is_subclass_override(self, defn: object) -> bool:
+        parent_fn = getattr(defn, "parent", None)
+        if not callable(parent_fn):
+            return False
+        parent = parent_fn()
+        parent_key = _def_key(parent)
+        if parent_key is None or parent_key in self.client_defs:
+            return False
+        return bool(self.mapped_ancestors(parent_key))
+
+
+def _is_getattr_call(node: ast.Call, lines: list[str], script: object) -> bool:
+    if len(node.args) < 2:
+        return False
+    func = node.func
+    if isinstance(func, ast.Name) and func.id == "getattr":
+        return True
+    if not isinstance(func, (ast.Name, ast.Attribute)):
+        return False
+    func_line = func.end_lineno or func.lineno
+    func_char = _byte_to_char(lines[func_line - 1], func.end_col_offset or func.col_offset)
+    inferred = script.infer(func_line, func_char)
+    return any(getattr(d, "full_name", None) == "builtins.getattr" for d in inferred)
+
+
+def _is_data_attribute(inferred: Sequence[object]) -> bool:
+    return bool(inferred) and all(
+        getattr(d, "type", None) == "instance" and getattr(d, "full_name", None) in NON_CALLABLE_BUILTINS
+        for d in inferred
+    )
+
+
+def _trace_attribute(
+    node: ast.Attribute,
+    is_called: bool,
+    file_path: str,
+    lines: list[str],
+    script: object,
+    index: _ClientIndex,
+    enclosing: set[tuple[Path, int, str]],
+    found: set[tuple[str, int, int, str, str | None]],
+) -> None:
+    attr_line = node.end_lineno or node.lineno
+    line_text = lines[attr_line - 1]
+    end_char = _byte_to_char(line_text, node.end_col_offset or 0)
+    attr_char = end_char - len(node.attr)
+    site_col = _char_to_byte(line_text, attr_char) + 1
+
+    recv = node.value
+    recv_line = recv.end_lineno or recv.lineno
+    recv_char = _byte_to_char(lines[recv_line - 1], recv.end_col_offset or recv.col_offset)
+    recv_inferred = script.infer(recv_line, recv_char)
+    recv_clients = index.receiver_clients(recv_inferred)
+
+    if recv_clients:
+        active = [(svc, cls_key) for svc, cls_key in recv_clients if cls_key not in enclosing]
+        if not active:
+            return
+        attr_inferred = script.infer(attr_line, attr_char)
+        if not is_called and _is_data_attribute(attr_inferred):
+            return
+        defs = script.goto(attr_line, attr_char, follow_imports=True)
+        resolved = [index.mapped_methods[k] for d in attr_inferred if (k := _def_key(d)) in index.mapped_methods]
+        if len(attr_inferred) == 1 and len(resolved) == 1 and len(active) == 1:
+            svc, op, cls_key = resolved[0]
+            if cls_key not in enclosing:
+                found.add((file_path, attr_line, site_col, svc, op))
+            return
+        if defs and all(index.is_subclass_override(d) for d in defs):
+            return
+        for svc, _ in active:
+            found.add((file_path, attr_line, site_col, svc, None))
+        return
+
+    if node.attr not in index.mapped_method_services:
+        return
+    defs = script.goto(attr_line, attr_char, follow_imports=True)
+    if not defs:
+        for svc in index.mapped_method_services[node.attr]:
+            found.add((file_path, attr_line, site_col, svc, None))
+        return
+    matched = [index.mapped_methods[k] for d in defs if (k := _def_key(d)) in index.mapped_methods]
+    if not matched:
+        return
+    if len(defs) == 1 and len(matched) == 1:
+        svc, op, cls_key = matched[0]
+        if cls_key not in enclosing:
+            found.add((file_path, attr_line, site_col, svc, op))
+    else:
+        for svc, _, cls_key in matched:
+            if cls_key not in enclosing:
+                found.add((file_path, attr_line, site_col, svc, None))
+
+
+def _trace_file(
+    file: SourceFile,
+    consumer: Package,
+    tree: ast.Module,
+    index: _ClientIndex,
+) -> set[tuple[str, int, int, str, str | None]]:
+    import jedi
+
+    full_path = consumer.source.joinpath(file.path)
+    text = _read_source_text(full_path, file.path)
+    lines = LINE_BREAK.split(text)
+    script = jedi.Script(
+        code=text, path=str(full_path.resolve()), project=index.project, environment=index.environment
+    )
+    called_attrs = {id(node.func) for node in ast.walk(tree) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)}
+    ranges = index.client_ranges.get(file.path, [])
+    found: set[tuple[str, int, int, str, str | None]] = set()
+    for node in ast.walk(tree):
+        if not hasattr(node, "lineno"):
+            continue
+        enclosing = {cls_key for start, end, cls_key in ranges if start <= node.lineno <= end}
+        if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load) and _is_non_special(node.attr):
+            _trace_attribute(node, id(node) in called_attrs, file.path, lines, script, index, enclosing, found)
+        elif isinstance(node, ast.Call) and _is_getattr_call(node, lines, script):
+            arg0 = node.args[0]
+            arg_line = arg0.end_lineno or arg0.lineno
+            arg_char = _byte_to_char(lines[arg_line - 1], arg0.end_col_offset or arg0.col_offset)
+            inferred = script.infer(arg_line, arg_char)
+            matched = index.receiver_clients(inferred)
+            site_col = node.col_offset + 1
+            if matched:
+                for svc, cls_key in matched:
+                    if cls_key not in enclosing:
+                        found.add((file.path, node.lineno, site_col, svc, None))
+            elif (not inferred and isinstance(node.args[1], ast.Constant)
+                  and isinstance(node.args[1].value, str) and node.args[1].value in index.mapped_method_services):
+                for svc in index.mapped_method_services[node.args[1].value]:
+                    found.add((file.path, node.lineno, site_col, svc, None))
+    return found
+
+
+def trace_operations(
+    clients: list[ClientMapping],
+    packages: list[Package],
+    files: dict[str, list[SourceFile]],
+    trees: dict[str, ast.Module],
+    mapper: Mapper,
+) -> tuple[list[str], list[dict[str, object]]]:
+    import jedi
+    import jedi.api.environment
+
+    consumer = packages[0]
+
+    class IsolatedEnvironment(jedi.api.environment.SameEnvironment):
+        def get_sys_path(self) -> list[str]:
+            return []
+
+    source_dirs = [str(source) for source in dict.fromkeys(package.source for package in packages)]
+    project = jedi.Project(
+        path=str(consumer.source),
+        sys_path=source_dirs,
+        smart_sys_path=False,
+        load_unsafe_extensions=False,
+    )
+    environment = IsolatedEnvironment()
+    services = sorted({client.service for client in clients})
+    uses: set[tuple[str, int, int, str, str | None]] = set()
+    saved_cache = jedi.settings.cache_directory
+    with tempfile.TemporaryDirectory() as cache_dir, warnings.catch_warnings(action="ignore"):
+        jedi.settings.cache_directory = cache_dir
+        try:
+            index = _ClientIndex(clients, packages, mapper, trees, project, environment)
+            if not index.mapped_method_services:
+                return services, []
+            for file in files[consumer.name]:
+                if mapper.scanned.get(file.module) != file:
+                    continue
+                try:
+                    uses.update(_trace_file(file, consumer, trees[file.path], index))
+                except ProducerError:
+                    raise
+                except Exception:
+                    raise ProducerError(f"Jedi cannot read the source file {file.path}") from None
+        finally:
+            jedi.settings.cache_directory = saved_cache
+    operations: list[dict[str, object]] = []
+    for path, line, column, service, operation in sorted(uses, key=lambda x: (x[0], x[1], x[2], x[3], x[4] or "")):
+        entry: dict[str, object] = {"service": service, "site": {"path": path, "line": line, "column": column}}
+        if operation is not None:
+            entry["operation"] = operation
+        operations.append(entry)
+    return services, operations
+
+
+def inspect(
+    packages: list[Package],
+    clients: list[ClientMapping] | None = None,
+) -> tuple[list[dict[str, object]], list[tuple[str, str]], list[str] | None, list[dict[str, object]] | None]:
+    """Give the imports of the first package, its coverage gaps, and optional service operations."""
     files = {package.name: list(scan_package(package)) for package in packages}
     trees = {
         file.path: parse_file(package, file)
         for package in packages for file in files[package.name] if file.readable
     }
-    mapper = Mapper(build_graph(packages), packages, files)
+    saved_path = sys.path.copy()
+    saved_modules = set(sys.modules)
+    try:
+        add_search_path(packages)
+        graph = build_graph(packages)
+    finally:
+        sys.path[:] = saved_path
+        for name in list(sys.modules):
+            if name not in saved_modules and any(within(name, p.name) or within(p.name, name) for p in packages):
+                del sys.modules[name]
+    mapper = Mapper(graph, packages, files)
     gaps = [("unscanned-file", file.path) for file in mapper.unscanned]
     imports = set()
     for file in files[packages[0].name]:
@@ -360,22 +799,30 @@ def inspect(packages: list[Package]) -> tuple[list[dict[str, object]], list[tupl
                 gaps.append(("unsupported-import", f"{file.path}:{imported.line}:{imported.column}"))
             else:
                 imports.add((file.path, imported.line, imported.column, *result, file.report_source))
-    return [
+    import_list = [
         {"source": source, "target": target, "site": {"path": path, "line": line, "column": column},
          "resolution": mapper.resolution(target, detail)}
         for path, line, column, target, detail, source in sorted(imports)
-    ], gaps
+    ]
+    if clients is None:
+        return import_list, gaps, None, None
+    services, operations = trace_operations(clients, packages, files, trees, mapper)
+    return import_list, gaps, services, operations
 
 
 def create_report(options: argparse.Namespace) -> tuple[dict[str, object], list[tuple[str, str]]]:
+    clients: list[ClientMapping] | None = None
+    if options.client_map is not None:
+        if sys.version_info >= (3, 15):
+            raise ProducerError("Python 3.15 or newer is not supported with --client-map")
+        clients = load_client_map(options.client_map, options.package)
     packages = [
         find_package(name, commit, options.source)
         for name, commit in [(options.package, options.revision), *options.provider]
     ]
-    add_search_path(packages)
-    imports, gaps = inspect(packages)
-    return {
-        "version": "1",
+    imports, gaps, services, operations = inspect(packages, clients)
+    report: dict[str, object] = {
+        "version": "2" if clients is not None else "1",
         "producer": {"name": "starchart-python", "version": VERSION},
         "unit": options.unit,
         "revision": options.revision,
@@ -383,7 +830,11 @@ def create_report(options: argparse.Namespace) -> tuple[dict[str, object], list[
                   "platform": sys.platform, "tests": True},
         "coverage": {"status": "incomplete" if gaps else "complete", "gaps": sorted({gap for gap, _ in gaps})},
         "imports": imports,
-    }, gaps
+    }
+    if services is not None and operations is not None:
+        report["services"] = services
+        report["operations"] = operations
+    return report, gaps
 
 
 def main(arguments: Sequence[str] | None = None) -> int:

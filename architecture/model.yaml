@@ -50,7 +50,7 @@ containers:
   - id: python-producer
     name: starchart_python.py
     technology: Python
-    description: Writes one import report for a Python package with the Grimp library.
+    description: Writes one import report for a Python package with the Grimp library. Uses the Jedi library to trace client methods to service operations.
 
 layers:
   - id: command
@@ -60,7 +60,7 @@ layers:
     external: []
   - id: code
     directory: internal/code
-    description: Loads Go packages for model checks, for path, call path and method rules in the active build, for exported APIs in declared builds, and for inspection of one build. Groups packages by directory, owner and imports. Traces changed packages to owners, importers and tests, and changed declarations to their uses. Tries an import removal or a second model on one build. Finds and compares ownership changes of packages. Proposes the permissions of a generated model. Maps one build and caller bindings to an import report. Compares local import reports and declared service operations with system permissions.
+    description: Loads Go packages for model checks, for path, call path and method rules in the active build, for exported APIs in declared builds, and for inspection of one build. Groups packages by directory, owner and imports. Traces changed packages to owners, importers and tests, and changed declarations to their uses. Tries an import removal or a second model on one build. Finds and compares ownership changes of packages. Proposes the permissions of a generated model. Maps one build and caller bindings to an import report. Compares local import reports, declared service operations and observed service operations with system permissions.
     uses: [model, finding]
     external:
       - path: golang.org/x/tools/go/packages
@@ -110,7 +110,7 @@ components:
     depends_on: [code, record, model, finding]
   - id: code
     containers: [checker]
-    description: Loads Go packages for model checks. Applies path, call path and method rules to the active build. Compares exported APIs with declared interfaces for each declared build. Gives inventory, declaration, type, implementation, direct call, shortest import path and import rule evidence for one build. Groups packages into ownership candidates by directory and by imports, and compares the two results. Measures component dependencies, cycles and connected package groups from production imports and compares them with a base report. Compares one build before and after a trial import removal or ownership change. Finds the package moves from one component to others and compares their effects. Makes a model from selected candidates and approved permissions. Captures revision snapshots and traces changed packages to owners, importers and tests, and changed declarations to their uses. Maps one build and caller bindings to an import report. Compares local import reports and declared service operations with system permissions.
+    description: Loads Go packages for model checks. Applies path, call path and method rules to the active build. Compares exported APIs with declared interfaces for each declared build. Gives inventory, declaration, type, implementation, direct call, shortest import path and import rule evidence for one build. Groups packages into ownership candidates by directory and by imports, and compares the two results. Measures component dependencies, cycles and connected package groups from production imports and compares them with a base report. Compares one build before and after a trial import removal or ownership change. Finds the package moves from one component to others and compares their effects. Makes a model from selected candidates and approved permissions. Captures revision snapshots and traces changed packages to owners, importers and tests, and changed declarations to their uses. Maps one build and caller bindings to an import report. Compares local import reports, declared service operations and observed service operations with system permissions.
     packages: [github.com/autarchy-ai/starchart/internal/code]
     depends_on: [model, finding]
     modules: [golang.org/x/tools, golang.org/x/mod]

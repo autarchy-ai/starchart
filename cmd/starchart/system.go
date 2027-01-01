@@ -40,7 +40,7 @@ const systemHelp = `usage: starchart system -model FILE [-format text|json]
 Only regular files below the working directory are read. Paths use forward slashes.
 Symlinks and parent paths are rejected. Embedded paths and references are data.
 A contract must be one file. References to other documents are rejected.
-Operations are declarations, not evidence of source use or traffic.
+Declared operations are policy, and observed operations are source uses; neither is evidence of requests or traffic.
 Exit 0: complete evidence with no denials. Exit 1: denial, gap or failure.
 Exit 2: help or usage error. Results use stdout; operational errors use stderr.
 `

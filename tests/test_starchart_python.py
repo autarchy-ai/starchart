@@ -437,7 +437,7 @@ class CommandTest(ProducerCase):
     def test_help(self):
         status, stdout, stderr = self.run_main("--help")
         self.assertEqual((status, stderr), (0, ""))
-        for text in ("--package", "--unit", "--revision", "--source", "--provider", "exit status", "dynamic imports"):
+        for text in ("--package", "--unit", "--revision", "--source", "--provider", "--client-map", "exit status", "dynamic imports"):
             self.assertIn(text, stdout)
 
     def test_usage_errors(self):
@@ -463,7 +463,8 @@ class CommandTest(ProducerCase):
         block = re.search(r"(?m)^# /// script\n((?:#.*\n)+?)# ///$", source)[1]
         script = tomllib.loads("".join(line[2:] for line in block.splitlines(keepends=True)))
         project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-        self.assertEqual(script["dependencies"], [d for d in project["dependencies"] if d.startswith("grimp")])
+        names = ("grimp==", "jedi==", "parso==")
+        self.assertEqual(script["dependencies"], [d for d in project["dependencies"] if d.startswith(names)])
 
     def test_release_updates_producer_version(self):
         manifest = json.loads((ROOT / ".release-please-manifest.json").read_text(encoding="utf-8"))
@@ -471,6 +472,536 @@ class CommandTest(ProducerCase):
         source = (ROOT / "producers/starchart_python.py").read_text(encoding="utf-8")
         self.assertIn(f'VERSION = "{manifest["."]}"  # x-release-please-version\n', source)
         self.assertIn("producers/starchart_python.py", config["packages"]["."]["extra-files"])
+
+
+STOCK_CLIENT = """\
+class StockClient:
+    def get_item(self, item_id: str) -> str:
+        return self.list_items()
+
+    def list_items(self) -> str:
+        return "[]"
+
+    def close(self) -> None:
+        return None
+"""
+CLIENT_MAP = {
+    "version": "1",
+    "clients": [{
+        "class": "shop.client.StockClient",
+        "service": "contracts/stock/v1",
+        "methods": {"get_item": "getItem", "list_items": "listItems"},
+    }],
+}
+
+
+class ClientOperationsTest(ProducerCase):
+    """Check service operation tracing with --client-map."""
+
+    def write_map(self, data=None, name="client_map.json"):
+        path = self.root / name
+        content = json.dumps(CLIENT_MAP if data is None else data) if not isinstance(data, str) else data
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def test_import_report_without_client_map(self):
+        self.write({"shop/__init__.py": "", "shop/client.py": STOCK_CLIENT})
+        report = self.report()
+        self.assertEqual(report["version"], "1")
+        self.assertNotIn("services", report)
+        self.assertNotIn("operations", report)
+
+    def test_mapped_call(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/client.py": STOCK_CLIENT,
+            "shop/app.py": (
+                "from shop.client import StockClient\n"
+                "c = StockClient()\n"
+                "x = 'é'; c.get_item('1')\n"
+                "ref = c.list_items\n"
+            ),
+        })
+        cmap = self.write_map()
+        report = self.report("--client-map", str(cmap))
+        self.assertEqual(report["version"], "2")
+        self.assertEqual(report["services"], ["contracts/stock/v1"])
+        self.assertEqual(report["operations"], [
+            {"service": "contracts/stock/v1", "operation": "getItem",
+             "site": {"path": "shop/app.py", "line": 3, "column": 13}},
+            {"service": "contracts/stock/v1", "operation": "listItems",
+             "site": {"path": "shop/app.py", "line": 4, "column": 9}},
+        ])
+
+    def test_alias_and_typed_receivers(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/client.py": STOCK_CLIENT,
+            "shop/reexport.py": "from shop.client import StockClient as AliasedClient\n",
+            "shop/app.py": (
+                "from typing import Optional\n"
+                "from shop.reexport import AliasedClient\n"
+                "def use_alias() -> None:\n"
+                "    a = AliasedClient()\n"
+                "    a.get_item('1')\n"
+                "def use_opt(c: Optional[AliasedClient]) -> None:\n"
+                "    if c is not None:\n"
+                "        c.list_items()\n"
+                "def use_str(c: 'AliasedClient') -> None:\n"
+                "    c.get_item('2')\n"
+                "class Holder:\n"
+                "    def __init__(self, client: AliasedClient) -> None:\n"
+                "        self.client = client\n"
+                "    def run(self) -> None:\n"
+                "        self.client.list_items()\n"
+                "class Sub(AliasedClient):\n"
+                "    pass\n"
+                "Sub().get_item('3')\n"
+            ),
+        })
+        cmap = self.write_map()
+        report = self.report("--client-map", str(cmap))
+        ops = [(o.get("operation"), o["site"]["line"]) for o in report["operations"]]
+        self.assertEqual(ops, [("getItem", 5), ("listItems", 8), ("getItem", 10), ("listItems", 15), ("getItem", 18)])
+
+    def test_unrelated_method(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/client.py": STOCK_CLIENT,
+            "shop/app.py": (
+                "class LocalCache:\n"
+                "    def get_item(self, key: str) -> str:\n"
+                "        return key\n"
+                "LocalCache().get_item('k')\n"
+            ),
+        })
+        cmap = self.write_map()
+        report = self.report("--client-map", str(cmap))
+        self.assertEqual(report["operations"], [])
+
+    def test_unused_import(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/client.py": STOCK_CLIENT,
+            "shop/app.py": "from shop.client import StockClient\nc: StockClient\nStockClient()\n",
+        })
+        cmap = self.write_map()
+        report = self.report("--client-map", str(cmap))
+        self.assertEqual(report["operations"], [])
+
+    def test_unresolved_uses(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/client.py": STOCK_CLIENT,
+            "shop/app.py": (
+                "from shop.client import StockClient\n"
+                "class Other:\n"
+                "    def get_item(self, k: str) -> str:\n"
+                "        return k\n"
+                "def dyn(c: StockClient, name: str) -> None:\n"
+                "    getattr(c, name)()\n"
+                "def dyn_unknown(x) -> None:\n"
+                "    getattr(x, 'get_item')()\n"
+                "def untyped(x) -> None:\n"
+                "    x.get_item('1')\n"
+                "def unmapped(c: StockClient) -> None:\n"
+                "    c.close()\n"
+                "def union_call(c: StockClient | Other) -> None:\n"
+                "    c.get_item('1')\n"
+            ),
+        })
+        cmap = self.write_map()
+        report = self.report("--client-map", str(cmap))
+        self.assertEqual(report["coverage"], {"status": "complete", "gaps": []})
+        self.assertEqual(
+            [(o.get("operation"), o["site"]["line"]) for o in report["operations"]],
+            [(None, 6), (None, 8), (None, 10), (None, 12), (None, 14)],
+        )
+
+    def test_bom_and_assignment_target(self):
+        self.write({"shop/__init__.py": "", "shop/client.py": STOCK_CLIENT})
+        app = self.root / "src/shop/app.py"
+        app.write_bytes(
+            b"\xef\xbb\xbffrom shop.client import StockClient; StockClient().get_item('1')\n"
+            b"c = StockClient()\n"
+            b"c.get_item = None\n"
+        )
+        cmap = self.write_map()
+        report = self.report("--client-map", str(cmap))
+        self.assertEqual(report["operations"], [{
+            "service": "contracts/stock/v1", "operation": "getItem",
+            "site": {"path": "shop/app.py", "line": 1, "column": 52},
+        }])
+
+    def test_invalid_client_map(self):
+        self.write({"shop/__init__.py": "", "shop/client.py": STOCK_CLIENT, "stock/__init__.py": "", "stock/c.py": STOCK_CLIENT})
+        bad_maps = [
+            '{"version":"1","version":"1","clients":[]}',
+            '{"version":"1","clients":NaN}',
+            '{"version":"1","clients":[],"extra":1}',
+            '{"version":"2","clients":[]}',
+            {"version": "1", "clients": [{"class": "shop.client.StockClient", "service": "contracts/stock/v1", "methods": {"get_item": None}}]},
+            {"version": "1", "clients": [{"class": "shop.client.StockClient", "service": "Bad/Service", "methods": {"get_item": "getItem"}}]},
+            {"version": "1", "clients": [{"class": "shop.client.StockClient", "service": "contracts/stock/v1", "methods": {"get_item": "bad op"}}]},
+            {"version": "1", "clients": [{"class": "shop.client.StockClient", "service": "contracts/stock/v1", "methods": {"__init__": "init"}}]},
+            {"version": "1", "clients": [{"class": "shop.client.Absent", "service": "contracts/stock/v1", "methods": {"get_item": "getItem"}}]},
+            {"version": "1", "clients": [{"class": "shop.client.StockClient", "service": "contracts/stock/v1", "methods": {"absent": "getItem"}}]},
+            {"version": "1", "clients": [{"class": "stock.c.StockClient", "service": "contracts/stock/v1", "methods": {"get_item": "getItem"}}]},
+            {"version": "1", "clients": [{"class": "shop.client.StockClient", "service": "contracts/stock/v1", "methods": {"get_item": "x\x1b[31m"}}]},
+        ]
+        for i, bad in enumerate(bad_maps):
+            with self.subTest(i=i):
+                cmap = self.write_map(bad, name=f"bad_{i}.json")
+                result = self.produce("--provider", f"stock={PROVIDER}", "--client-map", str(cmap))
+                self.assert_failure(result, "client map")
+                self.assertNotIn("\x1b", result[2])
+        # Symlink client map and symlinked parent directory must be rejected.
+        real = self.write_map(name="real.json")
+        link = self.root / "link.json"
+        link.symlink_to(real)
+        self.assert_failure(self.produce("--client-map", str(link)), "client map")
+        real_dir = self.root / "real_dir"
+        real_dir.mkdir()
+        (real_dir / "map.json").write_text(json.dumps(CLIENT_MAP), encoding="utf-8")
+        link_dir = self.root / "link_dir"
+        link_dir.symlink_to(real_dir)
+        self.assert_failure(self.produce("--client-map", str(link_dir / "map.json")), "client map")
+        # Absent client map must be rejected with status 1.
+        self.assert_failure(self.produce("--client-map", str(self.root / "absent.json")), "client map")
+
+    def test_client_map_needs_supported_python(self):
+        self.write({"shop/__init__.py": "", "shop/client.py": STOCK_CLIENT})
+        cmap = self.write_map()
+        with patch.object(sys, "version_info", (3, 15, 0, "final", 0)):
+            self.assert_failure(self.produce("--client-map", str(cmap)), "Python")
+
+    def test_client_trace_does_not_run_source(self):
+        marker = self.root / "marker"
+        run = MARK.format(str(marker))
+        self.write({
+            "team/shop/__init__.py": run,
+            "team/shop/client.py": STOCK_CLIENT,
+            "team/shop/app.py": (
+                "from team.shop import ext\n"
+                "from team.shop.client import StockClient\n"
+                "StockClient().get_item('1')\n"
+                "ext.get_item('1')\n"
+            ),
+        })
+        (self.root / "src/team/shop/ext.cpython-312-x86_64-linux-gnu.so").write_bytes(b"not an elf")
+        cmap = self.write_map({
+            "version": "1",
+            "clients": [{
+                "class": "team.shop.client.StockClient",
+                "service": "contracts/stock/v1",
+                "methods": {"get_item": "getItem"},
+            }],
+        })
+        report = self.report("--client-map", str(cmap), package="team.shop")
+        self.assertFalse(marker.exists())
+        self.assertIn("getItem", [o.get("operation") for o in report["operations"]])
+
+    def test_client_trace_ignores_old_cache(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/client.py": STOCK_CLIENT,
+            "shop/app.py": "from shop.client import StockClient\nStockClient().get_item('1')\n",
+        })
+        cmap = self.write_map()
+        first = self.report("--client-map", str(cmap))
+        self.assertEqual([o.get("operation") for o in first["operations"]], ["getItem"])
+        app = self.root / "src/shop/app.py"
+        st = app.stat()
+        app.write_text("from shop.client import StockClient\nStockClient().list_items()\n", encoding="utf-8")
+        os.utime(app, ns=(st.st_atime_ns, st.st_mtime_ns))
+        second = self.report("--client-map", str(cmap))
+        self.assertEqual([o.get("operation") for o in second["operations"]], ["listItems"])
+
+    def test_client_trace_suppresses_warnings(self):
+        import jedi
+        import warnings as py_warnings
+
+        self.write({
+            "shop/__init__.py": "",
+            "shop/client.py": STOCK_CLIENT,
+            "shop/app.py": "from shop.client import StockClient\nStockClient().get_item('1')\n",
+        })
+        cmap = self.write_map()
+        real_goto = jedi.Script.goto
+
+        def noisy_goto(script_self, *args, **kwargs):
+            py_warnings.warn(f"host path {self.root}", UserWarning, stacklevel=1)
+            return real_goto(script_self, *args, **kwargs)
+
+        with patch.object(jedi.Script, "goto", noisy_goto):
+            report = self.report("--client-map", str(cmap))
+        self.assertEqual(self.messages, "")
+        self.assertEqual([o.get("operation") for o in report["operations"]], ["getItem"])
+
+    def test_cross_service_call_inside_client_class(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/stock_client.py": STOCK_CLIENT,
+            "shop/audit_client.py": (
+                "from shop.stock_client import StockClient\n"
+                "class AuditClient:\n"
+                "    def __init__(self, stock: StockClient) -> None:\n"
+                "        self.stock = stock\n"
+                "    def log(self, name: str) -> None:\n"
+                "        self.stock.get_item('1')\n"
+                "        getattr(self.stock, name)()\n"
+            ),
+            "shop/app.py": (
+                "from shop.audit_client import AuditClient\n"
+                "def run(audit: AuditClient) -> None:\n"
+                "    audit.log('get_item')\n"
+            ),
+        })
+        cmap = self.write_map({
+            "version": "1",
+            "clients": [
+                {"class": "shop.stock_client.StockClient", "service": "contracts/stock/v1",
+                 "methods": {"get_item": "getItem", "list_items": "listItems"}},
+                {"class": "shop.audit_client.AuditClient", "service": "contracts/audit/v1",
+                 "methods": {"log": "writeAudit"}},
+            ],
+        })
+        report = self.report("--client-map", str(cmap))
+        self.assertEqual(
+            [(o["service"], o.get("operation"), o["site"]["path"], o["site"]["line"]) for o in report["operations"]],
+            [
+                ("contracts/audit/v1", "writeAudit", "shop/app.py", 3),
+                ("contracts/stock/v1", "getItem", "shop/audit_client.py", 6),
+                ("contracts/stock/v1", None, "shop/audit_client.py", 7),
+            ],
+        )
+
+    def test_class_body_alias_conditional_and_inherited_members(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/base.py": (
+                "class BaseClient:\n"
+                "    def request(self, path: str) -> str:\n"
+                "        return path\n"
+            ),
+            "shop/client.py": (
+                "from shop.base import BaseClient\n"
+                "class StockClient(BaseClient):\n"
+                "    def get_item(self, item_id: str) -> str:\n"
+                "        return item_id\n"
+                "    wipe = get_item\n"
+                "    drop = lambda self: self.get_item('1')\n"
+                "    if True:\n"
+                "        def cond_op(self) -> str:\n"
+                "            return self.get_item('1')\n"
+            ),
+            "shop/app.py": (
+                "from shop.client import StockClient\n"
+                "def run(c: StockClient) -> None:\n"
+                "    c.wipe('1')\n"
+                "    c.drop()\n"
+                "    c.cond_op()\n"
+                "    c.request('/items')\n"
+            ),
+        })
+        cmap = self.write_map({
+            "version": "1",
+            "clients": [{
+                "class": "shop.client.StockClient",
+                "service": "contracts/stock/v1",
+                "methods": {"get_item": "getItem"},
+            }],
+        })
+        report = self.report("--client-map", str(cmap))
+        self.assertEqual(
+            [(o.get("operation"), o["site"]["line"]) for o in report["operations"]],
+            [("getItem", 3), (None, 4), (None, 5), (None, 6)],
+        )
+
+    def test_data_attributes_and_base_helpers_give_no_gap(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/client.py": (
+                "class Base:\n"
+                "    def _request(self, p: str) -> str:\n"
+                "        return p\n"
+                "    def _json(self, p: str) -> str:\n"
+                "        return self._request(p)\n"
+                "class StockClient(Base):\n"
+                "    timeout = 5\n"
+                "    name: str = 'stock'\n"
+                "    def get_item(self, item_id: str) -> str:\n"
+                "        return self._json(item_id)\n"
+            ),
+            "shop/app.py": (
+                "from shop.client import StockClient\n"
+                "def run(c: StockClient, row) -> tuple[int, str, object]:\n"
+                "    return c.timeout, c.name, row.name\n"
+            ),
+        })
+        cmap = self.write_map({
+            "version": "1",
+            "clients": [{
+                "class": "shop.client.StockClient",
+                "service": "contracts/stock/v1",
+                "methods": {"get_item": "getItem"},
+            }],
+        })
+        report = self.report("--client-map", str(cmap))
+        self.assertEqual(report["operations"], [])
+
+    def test_shared_base_and_same_service_clients(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/clients.py": (
+                "class Base:\n"
+                "    def ping(self) -> None:\n"
+                "        return None\n"
+                "class ClientA(Base):\n"
+                "    def get_a(self) -> None:\n"
+                "        return None\n"
+                "class ClientB(Base):\n"
+                "    def get_b(self) -> None:\n"
+                "        return None\n"
+                "class ClientA2(Base):\n"
+                "    def __init__(self, a: ClientA) -> None:\n"
+                "        self.a = a\n"
+                "    def forward(self) -> None:\n"
+                "        self.a.get_a()\n"
+            ),
+            "shop/app.py": (
+                "from shop.clients import ClientB\n"
+                "def run(b: ClientB) -> None:\n"
+                "    b.ping()\n"
+            ),
+        })
+        cmap = self.write_map({
+            "version": "1",
+            "clients": [
+                {"class": "shop.clients.ClientA", "service": "contracts/a/v1", "methods": {"get_a": "getA"}},
+                {"class": "shop.clients.ClientB", "service": "contracts/b/v1", "methods": {"get_b": "getB"}},
+                {"class": "shop.clients.ClientA2", "service": "contracts/a/v1", "methods": {"forward": "fwdA"}},
+            ],
+        })
+        report = self.report("--client-map", str(cmap))
+        self.assertEqual(
+            [(o["service"], o.get("operation"), o["site"]["path"], o["site"]["line"]) for o in report["operations"]],
+            [
+                ("contracts/b/v1", None, "shop/app.py", 3),
+                ("contracts/a/v1", "getA", "shop/clients.py", 14),
+            ],
+        )
+
+    def test_instance_alias_multiline_and_subclass_getattr(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/helper.py": "def ext_fn(self) -> None:\n    return None\n",
+            "shop/client.py": (
+                "class StockClient:\n"
+                "    from shop.helper import ext_fn\n"
+                "    def __init__(self) -> None:\n"
+                "        self.remove = self.delete\n"
+                "    def delete(self) -> None:\n"
+                "        return None\n"
+                "    (\n"
+                "        alias_fn\n"
+                "    ) = delete\n"
+                "class SubClient(StockClient):\n"
+                "    pass\n"
+            ),
+            "shop/app.py": (
+                "from shop.client import StockClient, SubClient\n"
+                "def run(c: StockClient, s: SubClient, name: str) -> None:\n"
+                "    c.remove()\n"
+                "    c.ext_fn()\n"
+                "    c.alias_fn()\n"
+                "    getattr(s, 'delete')()\n"
+                "    getattr(s, name)()\n"
+            ),
+        })
+        cmap = self.write_map({
+            "version": "1",
+            "clients": [{
+                "class": "shop.client.StockClient",
+                "service": "contracts/stock/v1",
+                "methods": {"delete": "deleteItem"},
+            }],
+        })
+        report = self.report("--client-map", str(cmap))
+        self.assertEqual(
+            [(o.get("operation"), o["site"]["line"]) for o in report["operations"]],
+            [("deleteItem", 3), (None, 4), ("deleteItem", 5), (None, 6), (None, 7)],
+        )
+
+    def test_inherited_client_in_separate_source_root(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/client.py": (
+                "from stock.base import BaseClient\n"
+                "class StockClient(BaseClient):\n"
+                "    def get_item(self) -> None:\n"
+                "        return None\n"
+            ),
+            "shop/app.py": (
+                "from shop.client import StockClient\n"
+                "def run(c: StockClient) -> None:\n"
+                "    c.raw_request()\n"
+            ),
+        }, source="src")
+        self.write({
+            "stock/__init__.py": "",
+            "stock/base.py": "class BaseClient:\n    def raw_request(self) -> None:\n        return None\n",
+        }, source="other")
+        cmap = self.write_map({
+            "version": "1",
+            "clients": [{
+                "class": "shop.client.StockClient",
+                "service": "contracts/stock/v1",
+                "methods": {"get_item": "getItem"},
+            }],
+        })
+        report = self.report("--provider", f"stock={PROVIDER}", "--client-map", str(cmap), sources=("src", "other"))
+        self.assertEqual(
+            [(o["service"], o.get("operation"), o["site"]["line"]) for o in report["operations"]],
+            [("contracts/stock/v1", None, 3)],
+        )
+
+    def test_non_utf8_encoding_declaration(self):
+        self.write({"shop/__init__.py": "", "shop/client.py": STOCK_CLIENT})
+        app = self.root / "src/shop/app.py"
+        app.write_bytes(
+            b"# -*- coding: latin-1 -*-\n"
+            b"from shop.client import StockClient\n"
+            b"x = '\xe9'; StockClient().get_item('1')\n"
+        )
+        cmap = self.write_map()
+        report = self.report("--client-map", str(cmap))
+        self.assertEqual(report["operations"], [{
+            "service": "contracts/stock/v1", "operation": "getItem",
+            "site": {"path": "shop/app.py", "line": 3, "column": 25},
+        }])
+
+    def test_aliased_and_qualified_getattr(self):
+        self.write({
+            "shop/__init__.py": "",
+            "shop/client.py": STOCK_CLIENT,
+            "shop/app.py": (
+                "import builtins\n"
+                "from builtins import getattr as bg\n"
+                "from shop.client import StockClient\n"
+                "g = getattr\n"
+                "def run(c: StockClient, unknown, name: str) -> None:\n"
+                "    g(c, name)()\n"
+                "    builtins.getattr(c, name)()\n"
+                "    bg(unknown, 'get_item')()\n"
+            ),
+        })
+        cmap = self.write_map()
+        report = self.report("--client-map", str(cmap))
+        self.assertEqual(
+            [(o.get("operation"), o["site"]["line"]) for o in report["operations"]],
+            [(None, 6), (None, 7), (None, 8)],
+        )
 
 
 if __name__ == "__main__":

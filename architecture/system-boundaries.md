@@ -1,7 +1,7 @@
 # System interface checks
 
 This design specifies the local comparison in [decision 0016](../docs/decisions/0016-system-boundaries.md).
-It also specifies the operation checks in [decision 0028](../docs/decisions/0028-service-operation-contracts.md).
+It also specifies the operation checks in [decision 0028](../docs/decisions/0028-service-operation-contracts.md) and [decision 0029](../docs/decisions/0029-python-service-calls.md).
 Each Go module keeps its own model and check result.
 
 Each local check and the system check must pass in CI.
@@ -23,7 +23,7 @@ The command selects `system` before the module and reservation commands.
 It controls file access, cancellation and output.
 The comparison has no package loader, adapter, credential lookup, network request or subprocess.
 
-The comparison accepts version 1 reports from separate producers.
+The comparison accepts reports from separate producers.
 `starchart inspect -report` is the [producer for Go](#go-report-producer).
 The [Python producer](python-producer.md) supplies reports for Python packages.
 
@@ -50,7 +50,7 @@ The schema package shares validation logic, but the system path does not use the
 The comparison checks input counts before it builds indexes.
 It bounds input gaps and service declarations before it adds results.
 
-Each required operation counts toward the result limit.
+Each required operation and each observed operation counts toward the result limit.
 
 Owner indexes use native name segments for Go and Python.
 The comparison builds these indexes once per check.
@@ -70,7 +70,8 @@ flowchart LR
     end
     subgraph Evidence["Producer boundary"]
         G([starchart inspect -report]) -->|validated import observations| R[(Local JSON reports)]
-        A[Python producer] -->|import observations| R
+        ClientMap[(Consumer client map)] -->|class, service and method names| A
+        A[Python producer] -->|import and operation observations| R
         Spec[(Provider OpenAPI contracts)]
     end
     subgraph Local["Checker process boundary"]
@@ -78,7 +79,7 @@ flowchart LR
         Read -->|contract digests and operation IDs| Compare
         Embedded[(Embedded schemas)] -->|shape rules| Read
         Read -->|input gaps| Write([Format result])
-        Compare -->|observations, declarations, requirements, gaps and denials| Write
+        Compare -->|observations, declarations, requirements, operations, gaps and denials| Write
     end
     CI -->|unit, revision and bindings| G
     Go -->|packages, module selections and directories| G
@@ -108,7 +109,7 @@ The null object ID is invalid.
 All regular expressions apply to the complete string.
 A version field for a document contains the string `"1"`.
 
-A system model and its result can also have version `"2"`.
+A system model, its result and an import report can also have version `"2"`.
 
 Producer versions and dependency versions have separate meanings.
 
@@ -251,6 +252,34 @@ The digest identifies the bytes that the checker read.
 It does not prove that the contract belongs to the provider revision.
 CI must take the file from the provider checkout at the expected revision.
 
+### Observed operations
+
+A [version 2 report](#report-version-2) gives the operations that the consumer source uses.
+The comparison makes one decision for each use with an `operation`.
+
+It applies the three rules for [required operations](#operation-decisions) first, then this rule:
+
+| Order | Condition | Rule | Repair |
+| --- | --- | --- | --- |
+| 4 | The service link of the consumer does not list the operation. | `undeclared-operation` | Remove the use, or add the operation to the service link after a review. |
+
+A consumer without a service link, or with a link without `operations`, also gets this denial.
+A decision needs valid evidence for the consumer, the provider and the contract.
+
+A required operation without a use stays a declaration.
+It gives no finding, because source evidence cannot show that the operation is unnecessary.
+
+These gaps name the consumer and, when known, the provider:
+
+| Gap rule | Condition | Repair |
+| --- | --- | --- |
+| `unresolved-operation` | The report has a use without an `operation`. The gap gives its site. | Call a mapped method on a receiver with the client type. |
+| `unmapped-service` | A version 2 report omits a service, but the service link of the consumer lists its operations. | Add the service to the client map. |
+| `unknown-service` | The report names a service that has no interface with `operations` in a different unit. | Correct the client map or the system model. |
+
+A version 1 report gives no `unmapped-service` gap, because its producer does not examine service operations.
+The result then shows only the declared requirements.
+
 ### Compatibility
 
 | Input | Result |
@@ -259,6 +288,8 @@ CI must take the file from the provider checkout at the expected revision.
 | Version 1 model with `operations` | `invalid-model` |
 | Version 1 model with a `-contract` input | `unknown-contract` |
 | Version 2 model without `operations` | The same decisions as for version 1, with result version `"2"`. Each service link stays opaque. |
+| Version 1 reports only | The same result as before, without `operations`. |
+| Version 2 report with a version 1 model | `unknown-service` for each service of the report |
 | Version 2 model with `operations` | One decision for each required operation and an independent list of declared services. |
 
 To change a version 1 model to version 2, change only its `version` value.
@@ -316,6 +347,36 @@ It has an empty gap list.
 An incomplete report gives a gap even with no imports.
 All units must have reports, including units with only service interfaces.
 Only complete evidence can establish an empty import set.
+
+### Report version 2
+
+`schema/import-report-v2.schema.json` specifies version 2 and refers to the version 1 schema for the shared parts.
+Version 2 has all the version 1 fields and two mandatory lists.
+
+```json
+{
+  "version": "2",
+  "services": ["contracts/stock/v1"],
+  "operations": [
+    {"service": "contracts/stock/v1", "operation": "getItem",
+     "site": {"path": "shop/app.py", "line": 14, "column": 12}},
+    {"service": "contracts/stock/v1",
+     "site": {"path": "shop/app.py", "line": 20, "column": 5}}
+  ]
+}
+```
+
+The example shows only the changed fields.
+
+- `services` gives the contract references that the producer examined, without duplicates.
+- `operations` gives the uses in the source. Each `service` must occur in `services`.
+- `operation` has the syntax of an [operation ID](#service-operations). A use without it is unresolved.
+- `site` has the same rules as the site of an import.
+
+An empty `operations` list shows that the producer found no use of the examined services.
+It does not show that no request occurs.
+
+`starchart inspect -report` writes version 1.
 
 ### Resolution alternatives
 
@@ -583,6 +644,7 @@ Text has four sections in order.
 They are `Observed imports`, `Declared services`, `Findings` and `Coverage gaps`.
 
 Version 2 adds `Declared requirements` after `Declared services`.
+If any parsed report in `reports` has version 2, `Observed operations` comes after `Observed imports`.
 Empty sections show `none`.
 
 If a valid report has an expected scope, the section `Build scopes` comes first.
@@ -599,6 +661,8 @@ Service lines give the consumer, provider, interface and contract.
 
 Requirement lines give both units and revisions, interface, contract, contract revision, operation and decision.
 
+Operation lines give the same fields and the site after the operation.
+
 Diagnostics give a rule, location, message and repair.
 Import gaps include the consumer, provider when known, and physical site.
 
@@ -606,6 +670,7 @@ The location format is `CONSUMER -> PROVIDER PATH:LINE:COLUMN`.
 An unknown provider omits ` -> PROVIDER`.
 
 A requirement denial uses the location `CONSUMER -> PROVIDER CONTRACT@REVISION OPERATION`.
+The denial of an observed operation uses the location `CONSUMER -> PROVIDER PATH:LINE:COLUMN CONTRACT@REVISION OPERATION`.
 A contract gap uses the location `PROVIDER CONTRACT`.
 For example:
 
@@ -649,7 +714,17 @@ Denial = {observation:Observation | requirement:Requirement, rule, message, fix}
 Gap = {..., contract?}
 ```
 
-`requirements` contains declarations only, and `imports` contains observations only.
+If any parsed report in `reports` has version 2, the result also has these fields.
+
+```text
+Result = {..., operations:[Operation]}
+Operation = {all fields of Requirement, site}
+Denial = {operation:Operation, rule, message, fix}
+```
+
+These fields do not change the result version, because version 1 reports never give them.
+
+`requirements` contains declarations only, and `imports` and `operations` contain observations only.
 A decision `allow` for a requirement does not show source use or traffic.
 
 If the checker cannot read the model, the result has version `"1"`.
@@ -721,6 +796,8 @@ Report sites follow the same syntax without file access.
 | Contract to checker, policy integrity | Two meanings for one operation | Rejection of duplicate keys, duplicate IDs and extra documents | Repeat a key, an `operationId` and a YAML document |
 | Contract to checker, availability | Alias expansion, deep, recursive or nested references | Byte limit, library limits and one time limit for all contracts | Use an alias bomb, a recursive schema and nested references |
 | Contract to log, confidentiality | Terminal commands in contract text | Output of model values and the digest only | Put control codes in the contract title |
+| Producer to checker, evidence integrity | A report omits a declared service or hides an unresolved use | `unmapped-service` and `unresolved-operation` gaps | Remove a service from a version 2 report, and remove an `operation` |
+| Producer to checker, policy integrity | A report names a service outside the policy | `unknown-service` gap without the name | Name an unknown service and a service of the same unit |
 | Checker to log, confidentiality | Terminal commands or host paths | Fixed diagnostics and safe fields | Inject control codes and absolute paths |
 | Checker to CI, result integrity | False success | Checked writes and context | Cancel and simulate a short write |
 
@@ -744,7 +821,7 @@ Read one extra byte to detect excess data.
 Charge all bytes read, including the extra byte, before you return a size or read error.
 Stop further reads when the aggregate budget is exhausted.
 
-Allow 16 container levels, 256 units, 100000 imports in total and 512 bytes per string.
+Allow 16 container levels, 256 units, 100000 imports and operations in total and 512 bytes per string.
 Allow a maximum of 1000 distinct entries.
 Remove duplicates during comparison and sort once at the end.
 
@@ -764,6 +841,8 @@ Without `-expect-scope`, the checker does not compare the build configuration.
 CI must then compare the scopes itself.
 
 The checker cannot authenticate revisions or detect dynamic imports or service traffic.
+An observed operation is a use in the source, not a request.
+
 It does not compare the parameters or schemas of API versions.
 CI must isolate special files and prevent changes during file access.
 
@@ -792,6 +871,11 @@ A Go provider and a Python consumer in separate source trees use one OpenAPI con
 The check allows a public operation with a permission.
 
 It denies a removed operation, a private operation and a missing permission.
+
+The Python client in the same test uses one declared operation and one undeclared operation.
+The check allows the first and denies the second, and gives the site and the revisions of each.
+
+Tests cover an alias, an unrelated method with the same name, an unused import, a declared service without a use and a dynamic target.
 Version 1 fixtures give the same bytes as before.
 
 Command tests compare both streams and all exit codes.
