@@ -233,3 +233,97 @@ func TestSystemExactDeniedOutput(t *testing.T) {
 		t.Fatalf("denial text: %d %q %q", status, out, stderr)
 	}
 }
+
+const (
+	shopScope  = `{"language":"go","goVersion":"go1.27.5","goos":"linux","goarch":"amd64","tags":[],"cgo":false,"tests":true}`
+	otherScope = `{"language":"go","goVersion":"go1.27.5","goos":"windows","goarch":"amd64","tags":[],"cgo":false,"tests":true}`
+)
+
+// versionedDir gives the Go release in each report.
+func versionedDir(t *testing.T) string {
+	t.Helper()
+	dir := systemDir(t)
+	for _, name := range []string{"consumer.json", "provider.json"} {
+		data, err := os.ReadFile(dir + "/" + name) // #nosec G304 -- dir is supplied by t.TempDir.
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, dir+"/"+name, strings.Replace(string(data), `"goos"`, `"goVersion":"go1.27.5","goos"`, 1))
+	}
+	return dir
+}
+
+func TestSystemScopeArguments(t *testing.T) {
+	const invalidFix = "Supply all build settings for the language of the unit."
+	const inputFix = "Supply valid, complete inputs."
+	dir := versionedDir(t)
+	for _, tc := range []struct {
+		name, arg       string
+		rule, unit, fix string
+	}{
+		{"no unit", shopScope, "input-error", "", inputFix},
+		{"malformed unit", "SECRET=" + shopScope, "input-error", "", inputFix},
+		{"undeclared unit", "secret=" + shopScope, "unknown-unit", "", inputFix},
+		{"invalid value", `shop={"language":"SECRET"}`, "invalid-scope", "shop", invalidFix},
+		{"no Go release", "shop=" + strings.Replace(shopScope, `"goVersion":"go1.27.5",`, "", 1), "invalid-scope", "shop", invalidFix},
+		{"no value", "shop=", "invalid-scope", "shop", invalidFix},
+		{"large value", "shop=" + strings.Repeat(" ", model.ScopeLimit+1), "resource-limit", "shop", "Reduce the input size or split the comparison."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := append(systemArgs(), "-expect-scope", tc.arg, "-expect-scope", "stock="+shopScope, "-format", "json")
+			status, out, stderr := invokeSystem(t, args, dir)
+			var result code.SystemResult
+			if status != 1 || stderr != "" || json.Unmarshal([]byte(out), &result) != nil || len(result.Imports) != 0 {
+				t.Fatalf("invalid scope: %d %s %s", status, out, stderr)
+			}
+			assertExactGap(t, result, tc.rule, tc.unit, tc.fix)
+			if strings.Contains(strings.ToLower(out), "secret") {
+				t.Fatalf("the output repeats an invalid argument: %s", out)
+			}
+			if tc.unit != "" && len(result.Gaps) != 1 {
+				t.Fatalf("a rejected value has more than its own gap: %s", out)
+			}
+		})
+	}
+}
+
+func TestSystemScopeRejectedOnlyValue(t *testing.T) {
+	_, out, _ := invokeSystem(t, append(systemArgs(), "-expect-scope", "shop={}"), versionedDir(t))
+	if !strings.Contains(out, "invalid-scope shop: ") || !strings.Contains(out, "missing-scope stock: ") || strings.Contains(out, "missing-scope shop") {
+		t.Fatal(out)
+	}
+}
+
+func TestSystemScopeSecondValue(t *testing.T) {
+	dir := versionedDir(t)
+	for _, first := range []string{"{}", otherScope, shopScope} {
+		status, out, _ := invokeSystem(t, append(systemArgs(), "-expect-scope", "shop="+first, "-expect-scope", "shop="+shopScope, "-expect-scope", "stock="+shopScope), dir)
+		if status != 1 || !strings.Contains(out, "duplicate-input shop: ") || strings.Contains(out, "allow") {
+			t.Fatalf("second value after %s: %d %s", first, status, out)
+		}
+	}
+}
+
+func TestSystemScopeBudget(t *testing.T) {
+	reader := &systemReader{total: model.AggregateLimit - len(shopScope)}
+	result := code.NewSystemResult()
+	units := map[string]bool{"shop": true, "stock": true}
+	scopes := systemScopes([]string{"shop=" + shopScope, "stock=" + shopScope}, units, reader, &result)
+	if scopes["shop"] == nil || scopes["stock"] != nil || len(result.Gaps) != 1 || result.Gaps[0].Rule != "resource-limit" || result.Gaps[0].Unit != "stock" {
+		t.Fatalf("aggregate limit: %v %+v", scopes, result.Gaps)
+	}
+}
+
+func TestSystemScopeOutput(t *testing.T) {
+	dir := versionedDir(t)
+	args := append(systemArgs(), "-expect-scope", "shop="+shopScope, "-expect-scope", "stock="+shopScope)
+	status, out, stderr := invokeSystem(t, args, dir)
+	want := "Build scopes\nshop expected " + shopScope + " actual " + shopScope + "\nstock expected " + shopScope + " actual " + shopScope + "\nObserved imports\n"
+	if status != 0 || stderr != "" || !strings.HasPrefix(out, want) {
+		t.Fatalf("scopes in text: %d %s %s", status, out, stderr)
+	}
+	status, out, _ = invokeSystem(t, append(args, "-format", "json"), dir)
+	if status != 0 || strings.Count(out, `"scope":`+shopScope+`,"expectedScope":`+shopScope) != 2 {
+		t.Fatalf("scopes in JSON: %d %s", status, out)
+	}
+}

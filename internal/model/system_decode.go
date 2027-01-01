@@ -20,6 +20,7 @@ const (
 	RuleInvalidReport      = "invalid-report"
 	RuleInvalidModel       = "invalid-model"
 	RuleInvalidBinding     = "invalid-binding"
+	RuleInvalidScope       = "invalid-scope"
 	RuleInvalidContract    = "invalid-contract"
 	RuleExternalReference  = "external-reference"
 	RuleAmbiguousOperation = "ambiguous-operation"
@@ -31,6 +32,7 @@ const (
 	ModelLimit     = 1 << 20
 	ReportLimit    = 8 << 20
 	BindingLimit   = 4 << 10
+	ScopeLimit     = 4 << 10
 	ContractLimit  = 8 << 20
 	AggregateLimit = 32 << 20
 	ImportLimit    = 100000

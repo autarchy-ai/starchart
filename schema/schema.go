@@ -109,6 +109,13 @@ func ValidateResolution(document any) ([]Violation, error) {
 	})
 }
 
+// ValidateScope reuses the report scope contract for the scopes that CI expects.
+func ValidateScope(document any) ([]Violation, error) {
+	return validatePart(document, reportCompiled, func(report *jsonschema.Schema) *jsonschema.Schema {
+		return report.Properties["scope"]
+	})
+}
+
 // ValidateLayerDirectory applies the constraint of layers[].directory
 // in the schema of the model version to one value.
 func ValidateLayerDirectory(version int, directory string) ([]Violation, error) {

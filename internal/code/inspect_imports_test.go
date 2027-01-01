@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -95,7 +96,7 @@ func TestInspectImportsProviderAndSite(t *testing.T) {
 	resolution.Revision = stockRevision
 	want := reportHeader()
 	want.Version = "1"
-	want.Scope = model.BuildScope{Language: "go", GOOS: "linux", GOARCH: "amd64", Tags: []string{"a", "b"}, Cgo: new(false)}
+	want.Scope = model.BuildScope{Language: "go", GoVersion: runtime.Version(), GOOS: "linux", GOARCH: "amd64", Tags: []string{"a", "b"}, Cgo: new(false)}
 	want.Coverage = model.Coverage{Status: "complete", Gaps: []string{}}
 	want.Imports = stockImport(resolution)
 	if diff := cmp.Diff(&want, report); diff != "" {

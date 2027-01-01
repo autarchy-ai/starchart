@@ -52,6 +52,7 @@ flowchart LR
 ```
 
 CI supplies explicit report paths and expected revisions.
+It can also supply the expected build scope of each unit, because one revision can have several builds.
 It binds resolved versions or local replacements to checkout revisions from the build inputs.
 
 The command reads local data only. It never clones repositories or runs an adapter.
@@ -67,7 +68,7 @@ Report a known cross-unit import without an exposed name or consumer permission 
 Include both unit IDs, revision, target and repair advice.
 Show declared service links separately from import evidence in text and JSON.
 
-Reject duplicate owners, stale or missing reports and unsupported formats.
+Reject duplicate owners, stale or missing reports, reports for a different requested build and unsupported formats.
 An unresolved provider revision or insufficient target detail gives a coverage gap, never a pass.
 
 Use the ordinary check exit codes with status 1 for a gap or violation. Treat paths in reports as data.

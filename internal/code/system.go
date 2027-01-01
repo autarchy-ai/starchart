@@ -14,6 +14,9 @@ const (
 	gapRevisionMismatch   = "revision-mismatch"
 	gapUnresolvedProvider = "unresolved-provider"
 	gapInsufficientDetail = "insufficient-detail"
+	gapUnknownUnit        = "unknown-unit"
+	gapMissingScope       = "missing-scope"
+	gapScopeMismatch      = "scope-mismatch"
 	ruleMissingPermission = "missing-permission"
 )
 
@@ -31,11 +34,12 @@ type SystemResult struct {
 
 // ReportInfo preserves the scope and provenance of valid evidence.
 type ReportInfo struct {
-	Unit     string           `json:"unit"`
-	Revision string           `json:"revision"`
-	Producer model.Producer   `json:"producer"`
-	Scope    model.BuildScope `json:"scope"`
-	Coverage model.Coverage   `json:"coverage"`
+	Unit          string            `json:"unit"`
+	Revision      string            `json:"revision"`
+	Producer      model.Producer    `json:"producer"`
+	Scope         model.BuildScope  `json:"scope"`
+	ExpectedScope *model.BuildScope `json:"expectedScope,omitempty"`
+	Coverage      model.Coverage    `json:"coverage"`
 }
 
 // Observation is a verified cross-unit import with its authorization decision.
@@ -72,13 +76,15 @@ type Denial struct {
 
 // Gap prevents success when evidence is incomplete or invalid.
 type Gap struct {
-	Rule     string      `json:"rule"`
-	Unit     string      `json:"unit,omitempty"`
-	Provider string      `json:"provider,omitempty"`
-	Contract string      `json:"contract,omitempty"`
-	Site     *model.Site `json:"site,omitempty"`
-	Message  string      `json:"message"`
-	Fix      string      `json:"fix"`
+	Rule          string            `json:"rule"`
+	Unit          string            `json:"unit,omitempty"`
+	Provider      string            `json:"provider,omitempty"`
+	Contract      string            `json:"contract,omitempty"`
+	Site          *model.Site       `json:"site,omitempty"`
+	ExpectedScope *model.BuildScope `json:"expectedScope,omitempty"`
+	ActualScope   *model.BuildScope `json:"actualScope,omitempty"`
+	Message       string            `json:"message"`
+	Fix           string            `json:"fix"`
 }
 
 // NewSystemResult returns a versioned result with all arrays present.
@@ -107,6 +113,12 @@ func systemGap(rule, unit string) Gap {
 		fix = "Give the exact provider selection and revision in the report. For a Go report, use starchart inspect -bind."
 	case gapRevisionMismatch:
 		fix = "Regenerate the report at the expected checkout revision."
+	case gapMissingScope:
+		fix = "Supply -expect-scope " + unit + "=JSON."
+	case model.RuleInvalidScope:
+		fix = "Supply all build settings for the language of the unit."
+	case gapScopeMismatch:
+		fix = "Create the report again with the expected build scope."
 	case gapInsufficientDetail:
 		fix = "Supply a report with exact import targets for the provider."
 	case model.RuleResourceLimit:
@@ -184,10 +196,18 @@ type systemChecker struct {
 	pythonParents   map[string]bool
 }
 
+// Expected is the independent CI input for the reports. The key is the unit ID.
+// Nil scopes request no check of the build scopes. Otherwise each unit needs an
+// expected scope, and a nil entry stands for a value that the caller rejected.
+type Expected struct {
+	Revisions map[string]string
+	Scopes    map[string]*model.BuildScope
+}
+
 // CheckSystem compares already validated local evidence. It never loads code.
 // The key of a contract is the service reference of its interface. A nil
 // contract is an invalid input that already has an input gap.
-func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportReport, expected map[string]string, bindings []model.Binding, contracts map[string]*model.Contract, inputGaps ...Gap) SystemResult {
+func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportReport, expected Expected, bindings []model.Binding, contracts map[string]*model.Contract, inputGaps ...Gap) SystemResult {
 	c := systemChecker{policy: s, result: NewSystemResult(), units: map[string]model.Unit{}, reports: map[string]model.ImportReport{}, bindings: map[string]model.Binding{}, used: map[string]bool{}, blocked: map[string]bool{}, invalidBindings: map[string]bool{}, seen: map[resultKey]bool{}, public: map[string]model.Interface{}, grants: map[model.Grant]bool{}}
 	if s == nil || s.Validate() != nil {
 		c.addGap(model.RuleInvalidModel, "")
@@ -202,7 +222,7 @@ func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportRep
 		}
 		count += len(r.Imports)
 	}
-	if len(inputGaps)+declared > model.ResultLimit-1 || len(reports) > model.ResultLimit || len(bindings) > model.ResultLimit || len(expected) > model.ResultLimit {
+	if len(inputGaps)+declared > model.ResultLimit-1 || len(reports) > model.ResultLimit || len(bindings) > model.ResultLimit || len(expected.Revisions) > model.ResultLimit || len(expected.Scopes) > model.ResultLimit {
 		c.addGap(model.RuleResourceLimit, "")
 		return c.result
 	}
@@ -219,7 +239,8 @@ func CheckSystem(ctx context.Context, s *model.System, reports []model.ImportRep
 	c.compareOperations(contracts)
 	for _, key := range slices.Sorted(maps.Keys(c.bindings)) {
 		b := c.bindings[key]
-		if !c.used[key] && !c.invalidBindings[key] {
+		// The comparison skips blocked units, so it cannot know that their bindings are unused.
+		if !c.used[key] && !c.invalidBindings[key] && !c.blocked[b.Consumer] && !c.blocked[b.Provider] {
 			g := systemGap(model.RuleInvalidBinding, b.Consumer)
 			g.Provider = b.Provider
 			addResult(&c, "gap", &c.result.Gaps, g)
@@ -254,29 +275,71 @@ func (c *systemChecker) addGap(rule, unit string) {
 }
 
 func (c *systemChecker) block(rule, unit string) { c.addGap(rule, unit); c.blocked[unit] = true }
-func (c *systemChecker) indexReports(reports []model.ImportReport, expected map[string]string) {
-	for id := range expected {
+func (c *systemChecker) indexReports(reports []model.ImportReport, expected Expected) {
+	for id := range expected.Revisions {
 		if _, ok := c.units[id]; !ok {
-			c.addGap("unknown-unit", "")
+			c.addGap(gapUnknownUnit, "")
 		}
 	}
 	for _, r := range reports {
-		c.indexReport(r, expected)
+		c.indexReport(r, expected.Revisions)
 	}
 	for _, u := range c.policy.Units {
-		if _, ok := expected[u.ID]; !ok {
+		if _, ok := expected.Revisions[u.ID]; !ok {
 			c.block("missing-expectation", u.ID)
 		}
 		if _, ok := c.reports[u.ID]; !ok {
 			c.block("missing-report", u.ID)
 		}
 	}
+	if expected.Scopes != nil {
+		c.checkScopes(expected.Scopes)
+	}
 	for _, u := range c.policy.Units {
 		if !c.blocked[u.ID] {
 			r := c.reports[u.ID]
-			addResult(c, "report", &c.result.Reports, ReportInfo{Unit: r.Unit, Revision: r.Revision, Producer: r.Producer, Scope: r.Scope, Coverage: r.Coverage})
+			addResult(c, "report", &c.result.Reports, ReportInfo{Unit: r.Unit, Revision: r.Revision, Producer: r.Producer, Scope: r.Scope, ExpectedScope: expected.Scopes[u.ID], Coverage: r.Coverage})
 		}
 	}
+}
+
+// checkScopes blocks each unit whose evidence is not from the expected build.
+func (c *systemChecker) checkScopes(scopes map[string]*model.BuildScope) {
+	for id := range scopes {
+		if _, ok := c.units[id]; !ok {
+			c.addGap(gapUnknownUnit, "")
+		}
+	}
+	for _, u := range c.policy.Units {
+		expected, ok := scopes[u.ID]
+		switch {
+		case !ok:
+			c.block(gapMissingScope, u.ID)
+		case expected == nil && c.blocked[u.ID]:
+			// The caller gave a gap for the rejected value.
+		case expected == nil || expected.Language != u.Language:
+			c.block(model.RuleInvalidScope, u.ID)
+		default:
+			c.checkScope(u.ID, expected)
+		}
+	}
+}
+
+func (c *systemChecker) checkScope(unit string, expected *model.BuildScope) {
+	r, ok := c.reports[unit]
+	if !ok || sameScope(*expected, r.Scope) {
+		return
+	}
+	g := systemGap(gapScopeMismatch, unit)
+	g.ExpectedScope, g.ActualScope = expected, &r.Scope
+	addResult(c, "gap", &c.result.Gaps, g)
+	c.blocked[unit] = true
+}
+
+// sameScope compares each build setting. The order of the tags has no meaning.
+func sameScope(a, b model.BuildScope) bool {
+	a.Tags, b.Tags = canonicalTags(a.Tags), canonicalTags(b.Tags)
+	return sameJSON(a, b)
 }
 func (c *systemChecker) indexBindings(bindings []model.Binding) {
 	for _, b := range bindings {
@@ -357,15 +420,15 @@ func (c *systemChecker) compareBinding(r model.ImportReport, im model.ImportEvid
 		return
 	}
 	c.used[key] = true
-	if !sameResolution(selection, b.Resolution) {
+	if !sameJSON(selection, b.Resolution) {
 		c.gap(model.RuleInvalidBinding, r, im, provider.ID)
 		return
 	}
 	c.authorize(r, im, provider)
 }
 
-// sameResolution compares the full selections and revisions by value.
-func sameResolution(a, b model.Resolution) bool {
+// sameJSON compares all fields of two input values, also through pointers.
+func sameJSON[T any](a, b T) bool {
 	left, _ := json.Marshal(a, json.Deterministic(true))
 	right, _ := json.Marshal(b, json.Deterministic(true))
 	return string(left) == string(right)
@@ -451,7 +514,7 @@ func (c *systemChecker) compareReports(ctx context.Context) {
 func (c *systemChecker) indexReport(r model.ImportReport, expected map[string]string) {
 	u, ok := c.units[r.Unit]
 	if !ok {
-		c.addGap("unknown-unit", "")
+		c.addGap(gapUnknownUnit, "")
 		return
 	}
 	if _, ok := c.reports[r.Unit]; ok {
